@@ -883,10 +883,11 @@ sec30() {
     echo " (e) restart (expected: bit-identical):"
     python3 restart_check.py out_dec_A out_dec_B 0 || true
     if [ -n "$MPIRUN" ]; then
+        $QS $M output.dir=out_dec_S > /dev/null    # (the run with the checkpoint logs the decays of one more push)
         for P in 2 3; do
             $MPIRUN $P $QS $M output.dir=out_dec_P$P > /dev/null
             echo " $P ranks vs serial (expected: particles bit-identical, the same macro-particles decay):"
-            python3 cmp_runs.py out_dec_A out_dec_P$P 1e-10 --exact axis,dumps --roundoff fields || true
+            python3 cmp_runs.py out_dec_S out_dec_P$P 1e-10 --exact axis,dumps --roundoff fields || true
         done
     fi
     unset OMP_NUM_THREADS
@@ -936,10 +937,11 @@ print('  max rel. difference of <gamma> %.1e, of r_rms %.1e; of <xi> %.1e (gain 
     echo " (f) restart (expected: bit-identical):"
     python3 restart_check.py out_z_A out_z_B 0 || true
     if [ -n "$MPIRUN" ]; then
+        $QS $M output.dir=out_z_S > /dev/null    # (the run with the checkpoint logs the decays of one more push)
         for P in 2 3; do
             $MPIRUN $P $QS $M output.dir=out_z_P$P > /dev/null
             echo " $P ranks vs serial (expected: particles bit-identical):"
-            python3 cmp_runs.py out_z_A out_z_P$P 1e-10 --exact axis,dumps --roundoff fields || true
+            python3 cmp_runs.py out_z_S out_z_P$P 1e-10 --exact axis,dumps --roundoff fields || true
         done
     fi
     unset OMP_NUM_THREADS
