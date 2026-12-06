@@ -866,7 +866,7 @@ sec30() {
     python3 particles_check.py exit out_part_s ion 6 21874.66
     # (c) two muons at the two sides of the trapping threshold D_0 = max (q/M) (psi - psi_0)
     $QS particles_strong.in "beams=driver mu_t mu_u" time.dt=250 time.steps=$(q 400 320) output.dir=out_part_t > /dev/null
-    echo " (c) muons at the two sides of the trapping threshold (gamma_0 = 90 and 50):"
+    echo " (c) muons at the two sides of the trapping threshold (gamma_0 = 90 and 40):"
     python3 particles_check.py trap out_part_t mu_t -1 206.7682830
     python3 particles_check.py trap out_part_t mu_u -1 206.7682830
     # (d) decay in flight: surviving fraction vs exp(-t / (gamma tau))

@@ -1195,8 +1195,11 @@ void Simulation::merge_partial_outputs() {
             }
             fs::remove(outdir_ + "/beams.part" + std::to_string(r));
         }
-        std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) {
-            return a.second != b.second ? a.second < b.second : a.first < b.first; });
+        // by step, then in the order of the beams (as the serial log)
+        std::map<std::string, int> bidx;
+        for (size_t b = 0; b < beams_.size(); ++b) bidx[beams_[b]->name()] = static_cast<int>(b);
+        std::sort(order.begin(), order.end(), [&bidx](const auto& a, const auto& b) {
+            return a.second != b.second ? a.second < b.second : bidx[a.first] < bidx[b.first]; });
         const bool hdr = !restarted_ || !fs::exists(outdir_ + "/beams.txt");
         std::ofstream o(outdir_ + "/beams.txt", restarted_ ? std::ios::app : std::ios::trunc);
         if (hdr)
@@ -1233,8 +1236,11 @@ void Simulation::merge_partial_outputs() {
         }
         std::vector<std::pair<std::string, int>> order;
         for (const auto& e : acc) order.push_back(e.first);
-        std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) {
-            return a.second != b.second ? a.second < b.second : a.first < b.first; });
+        // by step, then in the order of the beams (as the serial log)
+        std::map<std::string, int> bidx;
+        for (size_t b = 0; b < beams_.size(); ++b) bidx[beams_[b]->name()] = static_cast<int>(b);
+        std::sort(order.begin(), order.end(), [&bidx](const auto& a, const auto& b) {
+            return a.second != b.second ? a.second < b.second : bidx[a.first] < bidx[b.first]; });
         const bool hdr = !restarted_ || !fs::exists(outdir_ + "/spin.txt");
         std::ofstream o(outdir_ + "/spin.txt", restarted_ ? std::ios::app : std::ios::trunc);
         if (hdr) o << "# beam step t <s_x> <s_y> <s_z> P = |<s>| (weighted means over live particles)\n";

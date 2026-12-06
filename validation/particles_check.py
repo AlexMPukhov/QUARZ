@@ -145,25 +145,29 @@ if mode == "trap":
     Dc = o.threshold()
     pred = o.D0 <= Dc
     if pred:
-        # phase-locking point: first s behind s0 where D = 0
+        # phase-locking point: first s behind s0 where D = 0. The particle approaches it as 1/t
+        # (s_lock - s = D / |kappa E_z|, D = 1/(2 gamma)) while gamma grows at the rate kappa E_z.
         sg = np.linspace(s[0], o.s_end, 400001)
         Dg = o.D(sg)
         s_lock = sg[np.argmax(Dg <= 0)]
-        obs = g[-1] > 3 * g[0] and abs(s[-1] - s_lock) < 0.05 and (np.diff(g[1:]) > 0).all()
         gref = o.gamma(sc)
-        ok_part = sc < s_lock - 0.02      # compare where gamma(xi) is not yet singular
-        eg = np.abs(gc[ok_part] / gref[ok_part] - 1).max()
+        eg = np.abs(gc / gref - 1).max()
+        m = len(t) // 10
+        rate = np.polyfit(t[-m:], g[-m:], 1)[0]
+        rate_ref = kappa * float(o.sp(np.mean(s[-m:]), 1))        # d gamma / dt = kappa beta E_z, beta = 1
+        obs = (g[-1] > 3 * g[0] and (np.diff(g[1:]) > 0).all() and (np.diff(s) > 0).all() and s[-1] < s_lock
+               and abs(rate / rate_ref - 1) < 0.02 and eg < 0.01)
         print(f"  {beam}: gamma_0 = {g[0]:.3f}, D_0 = {o.D0:.3e} < threshold {Dc:.3e}: trapped. QUARZ: gamma grows "
-              f"monotonically to {g[-1]:.1f}, xi -> {-s[-1]:.3f} (predicted locking point {-s_lock:.3f}); "
-              f"error of gamma(xi) before it {eg:.1e}  {'OK' if obs else 'FAIL'}")
+              f"monotonically to {g[-1]:.1f} at the rate {rate:.4e} (kappa E_z = {rate_ref:.4e}), xi = {-s[-1]:.3f} "
+              f"approaching the locking point {-s_lock:.3f}; error of gamma(xi) {eg:.1e}  {'OK' if obs else 'FAIL'}")
     else:
         gref = o.gamma(sc)
-        eg = np.abs(gc - gref).max() / np.abs(gref - g[0]).max()
+        eg = np.abs(gc / gref - 1).max()
         gmax_ref = o.gamma(np.linspace(s[0], sc[-1], 200001)).max()
-        turned = gc.max() > gc[-1] * 1.05 and gc.argmax() < len(gc) - 2
+        turned = gc.max() > gc[-1] * 1.5 and gc.argmax() < len(gc) - 2 and eg < 0.01
         print(f"  {beam}: gamma_0 = {g[0]:.3f}, D_0 = {o.D0:.3e} > threshold {Dc:.3e}: not trapped. QUARZ: gamma rises "
-              f"to {gc.max():.2f} (predicted {gmax_ref:.2f}) and falls again; error of gamma(xi) {eg:.1e}  "
-              f"{'OK' if turned else 'FAIL'}")
+              f"to {gc.max():.2f} (predicted {gmax_ref:.2f}) and falls again to {gc[-1]:.2f} before the particle leaves "
+              f"the box; error of gamma(xi) {eg:.1e}  {'OK' if turned else 'FAIL'}")
 
 if mode == "decay":
     gam, n0, kind = float(sys.argv[4]), float(sys.argv[5]), sys.argv[6]

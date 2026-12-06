@@ -43,7 +43,7 @@ mu_t.gamma    = 90
 mu_t.decay    = 0
 mu_t.xi0      = -6.0
 mu_u.species  = muon-
-mu_u.gamma    = 50
+mu_u.gamma    = 40
 mu_u.decay    = 0
 mu_u.xi0      = -6.0
 
