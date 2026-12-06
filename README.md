@@ -1835,6 +1835,7 @@ dz/dξ = −v_z/(1 − v_z), and the design orbit of `benchmarks/muon_taper`):
 | γ = 1000 witness in a blowout (deck of section 4), steps in z vs steps in t | ⟨γ⟩ to 7.8·10⁻⁸ (gain 87.9), r_rms to 6.5·10⁻⁵, ⟨ξ⟩ to 10⁻⁹ |
 | 500 MeV muon 58.9 rad behind a weak driver, designed taper n(z) given as it is (not shifted to the head) | wake phase at the muon − designed phase: −0.021 rad at the start and after 240 k_p⁻¹ (the nonlinear lag of the wake, also in uniform plasma); the same table in a run that steps in time: −0.99 rad. Over the full 2000 k_p⁻¹ of the benchmark: −0.021 → −0.020 rad, γ to 9·10⁻⁴ of the design |
 | restart; 2 and 3 MPI ranks vs serial | restart bit-identical; particles and axis files bit-identical, fields round-off |
+| the decks of the first three rows on an RTX 5090 (CUDA 13) | the same orbit and exit numbers; 4603 pions survive (CPU 4601: the division by v_z rounds differently, so a few other macro-particles are drawn; with steps in time CPU and GPU remove the same ones) |
 
 **MPI vs serial** (`validation/cmp_runs.py` compares every output file; serial runs with
 `beams.xi_shape = ngp`, one OpenMP thread per rank, 2 cores; P = 3, 4 oversubscribed):
