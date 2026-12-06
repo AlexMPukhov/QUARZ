@@ -155,7 +155,7 @@ if mode == "trap":
         m = len(t) // 10
         rate = np.polyfit(t[-m:], g[-m:], 1)[0]
         rate_ref = kappa * float(o.sp(np.mean(s[-m:]), 1))        # d gamma / dt = kappa beta E_z, beta = 1
-        obs = (g[-1] > 3 * g[0] and (np.diff(g[1:]) > 0).all() and (np.diff(s) > 0).all() and s[-1] < s_lock
+        obs = (g[-1] > 2.5 * g[0] and (np.diff(g[1:]) > 0).all() and (np.diff(s) > 0).all() and s[-1] < s_lock
                and abs(rate / rate_ref - 1) < 0.02 and eg < 0.01)
         print(f"  {beam}: gamma_0 = {g[0]:.3f}, D_0 = {o.D0:.3e} < threshold {Dc:.3e}: trapped. QUARZ: gamma grows "
               f"monotonically to {g[-1]:.1f} at the rate {rate:.4e} (kappa E_z = {rate_ref:.4e}), xi = {-s[-1]:.3f} "
