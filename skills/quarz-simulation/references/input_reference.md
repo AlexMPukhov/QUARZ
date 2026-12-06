@@ -272,8 +272,10 @@ separate species.
 |---|---|---|
 | `<beam>.charge`, `<beam>.mass` | −1, 1 | charge in e and mass in m_e of the beam particles, any values (protons: 1, 1836.15; C⁶⁺: 6, 21874.66). Or `<beam>.species` (table of common names above) |
 | `<beam>.lifetime` | — (muons, pions: PDG) | proper lifetime τ of the particles: a time with its unit (`2.2e-6 s`, needs `units.n0`) or a number in 1/ω_p. Set by `<beam>.species` for `muon±` (2.1969811·10⁻⁶ s) and `pion±` (2.6033·10⁻⁸ s) |
-| `<beam>.decay` | 1 if a lifetime is known (accepted on 2026-12-06, see §1) | decay in flight with the survival probability exp(−Δt/(γτ)) per step: `1` or `remove` = macro-particles removed at random; `weight` = the weights fall (no random numbers); `0` = off. Daughters are not created; rigid beams do not decay |
-| `<beam>.decay_seed` | 1 | seed of the random removal |
+| `<beam>.decay` | 1 if a lifetime is known (accepted on 2026-12-06, see §1) | decay in flight with the survival probability exp(−Δt/(γτ)) per step: `1` or `remove` = macro-particles removed at random; `weight` = the weights fall (no random numbers); `0` = off. Rigid beams do not decay |
+| `<beam>.decay_products` | 1 for `pion±` with `decay = remove` (proposal), else 0 | π± → μ± ν_μ (accepted on 2026-12-06, see §1): the decayed macro-particle becomes one muon of the same weight (isotropic in the pion rest frame, p* = 29.792 MeV/c, boosted) in the beam `<beam>.decay_beam`; no new macro-particles. `0`: the pion is only removed. Pions only; needs `decay = remove` |
+| `<beam>.decay_beam` | `<beam>_mu` | name of the muon beam of the decay products (created automatically, initially empty; not listed in `beams`). Its keys (`<name>.decay`, `.lifetime`, `.scattering`, `.pusher`, `.spin`, …) apply as for any beam; default lifetime: the muon's |
+| `<beam>.decay_seed` | 1 | seed of the random removal and of the decay kinematics |
 | `<beam>.profile` | `gaussian` | `gaussian` \| `flattop` \| `file` \| `openpmd` \| `parsed` |
 | `<beam>.n0` | — | peak density / n₀ (of the uncut bunch) |
 | `<beam>.sigma_r` | — | rms size per transverse coordinate (σ_x = σ_y) |

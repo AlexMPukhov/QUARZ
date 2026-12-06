@@ -1313,7 +1313,7 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
 std::vector<double> Beam::take_converted() {
     if (!products_ || Np_ == 0 || static_cast<int>(conv_.extent(0)) != Np_) return {};
     auto conv = conv_;
-    IView1D pos(name_ + ".convpos", Np_);
+    IView1D pos(Kokkos::view_alloc(Kokkos::WithoutInitializing, name_ + ".convpos"), Np_);
     int n = 0;
     Kokkos::parallel_scan("beam.conv_scan", Range(0, Np_), KOKKOS_LAMBDA(int i, int& a, bool fin) {
         if (fin) pos(i) = a;
@@ -1337,15 +1337,18 @@ std::vector<double> Beam::take_converted() {
     return out;
 }
 
-// particles in the leapfrog layout (positions at t_{n+1}, momenta at t_{n+1/2}) join the beam; the arrays grow on
-// the device, only the new particles are copied from the host
+// particles in the leapfrog layout (positions at t_{n+1}, momenta at t_{n+1/2}) join the beam. Only the new
+// particles are copied from the host; the arrays grow on the device in steps of half their size (they may be
+// longer than Np_: all loops run to Np_), so the hand-over of a few particles per step costs no copy of the beam.
 void Beam::append_new(const std::vector<double>& p7) {
     const int n = static_cast<int>(p7.size() / 7);
     if (n == 0) return;
     const int N0 = Np_;
     const auto views = comps();
+    const size_t cap = views[0]->extent(0), need = static_cast<size_t>(N0) + static_cast<size_t>(n);
+    const size_t grown = std::max(need, cap + cap / 2 + 4096);
     for (size_t c = 0; c < static_cast<size_t>(nc_); ++c) {
-        Kokkos::resize(*views[c], N0 + n);
+        if (need > cap) Kokkos::resize(*views[c], grown);
         Kokkos::View<double*, HostSpace> h("h", n);
         for (int i = 0; i < n; ++i) h(i) = c < 7 ? p7[7 * static_cast<size_t>(i) + c] : s0_[c - 7];
         Kokkos::deep_copy(Kokkos::subview(*views[c], std::make_pair(N0, N0 + n)), h);

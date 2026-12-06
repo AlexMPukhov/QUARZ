@@ -1864,6 +1864,20 @@ dz/dξ = −v_z/(1 − v_z), and the design orbit of `benchmarks/muon_taper`):
 | restart; 2 and 3 MPI ranks vs serial | restart bit-identical; particles and axis files bit-identical, fields round-off |
 | the decks of the first three rows on an RTX 5090 (CUDA 13) | the same orbit and exit numbers; 4603 pions survive (CPU 4601: the division by v_z rounds differently, so a few other macro-particles are drawn; with steps in time CPU and GPU remove the same ones) |
 
+**Pion decay with products, π → μ ν** (section 32, `pion_decay.in`, `decay_products_check.py`:
+100 000 point-like mono-energetic pions at γ = 5 in a field-free plasma, so every muon flies
+straight from its birth; the reference is the two-body kinematics, coded independently in Python):
+
+| case | result |
+|---|---|
+| lab energy of the muons (flat between γ(E* ∓ βp*)) | 402.942 … 694.831 MeV in the run, 402.940 … 694.842 MeV expected; Kolmogorov–Smirnov distance from the flat spectrum D√N = 0.92 (72 473 muons); mean 548.63 vs γE* = 548.89 (0.8 σ) |
+| transverse momentum, largest lab angle | largest p_⊥ = 29.7921 MeV/c = p*; largest angle 57.5880 mrad = asin(p*/(m_μ βγ)); ⟨p_⊥²⟩/p*² = 0.6656 (2/3) |
+| birth points, reconstructed from r = v_⊥(t − t_b) of each muon | exponential law with γτ_π = 232.21 ω_p⁻¹: D√N = 0.56; ξ of each muon = pion up to t_b, muon from there, to 3.4·10⁻³ (bunch size 10⁻³; without the decay point inside the step it would be 3·10⁻²) |
+| number of muons against t; macro-particles; charge | 72 473 at t = 300, N(1 − exp(−t/(γτ_π))) = 72 525.7 (largest deviation on the way 1.0 σ); pions + muons = 100 000 at every step; total charge constant to the print precision of the log (4·10⁻¹⁰) |
+| the muons decay in turn (`mup.lifetime = 400`) | 6106 of 72 481 muons have decayed at t = 300, expected 6142.7 (1.9 σ on the way) |
+| the same with steps along z | energies 402.941 … 694.840 MeV, D√N = 1.36; largest angle 57.5880 mrad; birth points D√N = 0.99 with βγτ_π = 227.52, ξ to 3.7·10⁻³; 73 570 muons at z = 300, expected 73 248.0 (3.1 σ on the way; with 400 000 pions and two other seeds: 292 985 and 292 477 vs 292 991.9, i.e. −0.02 σ and −1.8 σ); muon decays 6383 vs 6357.6 |
+| restart; 2 and 3 MPI ranks vs serial (pions and muons cross the rank boundary); 2 ranks with steps along z | restart bit-identical; particles and axis files bit-identical (the same pions decay into the same muons), fields round-off |
+
 **MPI vs serial** (`validation/cmp_runs.py` compares every output file; serial runs with
 `beams.xi_shape = ngp`, one OpenMP thread per rank, 2 cores; P = 3, 4 oversubscribed):
 
