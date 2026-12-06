@@ -89,6 +89,9 @@ public:
     // append particles (7 doubles each) that are already in the leapfrog layout; nothing else is touched
     void append_new(const std::vector<double>& p7);
     void set_passive(bool p) { passive_ = p; }
+    // decay of the daughter in the rest of its birth step: decay model (0, 1 remove, 2 weight) and proper lifetime
+    // of the daughter beam
+    void set_daughter_decay(int model, Real tau) { ddecay_ = model; ditau_ = model != 0 ? Real(1) / tau : Real(0); }
     // adaptive time step: min over live particles of max(gamma, gthr) * m / |q|
     // (omega_beta^2 = (|q|/m) n / (2 gamma)); +inf for rigid beams or with <beam>.adaptive_dt = 0
     double min_gamma_eff(double gthr) const;
@@ -191,6 +194,8 @@ private:
     Real du_ = 0, dg_ = 0;          // daughter momentum and energy in the parent rest frame, units of the daughter mass
     double dtau_s_ = 0;             // proper lifetime of the daughter, s
     IView1D conv_;                  // 1: this slot holds a daughter made in the last push
+    int ddecay_ = 0;                // decay model of the daughter beam
+    Real ditau_ = 0;                // 1 / proper lifetime of the daughter, omega_p
     Real rr_ = 0;   // (2/3) r_e k_p q^2/m, 0 = no radiation reaction
     int rrmodel_ = 0;                       // pusher.rr_model: 0 classical (imp_rr), 1 stochastic, 2 gaussian
     Real rr_chiK_ = 0, rr_nK_ = 0;          // see Radiation.hpp

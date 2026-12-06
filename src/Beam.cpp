@@ -1069,6 +1069,8 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
     // decay products: the slot of a decayed particle receives the daughter and is flagged (take_converted)
     const bool prod = products_ && decay == 1;
     const Real ust = du_, gst = dg_;
+    const int ddec = ddecay_;
+    const Real ditau = ditau_;
     if (prod && static_cast<int>(conv_.extent(0)) != Np_) conv_ = IView1D(name_ + ".conv", Np_);
     auto conv = conv_;
     Kokkos::parallel_for("beam.push", Range(i0, Np_), KOKKOS_LAMBDA(int i) {
@@ -1287,6 +1289,12 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
                         if (zstep) {
                             if (ud.z > vzmin * gd) t2 *= gd / ud.z;
                             else ok = false;                       // the daughter cannot be stepped in z: removed
+                        }
+                        // the daughter decays in turn: its survival over its own part of the step
+                        if (ok && ddec != 0) {
+                            const Real ad = t2 * ditau / gd;
+                            if (ddec == 2) w(i) *= Kokkos::exp(-ad);
+                            else if (ion_rand(dkey, id, 4) < -Kokkos::expm1(-ad)) ok = false;
                         }
                         const Real omvzd = (Real(1) + ud.x * ud.x + ud.y * ud.y) / (gd * (gd + ud.z));
                         const Real xd = X + u.x / gam * t1 + ud.x / gd * t2, yd = Y + u.y / gam * t1 + ud.y / gd * t2;

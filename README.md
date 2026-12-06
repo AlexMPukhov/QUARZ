@@ -403,7 +403,7 @@ pushing the same number of particles: a test with 2 × 400 000 pions over 1.3 de
 decay itself) and 8.0 s when the pions are only removed and the beam shrinks (8 threads; on an
 RTX 5090: 6.8 s with products, 6.1 s without). The decay point
 is drawn from the exponential law within the step: the pion covers the first part of the step, the
-muon the rest. The muon beam is an ordinary beam: it has the PDG muon lifetime and decays in turn
+muon the rest (over which it can already decay itself). The muon beam is an ordinary beam: it has the PDG muon lifetime and decays in turn
 (its products are not created), it inherits `passive` from the pion beam, and its own keys apply
 under its name (`<beam>_mu.decay = 0`, `<beam>_mu.lifetime`, `<beam>_mu.scattering`,
 `<beam>_mu.pusher`, …); it appears in `beams.txt`, in the particle dumps and in the openPMD output
