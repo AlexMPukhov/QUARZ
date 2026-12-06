@@ -229,6 +229,7 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
         for (size_t b = 0; b < beams_.size(); ++b) {
             std::cout << "Beam '" << beams_[b]->name() << "': " << nglobal[b] << " macro-particles"
                       << (beams_[b]->rigid() ? " (rigid)" : "") << "\n";
+            if (!beams_[b]->analytic()) std::cout << "  " << beams_[b]->particle_description() << "\n";
             if (beams_[b]->scattering()) std::cout << "  " << beams_[b]->scattering_description() << "\n";
         }
         std::filesystem::create_directories(outdir_);

@@ -4,6 +4,7 @@
 #include "Ionization.hpp"
 #include "Config.hpp"
 #include "OpenPMDReader.hpp"
+#include "Particles.hpp"
 #include "Pushers.hpp"
 #include "SliceData.hpp"
 
@@ -156,6 +157,40 @@ Beam::Beam(const Config& cfg, const std::string& name, const RadialGrid& grid, c
         sc_.seed = static_cast<uint64_t>(cfg.get_int("scattering.seed", 1)) * 0x9e3779b97f4a7c15ULL ^
                    std::hash<std::string>{}(name);
         if (rigid_) throw std::runtime_error(name + ".scattering: not for rigid beams");
+    }
+    // ---- decay of unstable particles: <beam>.lifetime = proper lifetime (set by <beam>.species for muons and
+    // pions), <beam>.decay = 1 | remove (Monte-Carlo removal, default when a lifetime is given) | weight | 0
+    {
+        const bool has_tau = cfg.has(name + ".lifetime");
+        std::string d = cfg.get_string(name + ".decay", has_tau ? "1" : "0");
+        std::transform(d.begin(), d.end(), d.begin(), ::tolower);
+        if (d == "0" || d == "false" || d == "no" || d == "off") decay_ = 0;
+        else if (d == "1" || d == "true" || d == "yes" || d == "on" || d == "remove") decay_ = 1;
+        else if (d == "weight") decay_ = 2;
+        else throw std::runtime_error(name + ".decay must be 0 | 1 (= remove) | weight");
+        if (decay_ && !has_tau)
+            throw std::runtime_error(name + ".decay needs the proper lifetime " + name + ".lifetime (e.g. 2.2e-6 s), or a "
+                                     "named unstable particle (" + name + ".species = muon- | muon+ | pion- | pion+)");
+        if (decay_ && rigid_) {
+            if (cfg.has(name + ".decay")) throw std::runtime_error(name + ".decay: not for rigid beams");
+            decay_ = 0;
+        }
+        if (has_tau) {
+            const std::string raw = cfg.get_string(name + ".lifetime");
+            const double n0 = cfg.get_double("units.n0_cm3", 0.0);
+            if (decay_) {
+                try { tau_ = cfg.get_double(name + ".lifetime"); }
+                catch (const std::exception& e) {
+                    throw std::runtime_error(std::string(e.what()) + "\n  (the particles of beam '" + name + "' decay: give the "
+                                             "reference density units.n0, or switch the decay off with " + name + ".decay = 0)");
+                }
+                if (!(tau_ > 0)) throw std::runtime_error(name + ".lifetime must be positive");
+                if (n0 > 0) tau_s_ = tau_ / (5.64146e4 * std::sqrt(n0));
+            }
+            (void)raw;
+        }
+        decay_seed_ = static_cast<uint64_t>(cfg.get_int(name + ".decay_seed", 1)) * 0xc2b2ae3d27d4eb4fULL ^
+                      std::hash<std::string>{}(name + "#decay");
     }
     if (qm) {   // empty beam, filled by add_new
         std::vector<double> none;
@@ -914,6 +949,20 @@ std::string Beam::scattering_description() const {
     return o.str();
 }
 
+std::string Beam::particle_description() const {
+    std::ostringstream o;
+    o << std::setprecision(10) << "charge " << q_ << " e, mass " << m_ << " m_e";
+    const std::string pn = particle_name(q_, m_);
+    if (!pn.empty()) o << " (" << pn << ")";
+    if (decay() != 0) {
+        o << std::setprecision(8) << "; proper lifetime " << tau_ << " / omega_p";
+        if (tau_s_ > 0) o << " (" << tau_s_ << " s)";
+        o << ", decay: " << (decay_ == 1 ? "macro-particles removed with probability 1 - exp(-dt / (gamma tau))"
+                                         : "weights fall by exp(-dt / (gamma tau))");
+    } else if (decay_ != 0) o << "; rigid: no decay";
+    return o.str();
+}
+
 double Beam::min_gamma_eff(double gthr) const {
     if (!adaptive_dt()) return std::numeric_limits<double>::infinity();
     auto px = px_; auto py = py_; auto pz = pz_; auto w = w_;
@@ -964,6 +1013,9 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
     const Real chiK = rr_chiK_, nK = rr_nK_;
     const uint64_t rkey = ion_mix(rr_seed_ ^ ion_mix(static_cast<uint64_t>(step) + 0x7a3c19ULL));
     const bool m1 = m1_;
+    const int decay = move ? decay_ : 0;
+    const Real itau = decay_ ? Real(1) / tau_ : Real(0);
+    const uint64_t dkey = ion_mix(decay_seed_ ^ ion_mix(static_cast<uint64_t>(step) + 0x3c6ef372ULL));
     const bool spin = spin_;
     const Real an = anom_;
     auto sx = sx_; auto sy = sy_; auto sz = sz_;
@@ -1122,6 +1174,18 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
         const Real p2 = u.x * u.x + u.y * u.y;
         const Real gam = Kokkos::sqrt(Real(1) + p2 + u.z * u.z);
         const Real omvz = (Real(1) + p2) / (gam * (gam + u.z));
+        if (decay != 0) {
+            // decay in flight over the lab time dt at the time-centred gamma: survival exp(-dt / (gamma tau)).
+            // Removal: random number from a hash of the particle's state at the start of the step (independent
+            // of its memory index, rank and thread). Daughters are not created.
+            const Real a = dt * itau / gam;
+            if (decay == 2) w(i) *= Kokkos::exp(-a);
+            else {
+                union { double d; uint64_t u; } bx{X}, by{Y}, bz{xi(i)}, bp{pz(i)};
+                const uint64_t id = ion_mix(bx.u ^ ion_mix(by.u ^ ion_mix(bz.u ^ ion_mix(bp.u + 0x6a09e667ULL))));
+                if (ion_rand(dkey, id, 0) < -Kokkos::expm1(-a)) w(i) = Real(0);
+            }
+        }
         const Real xn = X + u.x / gam * dt, yn = Y + u.y / gam * dt;
         x(i) = xn; y(i) = yn;
         px(i) = u.x; py(i) = u.y; pz(i) = u.z;
