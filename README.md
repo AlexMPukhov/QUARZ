@@ -389,6 +389,34 @@ on whenever a lifetime is known*, i.e. for `species = muon±, pion±` and for an
 particle without it stops the run with a message (set `units.n0` or `decay = 0`). For scale:
 γτc is 3.8 km for a 500 MeV muon and 36 m for a 500 MeV pion.
 
+**Steps in time or along z (`time.variable`).** By default a step is a snapshot of the box at the
+time t: all beam particles advance by Δt, and the plasma of the whole box has the density at the
+lab position of the box head, z = t + ξ_max. A slice a distance L behind the head is then given
+the plasma that it will reach a time L/c later. For beams at v ≈ c in a slowly varying plasma this
+makes no difference. For a slow witness far behind the driver in a tapered plasma it does: the wake
+phase at the witness is off by Φ (L/ζ)(1 − β)/β ≈ Φ/(2γ²) (Φ = wake phase at the witness, ζ its
+distance behind the driver); 1 rad for a 500 MeV muon nine plasma periods behind the driver.
+
+With `time.variable = z` the slow variable
+is s = z, with ξ = z − t: a step is the plane z = s, and the slices of the box are the same plasma
+layer at successive times: first the driver crosses it, then the witness. The layer has one
+density, n(s), so one density for the whole box is exact, and `plasma.z_table`,
+`plasma.density(x,y,z)` are read at z = s. The beam particles are the crossings of the plane: each
+advances by Δs = `time.dt` along z, i.e. by its own time Δs/v_z,
+
+    dξ/ds = 1 − 1/v_z,   dx/ds = v_x/v_z,   du/ds = (q/M)(E + v × B)/v_z ,
+
+with the same pushers (v_z of the kick is taken at the mean momentum of the kick: one predictor
+push, second order in Δs); decay, radiation reaction, scattering and spin use the particle's time.
+The weight of a macro-particle per ξ is then the flux through the plane, and the deposited density
+is flux/v_z. Consequences for the input and output: the beam profiles of the deck describe the beam
+as it crosses the first plane (ξ = −c × arrival time; `n0` is the flux, the density is `n0`/β_z);
+`time.start` is the position of the first plane, and the time column of the logs and the time of
+the dumps is s. Particles with v_z < `time.vz_min` (10⁻³) cannot be stepped in z and are removed.
+Analytic and rigid beams are unchanged. Not available with a laser (the envelope solver steps in
+time). For v_z → 1 the two choices agree: a γ = 1000 witness in a blowout differs by 8·10⁻⁸ in
+⟨γ⟩ after 200 k_p⁻¹ (section 31).
+
 Leapfrog start-up uses a half kick. The quantity 1 − v_z is evaluated as
 (1+p⊥²)/(γ(γ+p_z)) to avoid cancellation.
 
@@ -1012,6 +1040,8 @@ The generated grid is written to `out/grid.txt` (j, r_j, h_j, V_j).
 | `xi.convention` | — (required) | must be `z-t`: states that the deck uses ξ = z − t (v2.0.0 and later). Decks without it are refused, so that a v1 deck (ξ = t − z) cannot run unnoticed; `tools/convert_deck.py` converts a v1 deck and adds the key |
 | `xi.min`, `xi.max`, `xi.step` | —, 0, — | box (ξ = z − t; the head of the box is at `xi.max`) and slice spacing Δξ. The slices are xi.max, xi.max − Δξ, … |
 | `time.dt`, `time.steps`, `time.start` | 0, 0, 0 | beam time step and number of steps (0 = one quasi-static solve). With `time.adaptive`, `time.dt` (if given) is the largest step |
+| `time.variable` | `t` | slow variable of the run (section 1, "Steps in time or along z"). `t`: a step is a snapshot at the time t, the beams advance by Δt = `time.dt`, the plasma of the box has the density at the lab position of the box head. `z`: a step is the plane z = s, the beams advance by Δs = `time.dt` along z (each particle by its time Δs/v_z), the plasma is the layer at z = s; `time.start` is the first plane, the logs hold s in the time column. For slow witnesses (muons, pions, ions) in a tapered plasma. Not with a laser |
+| `time.vz_min` | 10⁻³ | `time.variable = z`: particles with v_z below this are removed |
 | `time.t_end` | — | end the run at this time instead of after `time.steps` steps (then only an upper bound); the last step is shortened to land on it exactly, without a tiny final step |
 | `time.adaptive` | 0 | adaptive beam time step from the betatron period, see below |
 | `time.nt_per_betatron` | 20 | steps per betatron period, 2π/(ω_β Δt) |
@@ -1079,7 +1109,7 @@ Errors name the position, e.g. `parser: unknown symbol 'q' … at position 2 in 
 | `plasma.channel_depth`, `plasma.channel_radius` | | for `channel` |
 | `plasma.radial_table` | | `r:n` pairs, piecewise linear |
 | `plasma.rmax` | ∞ | plasma column radius |
-| `plasma.z_table` | | `z:n` pairs; longitudinal profile at the lab position of the box front |
+| `plasma.z_table` | | `z:n` pairs; longitudinal profile at the lab position of the box front (with `time.variable = z`: at the plane z = s) |
 | `plasma.neutralize` | yes if no positive species | add an immobile neutralising background |
 | `plasma.seed` | 1 | RNG seed (thermal plasma) |
 | `<species>.charge` | −1 | charge in units of e |
@@ -1794,6 +1824,18 @@ exp(−t/(γτ))):
 A tapered-density case built on this (500 MeV muons kept in phase behind a driver at c, with the
 question where the plasma density is taken) is in `benchmarks/muon_taper`.
 
+**Steps along z** (section 31, `time.variable = z`; the references of section 30 with
+dz/dξ = −v_z/(1 − v_z), and the design orbit of `benchmarks/muon_taper`):
+
+| case | result |
+|---|---|
+| 500 MeV muon in a linear wake | γ(ξ) to 1.2·10⁻⁴, z(ξ) to 8·10⁻⁹ of the Hamiltonian orbit; dephasing length 201.74 vs 201.74 of linear theory (π β₀/(1 − β₀) = 201.73; in time 204.88) |
+| antiproton (γ = 1.5), C⁶⁺ (γ = 1.2) through a nonlinear wake | γ(ξ) to 1.0·10⁻³ and 3.0·10⁻³; they leave the box at the predicted plane (z = 23.420, 9.887) |
+| decay: π⁻ at γ = 5, μ⁺ with weights | 4601 of 100 000 survive, exp(−z/(v_z γτ)) N = 4611 (largest deviation 1.5 σ); weights to 1.2·10⁻¹⁰ |
+| γ = 1000 witness in a blowout (deck of section 4), steps in z vs steps in t | ⟨γ⟩ to 7.8·10⁻⁸ (gain 87.9), r_rms to 6.5·10⁻⁵, ⟨ξ⟩ to 10⁻⁹ |
+| 500 MeV muon 58.9 rad behind a weak driver, designed taper n(z) given as it is (not shifted to the head) | wake phase at the muon − designed phase: −0.021 rad at the start and after 240 k_p⁻¹ (the nonlinear lag of the wake, also in uniform plasma); the same table in a run that steps in time: −0.99 rad. Over the full 2000 k_p⁻¹ of the benchmark: −0.021 → −0.020 rad, γ to 9·10⁻⁴ of the design |
+| restart; 2 and 3 MPI ranks vs serial | restart bit-identical; particles and axis files bit-identical, fields round-off |
+
 **MPI vs serial** (`validation/cmp_runs.py` compares every output file; serial runs with
 `beams.xi_shape = ngp`, one OpenMP thread per rank, 2 cores; P = 3, 4 oversubscribed):
 
@@ -1847,8 +1889,9 @@ focusing gradient at r = 0.01 is 0.88 instead of 0.5.
 - `benchmarks/muon_taper`: 500 MeV muons (`species = muon-`) behind a driver at c in a plasma
   with falling density that keeps them in the accelerating phase; the design tool, the decks for a
   linear wake and for a 5 nC, 8.5 kA electron driver at 10¹⁵ cm⁻³, and the comparison with the orbit
-  equations (three runs of 6 minutes on 8 cores each). Its README also shows what the head-density
-  rule of the quasi-static box means for a slow witness and how the table is shifted.
+  equations (runs of 6 minutes on 8 cores each). Its README also shows what the head-density
+  rule of the quasi-static box means for a slow witness, and the two ways around it: steps along z
+  (`time.variable = z`) or a shifted table.
 - **Cost of m = 1:** about 10× an axisymmetric run: 8 particles per ring,
   plus the extra field solves and Picard iterations (blowout test: 11 s vs
   1 s per sweep).

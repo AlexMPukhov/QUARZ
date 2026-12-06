@@ -7,10 +7,10 @@
 export OMP_PROC_BIND=false OMP_NUM_THREADS=8
 B=$(pwd); QUARZ=${QUARZ:-$B/../../build/quarz}
 
-# 1. linear wake, witness nine plasma periods behind the driver: three decks, three runs, figure
+# 1. linear wake, witness nine plasma periods behind the driver: four decks, four runs, figure
 mkdir -p linear && cd linear
 python3 $B/taper.py linear . || exit 1
-for n in shifted naive uniform; do $QUARZ lin_$n.in > log_$n.txt 2>&1 & done; wait
+for n in zstep shifted naive uniform; do OMP_NUM_THREADS=6 $QUARZ lin_$n.in > log_$n.txt 2>&1 & done; wait
 python3 $B/taper.py plot-linear .
 cd $B
 
