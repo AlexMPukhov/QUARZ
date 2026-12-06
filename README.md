@@ -1776,6 +1776,24 @@ deck also runs as a Slurm batch job, by ssh on the shared file system and by ssh
 remote directory + rsync: all three give the local frames bit for bit (checked with a single-node
 Slurm 23.11 installation and OpenSSH in the container), and Stop ends the job (`scancel`, process group).
 
+**Beam particles of any charge and mass, named particles, decay in flight** (section 30,
+`particles.in`, `particles_strong.in`, `decay.in`, `particles_check.py`; the reference is the
+Hamiltonian orbit on the axis, γ − u_z + (q/M)ψ = const, integrated in the ψ of the axis file, and
+exp(−t/(γτ))):
+
+| case | result |
+|---|---|
+| 500 MeV muon (`species = muon-`, γ₀ = 5.732) crossing a linear wake (n_b = 0.01) | γ(ξ) to 1.2·10⁻⁴ of its change, t(ξ) to 8·10⁻⁹; largest energy gain 1.2500·10⁻³ mc² vs 1.2398·10⁻³ of linear theory (Green's function; +0.8 %: nonlinearity at n_b = 0.01); dephasing time (energy maximum → minimum) 204.89 vs 204.88 (π/(1 − β₀) = 204.87) |
+| antiproton (γ = 1.5) and C⁶⁺ (`charge = 6`, `mass = 21874.66`, γ = 1.2) crossing a nonlinear wake and leaving the box through its rear end | γ(ξ) to 8.6·10⁻⁴ and 1.3·10⁻³; exit time within the output step that contains the predicted one (31.420, 17.887); the run goes on without them |
+| muons at the two sides of the trapping threshold γ₀ − u_z0 = (q/M)(ψ − ψ₀)_max = 7.66·10⁻³ | γ₀ = 90: trapped, γ grows monotonically to 332 at the rate (q/M)E_z (to 2.5·10⁻⁴), γ(ξ) to 4.7·10⁻⁵; γ₀ = 40: γ rises to 103.17 (predicted 103.28), falls again, the muon slips out |
+| decay: π⁻ at γ = 5 (default of the named particle: macro-particles removed), t = 3 γτ | 4972 of 100 000 survive, expected 4907 (lifetime from the run / τ = 1.0044 ± 0.0046; largest deviation on the way 1.4 σ) |
+| decay with weights (`decay = weight`): μ⁺ at γ = 20, and a particle with its own `lifetime` | charge fraction 0.991110 and 0.925170 = exp(−t/(γτ)) to 1.2·10⁻¹⁰ (print precision) |
+| restart; 2 and 3 MPI ranks vs serial (a slow beam crosses the ranks while it decays) | restart bit-identical; MPI: particles and axis files bit-identical (the same macro-particles decay), fields round-off (10⁻¹²) |
+| the same decks on an RTX 5090 (CUDA 13) | the same numbers, the same 4972 pions survive |
+
+A tapered-density case built on this (500 MeV muons kept in phase behind a driver at c, with the
+question where the plasma density is taken) is in `benchmarks/muon_taper`.
+
 **MPI vs serial** (`validation/cmp_runs.py` compares every output file; serial runs with
 `beams.xi_shape = ngp`, one OpenMP thread per rank, 2 cores; P = 3, 4 oversubscribed):
 
@@ -1826,6 +1844,11 @@ focusing gradient at r = 0.01 is 0.88 instead of 0.5.
   periods, while ⟨y⟩ stays at 10⁻¹⁴ thanks to `mirror_y`. See
   `validation/quarz_hosing.png`. It is a qualitative demonstration and has not
   been compared quantitatively with hosing theory.
+- `benchmarks/muon_taper`: 500 MeV muons (`species = muon-`) behind a driver at c in a plasma
+  with falling density that keeps them in the accelerating phase; the design tool, the decks for a
+  linear wake and for a 5 nC, 8.5 kA electron driver at 10¹⁵ cm⁻³, and the comparison with the orbit
+  equations (three runs of 6 minutes on 8 cores each). Its README also shows what the head-density
+  rule of the quasi-static box means for a slow witness and how the table is shifted.
 - **Cost of m = 1:** about 10× an axisymmetric run: 8 particles per ring,
   plus the extra field solves and Picard iterations (blowout test: 11 s vs
   1 s per sweep).
@@ -1942,7 +1965,8 @@ comparison, the blowout on the stretched grid, and the SMI run.
 | `src/PlasmaSpecies.*` | loading, mode deposits (sources, S₊), Adams–Bashforth push in ξ (with the ponderomotive force) |
 | `src/Laser.*` | laser envelope solver (complex tridiagonal per slice), ponderomotive arrays, laser diagnostics |
 | `src/Ionization.*` | element tables, ADK and cycle-averaged laser rates, Bethe impact cross-section; the ionization kernel is in `PlasmaSpecies.cpp` |
-| `src/Beam.*` | beam loading, 2D deposit, push, diagnostics |
+| `src/Beam.*` | beam loading, 2D deposit, push, decay in flight, diagnostics |
+| `src/Particles.hpp` | named beam particles: charge, mass, proper lifetime (PDG) |
 | `src/Pushers.hpp` | Boris, Vay, Higuera–Cary and the two schemes of the IMP note (+ radiation reaction) |
 | `src/Radiation.hpp` | stochastic radiation reaction: photon statistics, zero-inflated Gamma sampler of the step energy loss |
 | `src/Simulation.*` | slice sweep, pipelined time loop, MPI messages, output |

@@ -1,0 +1,43 @@
+xi.convention = z-t
+# 500 MeV mu- in the first bucket of a 5 nC, 8.5 kA electron driver at 1e15 cm^-3 (uniform density).
+# Written by benchmarks/muon_taper/taper.py design; see the README there.
+units.n0 = 1e15 cm^-3                 # reference: 1/k_p = 168.05 um, E0 = 3.04 GV/m
+grid.type      = regions
+grid.rmax      = 40
+grid.regions   = 3:0.02  12:0.05  40:0.2
+grid.max_ratio = 1.05
+xi.min  = -38.79
+xi.max  = 0
+xi.step = 0.02
+time.dt    = 2.5
+time.steps = 500
+plasma.species = electrons
+electrons.ppc  = 4
+plasma.z_table = 0.000000:1.00000000
+
+bunch driver {
+  species  = electron
+  energy   = 1 GeV
+  charge   = 5 nC
+  sigma_z  = 70 um                  # peak current 8.5 kA
+  sigma_r  = 50 um                  # assumed here
+  xi0      = -2.0
+  rigid    = 1                      # driver at v = c, not evolving
+  analytic = 1                      # deposited on the grid without particles
+}
+
+bunch mu {                          # test muons (no beam loading)
+  species  = muon-                  # charge -1, mass 206.768 m_e, lifetime 2.197 us (decay on)
+  energy   = 500 MeV
+  xi0      = -5.93582
+  sigma_r  = 0.1
+  sigma_xi = 0.05
+  emit_n   = 1.2e-3                 # matched to the ion column at 1e15 cm^-3
+  n0       = 1e-8
+  macroparticles = 5000
+  passive  = 1
+}
+
+output.dir   = out_mu_uniform
+output.every = 25
+output.field_files = 0
