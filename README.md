@@ -380,14 +380,39 @@ unit, e.g. `2.2e-6 s`, or a number in 1/ω_p; the named muons and pions carry th
 exp(−Δt/(γτ)), γ at the middle of the step. `<beam>.decay = 1` (or `remove`) removes
 macro-particles at random with that probability; `<beam>.decay = weight` lowers every weight by the
 factor instead (no random numbers, smooth beam loading, the number of macro-particles stays);
-`<beam>.decay = 0` switches the decay off. The daughters (μ → e ν ν̄, π → μ ν) are not created:
-the charge of the beam simply falls. The random numbers are a hash of the particle's state at the
+`<beam>.decay = 0` switches the decay off. The products of the muon decay (μ → e ν ν̄) are not
+created: the charge of the beam simply falls. The random numbers are a hash of the particle's state at the
 start of the step, of the step number and of `<beam>.decay_seed`, so restarts and MPI runs remove
 the same particles. Rigid beams do not decay. *Default (accepted on 2026-12-06): the decay is
 on whenever a lifetime is known*, i.e. for `species = muon±, pion±` and for any beam with
 `lifetime`; a lifetime in seconds needs the reference density `units.n0`, and a named unstable
 particle without it stops the run with a message (set `units.n0` or `decay = 0`). For scale:
 γτc is 3.8 km for a 500 MeV muon and 36 m for a 500 MeV pion.
+
+**Pion decay with its muon (`<beam>.decay_products`; accepted on 2026-12-06).** A pion beam decays
+as π± → μ± ν_μ (two-body, branching taken as 100 %; the true value is 99.988 %). In the pion rest
+frame the muon has p* = (m_π² − m_μ²)/(2 m_π) = 29.792 MeV/c in a direction drawn isotropically;
+it is boosted with the velocity of the pion. The neutrino is not followed. *No macro-particles are
+bred:* the decayed pion macro-particle itself becomes the muon, with the same weight, charge sign
+and position, and moves to a muon beam that is created automatically (`<beam>.decay_beam`, default
+`<beam>_mu`; do not list it in `beams`). The number of live macro-particles of the two beams
+together never grows, the charge on the grid does not change at the decay, and the cost is that of
+the pion beam alone (section 32: run time within 2 % of the run without products). The decay point
+is drawn from the exponential law within the step: the pion covers the first part of the step, the
+muon the rest. The muon beam is an ordinary beam: it has the PDG muon lifetime and decays in turn
+(its products are not created), it inherits `passive` from the pion beam, and its own keys apply
+under its name (`<beam>_mu.decay = 0`, `<beam>_mu.lifetime`, `<beam>_mu.scattering`,
+`<beam>_mu.pusher`, …); it appears in `beams.txt`, in the particle dumps and in the openPMD output
+as a species of its own. The random numbers (decay point, direction) come from the same hash as
+the decay itself, so restarts and MPI runs make the same muons. Both with steps in time and with
+`time.variable = z` (a muon with v_z below `time.vz_min` cannot be stepped in z and is removed;
+this needs a pion slower than β = 0.27). `decay_products` needs `decay = remove`; with
+`decay = weight` every macro-particle would have to split, so the products are then off.
+*Default (proposal, not yet decided): on for `species = pion±` with `decay = remove`*, since the
+muons are what such a run is about and they cost nothing extra; `<beam>.decay_products = 0`
+gives the bare removal of the pions. Not included: the polarization of the muon (it is born with
+helicity ∓1 in the pion rest frame; a muon beam with `spin` starts with the direction given in
+the deck), and the rare branches (π → e ν: 1.2·10⁻⁴).
 
 **Steps in time or along z (`time.variable`).** By default a step is a snapshot of the box at the
 time t: all beam particles advance by Δt, and the plasma of the whole box has the density at the
@@ -1219,8 +1244,10 @@ separate species.
 |---|---|---|
 | `<beam>.charge`, `<beam>.mass` | −1, 1 | charge in e and mass in m_e of the beam particles, any values (protons: 1, 1836.15; C⁶⁺: 6, 21874.66). Or `<beam>.species` (table of common names above) |
 | `<beam>.lifetime` | — (muons, pions: PDG) | proper lifetime τ of the particles: a time with its unit (`2.2e-6 s`, needs `units.n0`) or a number in 1/ω_p. Set by `<beam>.species` for `muon±` (2.1969811·10⁻⁶ s) and `pion±` (2.6033·10⁻⁸ s) |
-| `<beam>.decay` | 1 if a lifetime is known (accepted on 2026-12-06, see §1) | decay in flight with the survival probability exp(−Δt/(γτ)) per step: `1` or `remove` = macro-particles removed at random; `weight` = the weights fall (no random numbers); `0` = off. Daughters are not created; rigid beams do not decay |
-| `<beam>.decay_seed` | 1 | seed of the random removal |
+| `<beam>.decay` | 1 if a lifetime is known (accepted on 2026-12-06, see §1) | decay in flight with the survival probability exp(−Δt/(γτ)) per step: `1` or `remove` = macro-particles removed at random; `weight` = the weights fall (no random numbers); `0` = off. Rigid beams do not decay |
+| `<beam>.decay_products` | 1 for `pion±` with `decay = remove` (proposal), else 0 | π± → μ± ν_μ (accepted on 2026-12-06, see §1): the decayed macro-particle becomes one muon of the same weight (isotropic in the pion rest frame, p* = 29.792 MeV/c, boosted) in the beam `<beam>.decay_beam`; no new macro-particles. `0`: the pion is only removed. Pions only; needs `decay = remove` |
+| `<beam>.decay_beam` | `<beam>_mu` | name of the muon beam of the decay products (created automatically, initially empty; not listed in `beams`). Its keys (`<name>.decay`, `.lifetime`, `.scattering`, `.pusher`, `.spin`, …) apply as for any beam; default lifetime: the muon's |
+| `<beam>.decay_seed` | 1 | seed of the random removal and of the decay kinematics |
 | `<beam>.profile` | `gaussian` | `gaussian` \| `flattop` \| `file` \| `openpmd` \| `parsed` |
 | `<beam>.n0` | — | peak density / n₀ (of the uncut bunch) |
 | `<beam>.sigma_r` | — | rms size per transverse coordinate (σ_x = σ_y) |
@@ -1545,7 +1572,7 @@ All results can be reproduced with `validation/run_validation.sh`:
 
 ```bash
 cd validation
-./run_validation.sh -j 4 -c          # full suite (sections 1-31), compared with reference_full.txt
+./run_validation.sh -j 4 -c          # full suite (sections 1-32), compared with reference_full.txt
 ./run_validation.sh -q -j 4 -c       # quick regression test after code changes (~2 min on 2 cores)
 ./run_validation.sh -c 9 10          # selected sections only
 ```
@@ -2009,7 +2036,7 @@ comparison, the blowout on the stretched grid, and the SMI run.
 | `src/PlasmaSpecies.*` | loading, mode deposits (sources, S₊), Adams–Bashforth push in ξ (with the ponderomotive force) |
 | `src/Laser.*` | laser envelope solver (complex tridiagonal per slice), ponderomotive arrays, laser diagnostics |
 | `src/Ionization.*` | element tables, ADK and cycle-averaged laser rates, Bethe impact cross-section; the ionization kernel is in `PlasmaSpecies.cpp` |
-| `src/Beam.*` | beam loading, 2D deposit, push, decay in flight, diagnostics |
+| `src/Beam.*` | beam loading, 2D deposit, push, decay in flight (with the muon of the pion decay), diagnostics |
 | `src/Particles.hpp` | named beam particles: charge, mass, proper lifetime (PDG) |
 | `src/Pushers.hpp` | Boris, Vay, Higuera–Cary and the two schemes of the IMP note (+ radiation reaction) |
 | `src/Radiation.hpp` | stochastic radiation reaction: photon statistics, zero-inflated Gamma sampler of the step energy loss |

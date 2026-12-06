@@ -962,7 +962,7 @@ sec32() {
     unset QUARZ_ZSTEP
     # (d) restart and MPI: pions and muons cross the rank boundary of the 2-rank run at xi = -10
     export OMP_NUM_THREADS=1
-    local M="pion_decay.in time.steps=10 time.dt=8 output.beam_every=5 beams.xi_shape=ngp pim.nparticles=20000 pip.nparticles=20000 pim.xi0=-9.5 pip.xi0=-9.5"
+    local M="pion_decay.in time.steps=10 time.dt=8 output.beam_every=5 output.every=5 beams.xi_shape=ngp pim.nparticles=20000 pip.nparticles=20000 pim.xi0=-9.5 pip.xi0=-9.5"
     $QS $M checkpoint.every=4 checkpoint.keep=0 checkpoint.dir=out_pid_chk output.dir=out_pid_A > /dev/null
     $QS $M restart.from=out_pid_chk/chk_000004 output.dir=out_pid_B > /dev/null
     echo " (d) restart (expected: bit-identical):"

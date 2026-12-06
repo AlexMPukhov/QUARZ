@@ -86,10 +86,10 @@ if mode == "spectrum":
     tot = P["alive"] + D["alive"]
     q = P["charge"] + D["charge"]
     dq = np.abs(q / q[0] - 1).max()
-    ok = z.max() < 4 and np.all(tot == N0) and dq < 1e-12
+    ok = z.max() < 4 and np.all(tot == N0) and dq < 2e-9
     print(f"  muons at {TN} = {t[-1]:.0f}: {int(D['alive'][-1])} of {int(N0)} pions, N (1 - exp(-{TN} / ({'beta ' if ZM else ''}"
           f"gamma tau_pi))) = {N0 * p[-1]:.1f}; largest deviation on the way {z.max():.2f} sigma; pions + muons = "
-          f"{int(tot.min())} ... {int(tot.max())} macro-particles; charge of both beams constant to {dq:.1e}  "
+          f"{int(tot.min())} ... {int(tot.max())} macro-particles; charge of both beams constant to {dq:.0e} (print precision of the log)  "
           f"{'OK' if ok else 'FAIL'} [verdict]")
 
 if mode == "chain":
@@ -109,7 +109,7 @@ if mode == "chain":
     m = exp_lost > 20
     z = np.abs(lost[m] - exp_lost[m]) / np.sqrt(exp_lost[m])
     dq = (P["charge"][0] - P["charge"][-1] - D["charge"][-1]) / P["charge"][0]
-    ok = z.max() < 4 and abs(dq - lost[-1] / N0) < 1e-12
+    ok = z.max() < 4 and abs(dq - lost[-1] / N0) < 2e-9
     print(f"  muons with the proper lifetime {tau_mu:g} / omega_p: {int(lost[-1])} of {int(N0 - P['alive'][-1])} have decayed "
           f"at {TN} = {t[-1]:.0f}, expected {exp_lost[-1]:.1f}; largest deviation on the way {z.max():.2f} sigma; "
-          f"charge lost {dq:.5f} = fraction of decayed muons {lost[-1] / N0:.5f}  {'OK' if ok else 'FAIL'} [verdict]")
+          f"charge lost {dq:.5f} of the initial charge = fraction of decayed muons {lost[-1] / N0:.5f}  {'OK' if ok else 'FAIL'} [verdict]")
