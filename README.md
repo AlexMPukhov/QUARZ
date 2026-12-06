@@ -383,7 +383,7 @@ factor instead (no random numbers, smooth beam loading, the number of macro-part
 `<beam>.decay = 0` switches the decay off. The daughters (μ → e ν ν̄, π → μ ν) are not created:
 the charge of the beam simply falls. The random numbers are a hash of the particle's state at the
 start of the step, of the step number and of `<beam>.decay_seed`, so restarts and MPI runs remove
-the same particles. Rigid beams do not decay. *Default (a proposal, to be confirmed): the decay is
+the same particles. Rigid beams do not decay. *Default (accepted on 2026-12-06): the decay is
 on whenever a lifetime is known*, i.e. for `species = muon±, pion±` and for any beam with
 `lifetime`; a lifetime in seconds needs the reference density `units.n0`, and a named unstable
 particle without it stops the run with a message (set `units.n0` or `decay = 0`). For scale:
@@ -1189,7 +1189,7 @@ separate species.
 |---|---|---|
 | `<beam>.charge`, `<beam>.mass` | −1, 1 | charge in e and mass in m_e of the beam particles, any values (protons: 1, 1836.15; C⁶⁺: 6, 21874.66). Or `<beam>.species` (table of common names above) |
 | `<beam>.lifetime` | — (muons, pions: PDG) | proper lifetime τ of the particles: a time with its unit (`2.2e-6 s`, needs `units.n0`) or a number in 1/ω_p. Set by `<beam>.species` for `muon±` (2.1969811·10⁻⁶ s) and `pion±` (2.6033·10⁻⁸ s) |
-| `<beam>.decay` | 1 if a lifetime is known (proposal, see §1) | decay in flight with the survival probability exp(−Δt/(γτ)) per step: `1` or `remove` = macro-particles removed at random; `weight` = the weights fall (no random numbers); `0` = off. Daughters are not created; rigid beams do not decay |
+| `<beam>.decay` | 1 if a lifetime is known (accepted on 2026-12-06, see §1) | decay in flight with the survival probability exp(−Δt/(γτ)) per step: `1` or `remove` = macro-particles removed at random; `weight` = the weights fall (no random numbers); `0` = off. Daughters are not created; rigid beams do not decay |
 | `<beam>.decay_seed` | 1 | seed of the random removal |
 | `<beam>.profile` | `gaussian` | `gaussian` \| `flattop` \| `file` \| `openpmd` \| `parsed` |
 | `<beam>.n0` | — | peak density / n₀ (of the uncut bunch) |
