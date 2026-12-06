@@ -1,0 +1,33 @@
+xi.convention = z-t
+# Static wake (one quasi-static solve) of the 2023 driver in a plasma of density nu * 1e15 cm^-3:
+#   electron bunch, 1 GeV, 5 nC, sigma_z = 70 um (peak current 8.5 kA), sigma_r = 50 um (assumed here)
+# run.sbatch runs it for a list of nu (plasma.z_table = 0:nu); taper.py design reads the axis files.
+units.n0 = 1e15 cm^-3                 # reference: 1/k_p = 168.05 um, E0 = 3.04 GV/m
+grid.type      = regions
+grid.rmax      = 40
+grid.regions   = 3:0.02  12:0.05  40:0.2
+grid.max_ratio = 1.05
+xi.min  = -70
+xi.max  = 0
+xi.step = 0.02
+time.dt    = 0
+time.steps = 0
+plasma.species = electrons
+electrons.ppc  = 4
+plasma.z_table = 0:1
+
+bunch driver {
+  species  = electron
+  energy   = 1 GeV
+  charge   = 5 nC
+  sigma_z  = 70 um
+  sigma_r  = 50 um
+  xi0      = -2.0
+  cut      = 4
+  rigid    = 1
+  macroparticles = 2000000
+}
+
+output.dir   = out_scan
+output.every = 1
+output.field_files = 0
