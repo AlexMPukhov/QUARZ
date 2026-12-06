@@ -1,3 +1,4 @@
+| the same deck on an RTX 5090 (CUDA 13), steps in time and along z | the same pions decay into muons with the same energy limits, angles and counts (72 473 and 73 570); the later decay of these muons removes other macro-particles than on the CPU (6009 and 6405 instead of 6106 and 6383; expected 6142.7 and 6357.6), because the boost rounds differently and the random numbers hash the particle state |
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/logo/quarz-logo-dark.svg">
@@ -396,8 +397,11 @@ it is boosted with the velocity of the pion. The neutrino is not followed. *No m
 bred:* the decayed pion macro-particle itself becomes the muon, with the same weight, charge sign
 and position, and moves to a muon beam that is created automatically (`<beam>.decay_beam`, default
 `<beam>_mu`; do not list it in `beams`). The number of live macro-particles of the two beams
-together never grows, the charge on the grid does not change at the decay, and the cost is that of
-the pion beam alone (section 32: run time within 2 % of the run without products). The decay point
+together never grows and the charge on the grid does not change at the decay. The cost is that of
+pushing the same number of particles: a test with 2 × 400 000 pions over 1.3 decay times takes
+9.4 s with stable pions, 10.6 s with decay and products (the 12 % are mostly the random draw of the
+decay itself) and 8.0 s when the pions are only removed and the beam shrinks (8 threads; on an
+RTX 5090: 6.8 s with products, 6.1 s without). The decay point
 is drawn from the exponential law within the step: the pion covers the first part of the step, the
 muon the rest. The muon beam is an ordinary beam: it has the PDG muon lifetime and decays in turn
 (its products are not created), it inherits `passive` from the pion beam, and its own keys apply
