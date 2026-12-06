@@ -39,13 +39,13 @@ ion.gamma     = 1.2
 ion.xi0       = -4.0
 
 mu_t.species  = muon-
-mu_t.gamma    = 60
+mu_t.gamma    = 90
 mu_t.decay    = 0
-mu_t.xi0      = -4.0
+mu_t.xi0      = -6.0
 mu_u.species  = muon-
-mu_u.gamma    = 30
+mu_u.gamma    = 50
 mu_u.decay    = 0
-mu_u.xi0      = -4.0
+mu_u.xi0      = -6.0
 
 # common to the test bunches: on the axis, no charge deposited, no scattering
 pbar.n0 = 1e-10

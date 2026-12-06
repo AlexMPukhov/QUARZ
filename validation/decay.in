@@ -1,25 +1,26 @@
 xi.convention = z-t
 # Decay in flight: mono-energetic test bunches in a uniform plasma without a driver (no fields).
+# units.n0 = 1e9 cm^-3 makes the lifetimes short in units of 1/omega_p (pion 46.4, muon 3919).
 # The surviving fraction must follow exp(-t / (gamma tau)), tau = proper lifetime.
-#   pim  pi-, gamma 50: named particle, decay on by default (macro-particles removed at random)
+#   pim  pi-, gamma 5:  named particle, decay on by default (macro-particles removed at random)
 #   mup  mu+, gamma 20: decay = weight (the weights fall, no random numbers)
 #   x    charge 2, mass 1000, lifetime 300 / omega_p given in the deck, gamma 30, decay = weight
 #   mus  mu-, gamma 3: slow, slips through the box (crosses the rank boundaries of an MPI run) and decays
 grid.type = uniform
 grid.rmax = 3
 grid.dr = 0.1
-xi.min = -4
+xi.min = -20
 xi.max = 0
-xi.step = 0.05
+xi.step = 0.1
 time.dt = 3.5
 time.steps = 200
-units.n0 = 1e13 cm^-3
+units.n0 = 1e9 cm^-3
 plasma.species = electrons
 electrons.ppc = 2
 beams = pim mup x mus
 
 pim.species = pion-
-pim.gamma = 50
+pim.gamma = 5
 pim.nparticles = 100000
 
 mup.species = muon+
