@@ -199,9 +199,9 @@ expect "a muon (lifetime in seconds) without the reference density is an error" 
     || { bad "pion beam with decay products"; grep -A2 "Beam 'witness" pi0.log; tail -n 3 pi0.log; }
 expect "decay products with decay = weight are an error" "decay = on" pion.in witness.decay=weight witness.decay_products=1
 # the muon beam of a pion beam and the electron beam of a muon beam; family names particle.mass, particle.charge
-"$Q" pion.in --check output.dir=pi0 > pi0.log 2>&1 && grep -q "Beam .witness_mu_e." pi0.log \n    && ok "the chain pi -> mu -> e gets the beams witness_mu and witness_mu_e" || { bad "electron beam of the muon beam"; grep "^Beam" pi0.log; }
+"$Q" pion.in --check output.dir=pi0 > pi0.log 2>&1 && grep -q "Beam .witness_mu_e." pi0.log && ok "the chain pi -> mu -> e gets the beams witness_mu and witness_mu_e" || { bad "electron beam of the muon beam"; grep "^Beam" pi0.log; }
 { cat flat.in; echo "witness.particle.mass = 105.6583755 MeV/c^2"; echo "witness.particle.charge = -1"; echo "witness.decay = off"; } > pmass.in
-"$Q" pmass.in --check output.dir=pm0 > pm0.log 2>&1 && grep -q "(muon-)" pm0.log \n    && ok "particle.mass with a unit and particle.charge give the muon: $(grep -m1 "(muon-)" pm0.log | cut -c1-70)" || { bad "particle.mass, particle.charge"; tail -n 3 pm0.log; }
+"$Q" pmass.in --check output.dir=pm0 > pm0.log 2>&1 && grep -q "(muon-)" pm0.log && ok "particle.mass with a unit and particle.charge give the muon: $(grep -m1 "(muon-)" pm0.log | cut -c1-70)" || { bad "particle.mass, particle.charge"; tail -n 3 pm0.log; }
 { cat flat.in; echo "witness.species = muon-"; echo "witness.particle.mass = 300 m_e"; } > both.in
 expect "species together with particle.mass is an error" "give one" both.in
 { cat flat.in; echo "witness.particle.charge = 0"; } > zeroq.in
