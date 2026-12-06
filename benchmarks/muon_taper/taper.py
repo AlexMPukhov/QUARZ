@@ -268,7 +268,7 @@ BUB = dict(xi_d=-2.0, xi_max=0.0, f=0.5, T=1500.0, dt=4.0)
 
 def bucket(zeta, ez):
     """zero of E_z in the middle of the first bubble, position and value of its minimum at the closure"""
-    i0 = int(np.argmax(np.where(zeta < 6.0, ez, -1e9)))    # decelerating maximum inside the driver
+    i0 = int(np.argmax(np.where(zeta < 1.5, ez, -1e9)))    # decelerating maximum inside the driver
     iz = i0 + int(np.argmax(ez[i0:] < 0)) - 1              # last point with E_z >= 0
     zz = zeta[iz] + (zeta[iz + 1] - zeta[iz]) * ez[iz] / (ez[iz] - ez[iz + 1])
     back = ez[iz + 1:] > 0
