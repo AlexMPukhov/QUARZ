@@ -167,6 +167,8 @@ private:
     // decay of unstable particles (<beam>.lifetime, <beam>.decay): 0 off, 1 removal of macro-particles with
     // probability 1 - exp(-dt / (gamma tau)), 2 the weight falls by exp(-dt / (gamma tau)) (no random numbers)
     int decay_ = 0;
+    bool zstep_ = false;                // time.variable = z: the step is ds along z, particles advance by ds / v_z
+    Real vz_min_ = Real(1e-3);          // ... particles with v_z below this cannot be stepped in z: removed
     Real tau_ = 0;                  // proper lifetime, 1/omega_p
     double tau_s_ = 0;              // the same in seconds (0: given in 1/omega_p)
     uint64_t decay_seed_ = 1;

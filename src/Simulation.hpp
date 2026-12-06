@@ -214,6 +214,7 @@ private:
     // still refers to the head of the stage-1 box (z = t - xi_head).
     std::string bwrite_path_, bread_path_;
     Real xi_head_ = 0;                  // xi of the plasma column's front (stage 2: stage-1 xi.min)
+    bool zstep_ = false;                // time.variable = z: t_ is the plane position s, the plasma is the layer at z = s
     std::FILE* bwf_ = nullptr;
     std::FILE* brf_ = nullptr;
     struct BRec { double t; long step; long long off; long long len; double rhob; };

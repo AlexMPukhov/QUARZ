@@ -80,6 +80,10 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
     dt_ = cfg.get_double("time.dt", 0.0);
     nsteps_ = cfg.get_int("time.steps", 0);
     t_ = cfg.get_double("time.start", 0.0);
+    zstep_ = time_variable_is_z(cfg);
+    (void)cfg.get_double("time.vz_min", 1e-3);
+    if (zstep_ && (cfg.has("laser.a0") || cfg.has("laser.file") || cfg.has("laser.comb_a")))
+        throw std::runtime_error("time.variable = z is not available with a laser (the envelope solver steps in time)");
     // ---- end of the run and adaptive time step
     t_end_ = cfg.get_double("time.t_end", -1.0);
     if (t_end_ >= 0 && !cfg.has("time.steps")) nsteps_ = 1 << 28;   // the run ends at t_end
@@ -204,6 +208,8 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
 
     if (comm_.root()) {
         std::cout << "QUARZ " QUARZ_VERSION " - Quasistatic Arbitrary-resolution RZ code, Kokkos execution space: " << ExecSpace::name() << "\n";
+        if (zstep_) std::cout << "Steps along z (time.variable = z): a step is the plane z = s; beams advance by ds = time.dt, each particle by its own time ds / v_z; plasma density of the layer at z = s
+";
         if (P > 1)
             std::cout << "MPI: " << P << " ranks, xi decomposition with time pipelining, " << K / P
                       << "-" << (K + P - 1) / P << " slices per rank\n";
@@ -369,7 +375,7 @@ double Simulation::choose_dt(int n, bool& last) {
             // the plasma of the whole box has the density at the box head, z = t - xi_min (see
             // step_fields); the maximum over the head positions of this step, [t_n, t_n + dt]:
             // first with dt = dt_{n-1}, then once more with the dt found
-            const double zh = t_ - xi_head_, cnst = 6.283185307179586 / nbeta_;
+            const double zh = zstep_ ? double(t_) : t_ - xi_head_, cnst = 6.283185307179586 / nbeta_;
             auto dt_of = [&](double nm) { return nm > 0 ? cnst * std::sqrt(2 * gam / nm) : dt_max_; };
             double nmax = plasma_density_max(zh, zh + std::min(have_prev_ ? dt_prev_ : 0.0, dt_max_));
             dt = std::min(dt_max_, dt_of(nmax));
@@ -652,7 +658,9 @@ void Simulation::step_fields(const std::vector<double>& msg, size_t& off) {
     }
 
     // ---- fresh plasma at the front of the box, background (every rank: the background is the same)
-    const Real z_front = t_ - xi_head_;
+    // plasma density of the box: at the head of the box (snapshot at the time t), or of the layer at the plane
+    // z = s (time.variable = z: all slices are this layer at different times)
+    const Real z_front = zstep_ ? Real(t_) : t_ - xi_head_;
     for (View1D v : {bg_rhot_.a0, bg_rhot_.ar, bg_rhot_.ai, bg_rho_.a0, bg_rho_.ar, bg_rho_.ai}) Kokkos::deep_copy(v, 0.0);
     unsigned long long sd = seed_;
     for (auto& s : species_) s->load(z_front, sd++);
