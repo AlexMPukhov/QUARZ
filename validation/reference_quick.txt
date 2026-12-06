@@ -403,3 +403,26 @@ out_opmd_nat vs out_opmd_p2n: iterations [0, 2], max rel diff 0.00e+00
   4000 of 4000 particles, max rel. difference 1.2e-15;  note in the log: 1
  2 ranks vs serial, both from the openPMD file (expected: particles bit-identical; fields and beam log round-off):
   bit-identical (axis dumps): OK;  round-off, within 1e-12 of the maximum (fields): OK;  within 1e-05 (beamlog): OK
+== 30. beam particles of any charge and mass far from v = c; named particles; decay in flight ==
+ (a) 500 MeV muon in a linear wake: gamma(xi), t(xi) of the Hamiltonian orbit; energy gain and dephasing time of linear theory:
+  mu: q = -1 e, M = 206.7683 m_e, gamma_0 = 5.732233: max change of gamma 1.250e-03; error of gamma(xi) 3.5e-04, of t(xi) 2.3e-08 (Hamiltonian orbit in the psi of the axis file)
+    linear theory (Green's function): largest energy gain +1.2398e-03 m c^2, QUARZ +1.2497e-03; error of gamma(xi) 9.2e-03
+    dephasing time (energy maximum -> minimum, slip by half a plasma period): QUARZ 204.89, linear theory 204.88, pi / (1 - beta_0) = 204.87
+ (b) antiproton (gamma 1.5) and C6+ (charge 6, mass 21874.66; gamma 1.2) crossing a nonlinear wake:
+  pbar: q = -1 e, M = 1836.1527 m_e, gamma_0 = 1.500000: max change of gamma 1.790e-03; error of gamma(xi) 1.5e-03, of t(xi) 1.3e-07 (Hamiltonian orbit in the psi of the axis file)
+    leaves the box through its rear end between t = 31.40 and 31.60; predicted 31.420; the run goes on without it  OK
+  ion: q = 6 e, M = 21874.6600 m_e, gamma_0 = 1.200000: max change of gamma 3.798e-04; error of gamma(xi) 3.2e-03, of t(xi) 6.1e-08 (Hamiltonian orbit in the psi of the axis file)
+    leaves the box through its rear end between t = 17.80 and 18.00; predicted 17.887; the run goes on without it  OK
+ (c) muons at the two sides of the trapping threshold (gamma_0 = 90 and 40):
+  mu_t: gamma_0 = 90.000, D_0 = 5.556e-03 < threshold 7.661e-03: trapped. QUARZ: gamma grows monotonically to 267.7 at the rate 3.1284e-03 (kappa E_z = 3.1294e-03), xi = -8.201 approaching the locking point -8.743; error of gamma(xi) 3.0e-05  OK
+  mu_u: gamma_0 = 40.000, D_0 = 1.250e-02 > threshold 7.661e-03: not trapped. QUARZ: gamma rises to 103.17 (predicted 103.28) and falls again to 102.05 before the particle leaves the box; error of gamma(xi) 4.8e-03  OK
+ (d) decay in flight (pi- removed at random: default of the named particle; mu+ and a particle with its own lifetime: weights):
+  pim: gamma = 5, gamma tau = 232.21 / omega_p; after t = 700.0: 2024 of 40000 macro-particles survive, exp(-t / (gamma tau)) N = 1962.9; lifetime from the run / tau = 1.0103 (statistical error 0.0073); largest deviation on the way 1.89 sigma  OK [verdict]
+  mup: gamma = 20, gamma tau = 78387.68 / omega_p; weights after t = 700.0: 0.991110 of the initial charge, exp(-t / (gamma tau)) = 0.991110; max rel. error on the way 1.2e-10
+  x: gamma = 30, gamma tau = 9000.00 / omega_p; weights after t = 700.0: 0.925170 of the initial charge, exp(-t / (gamma tau)) = 0.925170; max rel. error on the way 1.2e-10
+ (e) restart (expected: bit-identical):
+  13 output files of the restarted run vs the uninterrupted run: max rel. difference 0.00e+00  OK
+ 2 ranks vs serial (expected: particles bit-identical, the same macro-particles decay):
+  bit-identical (axis dumps): OK;  round-off, within 1e-12 of the maximum (fields): OK;  within 1e-10 (beamlog): OK
+ 3 ranks vs serial (expected: particles bit-identical, the same macro-particles decay):
+  bit-identical (axis dumps): OK;  round-off, within 1e-12 of the maximum (fields): OK;  within 1e-10 (beamlog): OK
