@@ -15,7 +15,7 @@ cd "$(dirname "$0")"
 QS=../build/quarz; QUICK=0; JOBS=1; CMP=0; UPD=0
 while getopts "qj:cx:u" o; do case $o in q) QUICK=1;; j) JOBS=$OPTARG;; c) CMP=1;; x) QS=$OPTARG;; u) UPD=1;; *) exit 2;; esac; done
 shift $((OPTIND-1))
-SECTIONS=${*:-$(seq 1 30)}
+SECTIONS=${*:-$(seq 1 31)}
 export OMP_PROC_BIND=${OMP_PROC_BIND:-false}
 NCORES=$(nproc); export OMP_NUM_THREADS=${OMP_NUM_THREADS:-$(( NCORES / JOBS > 0 ? NCORES / JOBS : 1 ))}
 MPIRUN=""; if command -v mpirun > /dev/null 2>&1; then MPIRUN="mpirun --oversubscribe -np"; [ "$(id -u)" = "0" ] && MPIRUN="mpirun --allow-run-as-root --oversubscribe -np"; fi
@@ -891,6 +891,59 @@ sec30() {
     fi
     unset OMP_NUM_THREADS
     rm -rf out_part out_part_s out_part_t out_decay out_dec_*
+}
+
+sec31() {
+    echo "== 31. steps along z (time.variable = z): beams advance by ds, each particle by its time ds / v_z; plasma of the plane z = s =="
+    export QUARZ_ZSTEP=1
+    # (a) the muon of section 30 (a): the same Hamiltonian orbit, now with dz/ds_xi = v_z / (1 - v_z)
+    $QS particles.in time.variable=z time.dt=$(q 2 4) time.steps=$(q 220 110) output.dir=out_z_part > /dev/null
+    echo " (a) 500 MeV muon in a linear wake: gamma(xi), z(xi) of the Hamiltonian orbit; dephasing length:"
+    python3 particles_check.py orbit out_z_part mu -1 206.7682830 linear 0.01 0.5 1.0 4.0 4 8.0
+    # (b) antiproton and C6+ (v_z = 0.75 and 0.55) leaving the box
+    $QS particles_strong.in time.variable=z time.dt=$(q 0.1 0.2) time.steps=$(q 400 200) output.dir=out_z_part_s > /dev/null
+    echo " (b) antiproton (gamma 1.5) and C6+ (gamma 1.2) crossing a nonlinear wake (the time column is the plane position z):"
+    python3 particles_check.py exit out_z_part_s pbar -1 1836.15267343
+    python3 particles_check.py exit out_z_part_s ion 6 21874.66
+    # (c) decay over the flight time z / v_z
+    $QS decay.in time.variable=z pim.nparticles=$(q 100000 40000) output.dir=out_z_decay > /dev/null
+    echo " (c) decay in flight vs exp(-z / (v_z gamma tau)):"
+    python3 particles_check.py decay out_z_decay pim 5 1e9 remove 2.6033e-8s
+    python3 particles_check.py decay out_z_decay mup 20 1e9 weight 2.1969811e-6s
+    unset QUARZ_ZSTEP
+    # (d) a fast witness (gamma = 1000): steps in z and in t agree to O(1/gamma^2) and O(angle^2)
+    $QS gain.in time.steps=$(q 20 8) driver.nparticles=$(q 500000 100000) output.dir=out_z_gt > /dev/null
+    $QS gain.in time.steps=$(q 20 8) driver.nparticles=$(q 500000 100000) time.variable=z output.dir=out_z_gz > /dev/null
+    echo " (d) witness at gamma = 1000 in a blowout (section 4), steps in z vs steps in t:"
+    python3 -c "
+import sys; sys.path.insert(0,'../tools')
+from quarz_read import read_beamlog
+import numpy as np
+a=read_beamlog('out_z_gt/beams.txt')['witness']; b=read_beamlog('out_z_gz/beams.txt')['witness']
+dg=np.abs(b['gamma_mean']/a['gamma_mean']-1).max(); dr=np.abs(b['r_rms']/a['r_rms']-1).max(); dx=np.abs(b['xi_mean']-a['xi_mean']).max()
+print('  max rel. difference of <gamma> %.1e, of r_rms %.1e; of <xi> %.1e (gain of gamma: %.2f)  %s' % (dg, dr, dx, a['gamma_mean'][-1]-a['gamma_mean'][0], 'OK' if dg < 1e-5 and dr < 1e-3 else 'FAIL'))"
+    # (e) the plasma is the layer at the plane: the designed taper n(z) of benchmarks/muon_taper, unshifted
+    mkdir -p out_z_taper
+    python3 ../benchmarks/muon_taper/taper.py linear out_z_taper > /dev/null
+    $QS out_z_taper/lin_zstep.in time.steps=$(q 60 30) output.every=$(q 20 15) output.dir=out_z_taper/out_lin_zstep > /dev/null
+    echo " (e) tapered density for a slow witness (benchmarks/muon_taper), designed n(z) given as it is:"
+    python3 ../benchmarks/muon_taper/taper.py check-linear out_z_taper $(q 20 15) | grep -A1 "zstep"
+    # (f) restart and MPI
+    export OMP_NUM_THREADS=1
+    local M="decay.in time.variable=z time.steps=10 output.beam_every=5 output.every=5 beams.xi_shape=ngp pim.nparticles=20000"
+    $QS $M checkpoint.every=4 checkpoint.keep=0 checkpoint.dir=out_z_chk output.dir=out_z_A > /dev/null
+    $QS $M restart.from=out_z_chk/chk_000004 output.dir=out_z_B > /dev/null
+    echo " (f) restart (expected: bit-identical):"
+    python3 restart_check.py out_z_A out_z_B 0 || true
+    if [ -n "$MPIRUN" ]; then
+        for P in 2 3; do
+            $MPIRUN $P $QS $M output.dir=out_z_P$P > /dev/null
+            echo " $P ranks vs serial (expected: particles bit-identical):"
+            python3 cmp_runs.py out_z_A out_z_P$P 1e-10 --exact axis,dumps --roundoff fields || true
+        done
+    fi
+    unset OMP_NUM_THREADS
+    rm -rf out_z_*
 }
 
 MODE=$(q full quick); TMP=$(mktemp -d); T0=$(date +%s)

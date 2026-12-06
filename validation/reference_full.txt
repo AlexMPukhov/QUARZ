@@ -439,3 +439,27 @@ out_opmd_nat vs out_opmd_p2n: iterations [0, 2, 4], max rel diff 0.00e+00
   bit-identical (axis dumps): OK;  round-off, within 1e-12 of the maximum (fields): OK;  within 1e-10 (beamlog): OK
  3 ranks vs serial (expected: particles bit-identical, the same macro-particles decay):
   bit-identical (axis dumps): OK;  round-off, within 1e-12 of the maximum (fields): OK;  within 1e-10 (beamlog): OK
+== 31. steps along z (time.variable = z): beams advance by ds, each particle by its time ds / v_z; plasma of the plane z = s ==
+ (a) 500 MeV muon in a linear wake: gamma(xi), z(xi) of the Hamiltonian orbit; dephasing length:
+  mu: q = -1 e, M = 206.7683 m_e, gamma_0 = 5.732233: max change of gamma 1.250e-03; error of gamma(xi) 1.2e-04, of z(xi) 8.1e-09 (Hamiltonian orbit in the psi of the axis file)
+    linear theory (Green's function): largest energy gain +1.2398e-03 m c^2, QUARZ +1.2500e-03; error of gamma(xi) 9.4e-03
+    dephasing length (energy maximum -> minimum, slip by half a plasma period): QUARZ 201.74, linear theory 201.74, pi beta_0 / (1 - beta_0) = 201.73
+ (b) antiproton (gamma 1.5) and C6+ (gamma 1.2) crossing a nonlinear wake (the time column is the plane position z):
+  pbar: q = -1 e, M = 1836.1527 m_e, gamma_0 = 1.500000: max change of gamma 1.791e-03; error of gamma(xi) 1.0e-03, of z(xi) 2.2e-07 (Hamiltonian orbit in the psi of the axis file)
+    leaves the box through its rear end between z = 23.40 and 23.50; predicted 23.420; the run goes on without it  OK
+  ion: q = 6 e, M = 21874.6600 m_e, gamma_0 = 1.200000: max change of gamma 3.788e-04; error of gamma(xi) 3.0e-03, of z(xi) 1.3e-07 (Hamiltonian orbit in the psi of the axis file)
+    leaves the box through its rear end between z = 9.80 and 9.90; predicted 9.887; the run goes on without it  OK
+ (c) decay in flight vs exp(-z / (v_z gamma tau)):
+  pim: gamma = 5, gamma tau = 232.21 / omega_p; after t = 714.4: 4601 of 100000 macro-particles survive, exp(-t / (gamma tau)) N = 4611.4; lifetime from the run / tau = 0.9993 (statistical error 0.0047); largest deviation on the way 1.54 sigma  OK [verdict]
+  mup: gamma = 20, gamma tau = 78387.68 / omega_p; weights after t = 700.9: 0.991099 of the initial charge, exp(-t / (gamma tau)) = 0.991099; max rel. error on the way 1.2e-10
+ (d) witness at gamma = 1000 in a blowout (section 4), steps in z vs steps in t:
+  max rel. difference of <gamma> 7.8e-08, of r_rms 6.5e-05; of <xi> 1.0e-09 (gain of gamma: 87.87)  OK
+ (e) tapered density for a slow witness (benchmarks/muon_taper), designed n(z) given as it is:
+  zstep   : gamma end 5.73785 (model 5.73801), max |gamma - model| 1.59e-04 of a change 5.78e-03; max |zeta - model| 7.20e-04; wake phase at the witness - Phi0: start -0.021, end -0.021 rad (model +0.000, +0.000); alive 2000 of 2000
+    steps along z, designed n(z) as it is: the muon stays at the designed phase (the unshifted table in a run that steps in time: -0.92 rad or more)  OK
+ (f) restart (expected: bit-identical):
+  13 output files of the restarted run vs the uninterrupted run: max rel. difference 0.00e+00  OK
+ 2 ranks vs serial (expected: particles bit-identical):
+  bit-identical (axis dumps): OK;  round-off, within 1e-12 of the maximum (fields): OK;  within 1e-10 (beamlog): OK
+ 3 ranks vs serial (expected: particles bit-identical):
+  bit-identical (axis dumps): OK;  round-off, within 1e-12 of the maximum (fields): OK;  within 1e-10 (beamlog): OK

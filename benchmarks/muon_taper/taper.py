@@ -19,6 +19,7 @@ usage:
   taper.py linear OUTDIR            linear wake, witness many plasma periods behind the driver: decks + predictions
   taper.py design SCANDIR OUTDIR    2023 parameters (blowout, first bucket): design from the static scan
   taper.py plot-linear RUNDIR       figures of the linear case from the three runs
+  taper.py check-linear RUNDIR [N]  the same numbers without the figure (axis files every N steps)
   taper.py plot-bubble RUNDIR       figures of the 2023 case
 """
 import os
@@ -170,6 +171,19 @@ def cmd_linear(outdir):
         open(os.path.join(outdir, f"lin_{name}.in"), "w").write(LIN_DECK.format(
             tag=tag, name="lin_" + name, table=table_line(zt, nt), steps=int(round(c["T"] / c["dt"])),
             xi_w=c["xi_d"] - zeta0, **{k: c[k] for k in ("R", "xi_min", "xi_max", "dt", "nb", "sr", "sx", "xi_d", "Phi0")}))
+    # the same designed n(z), unshifted, in a run that steps along z (time.variable = z): the box is the plasma layer
+    # at the plane z = s, which the witness crosses with zeta_d, gamma_d of the design. s starts at z_w(0).
+    sz = z_w[0] + np.linspace(0, c["T"], 2001)
+    pz = np.column_stack([sz - z_w[0], np.interp(sz, z_w, zeta_d), np.interp(sz, z_w, g_d), np.interp(sz, z_w, nu_d),
+                          np.full_like(sz, c["Phi0"])])
+    np.savetxt(os.path.join(outdir, "predict_zstep.txt"), pz,
+               header="z - z_0  zeta  gamma  nu(plane)  wake phase at the witness   [design orbit at the plane z]")
+    deck = LIN_DECK.format(tag="designed taper n(z) as it is, steps along z", name="lin_zstep", table=table_line(z_w, nu_d),
+                           steps=int(round(c["T"] / c["dt"])), xi_w=c["xi_d"] - zeta0,
+                           **{k: c[k] for k in ("R", "xi_min", "xi_max", "dt", "nb", "sr", "sx", "xi_d", "Phi0")})
+    deck = deck.replace("time.dt ", "time.variable = z                     # a step is the plane z = s\n"
+                        f"time.start = {z_w[0]:.6f}             # the plane where the witness is at the start\ntime.dt ", 1)
+    open(os.path.join(outdir, "lin_zstep.in"), "w").write(deck)
     np.savetxt(os.path.join(outdir, "design_linear.txt"),
                np.column_stack([t, z_w, z_h, zeta_d, g_d, nu_d, c["Phi0"] * (L / zeta_d) * one_minus_beta(g_d) / beta(g_d)]),
                header="t  z_witness  z_head  zeta  gamma  nu_design(z_witness)  estimate Phi0 (L/zeta) (1-beta)/beta of the phase error")
@@ -210,27 +224,41 @@ def axis_phase(run, steps, xi_w_of_step, nu_of_step):
     return np.array(out)
 
 
-def cmd_plot_linear(rundir):
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
+class _NoPlot:
+    """stands for figure and axes when only the numbers are wanted (check-linear: no matplotlib needed)"""
+    def __getattr__(self, name):
+        return self
+    def __call__(self, *a, **k):
+        return self
+    def __getitem__(self, i):
+        return self
+
+
+def cmd_plot_linear(rundir, plot=True, every=25):
+    if plot:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
     c = LIN
-    fig, ax = plt.subplots(1, 3, figsize=(15, 4.3))
-    col = {"shifted": "C2", "naive": "C3", "uniform": "C0"}
+    fig, ax = plt.subplots(1, 3, figsize=(15, 4.3)) if plot else (_NoPlot(), _NoPlot())
+    col = {"shifted": "C2", "naive": "C3", "uniform": "C0", "zstep": "C1"}
     lab = {"shifted": "taper at the head position, shifted to the witness", "naive": "designed taper n(z) used as it is",
-           "uniform": "uniform density"}
+           "uniform": "uniform density", "zstep": "designed n(z) as it is, steps along z (time.variable = z)"}
     print("linear case, QUARZ vs the quasi-static model (ODE):")
-    for name in ("shifted", "naive", "uniform"):
+    for name in ("shifted", "naive", "uniform", "zstep"):
         run = os.path.join(rundir, "out_lin_" + name)
+        if not os.path.exists(os.path.join(run, "beams.txt")):
+            continue
         p = np.loadtxt(os.path.join(rundir, f"predict_{name}.txt"))
         b = read_beam_log(os.path.join(run, "beams.txt"), "mu")
         live = b["alive"] > 0
         t, g, xi = b["t"][live], b["gamma_mean"][live], b["xi_mean"][live]
+        t = t - t[0]                        # zstep: the log holds the plane position, starting at time.start
         zeta = c["xi_d"] - xi
         zm = t * KP0_INV_M
         dt = t[1] - t[0]
         nu_t = np.interp(t, p[:, 0], p[:, 3])
-        ph = axis_phase(run, range(0, len(t), 25), lambda n: xi[n], lambda n: nu_t[n])
+        ph = axis_phase(run, range(0, len(t), every), lambda n: xi[n], lambda n: nu_t[n])
         phase_kin = np.sqrt(nu_t) * zeta
         ax[0].plot(p[:, 0] * KP0_INV_M, p[:, 4] - c["Phi0"], "--", color=col[name], lw=1)
         # phase from the fields of the run, unwrapped next to the kinematic one
@@ -244,6 +272,10 @@ def cmd_plot_linear(rundir):
               f"of a change {np.abs(gi - G0).max():.2e}; max |zeta - model| {np.abs(zeta - zi).max():.2e}; "
               f"wake phase at the witness - Phi0: start {phw[0] - c['Phi0']:+.3f}, end {phw[-1] - c['Phi0']:+.3f} rad "
               f"(model {p[0, 4] - c['Phi0']:+.3f}, {p[-1, 4] - c['Phi0']:+.3f}); alive {int(b['alive'][live][-1])} of {int(b['alive'][0])}")
+        if name == "zstep":
+            okz = np.abs(phw - c["Phi0"]).max() < 0.05 and np.abs(g - gi).max() < 0.1 * max(np.abs(gi - G0).max(), 1e-30)
+            print(f"    steps along z, designed n(z) as it is: the muon stays at the designed phase (the unshifted table in a "
+                  f"run that steps in time: {-c['Phi0'] * one_minus_beta(G0) / beta(G0):+.2f} rad or more)  {'OK' if okz else 'FAIL'}")
     ax[0].set_ylim(-3.5, 3.5)
     ax[0].axhspan(-np.pi / 4, np.pi / 4, color="0.9", zorder=0)
     ax[0].set_xlabel("z (m)"); ax[0].set_ylabel("wake phase at the muon $-\\ \\Phi_0$ (rad)")
@@ -255,7 +287,8 @@ def cmd_plot_linear(rundir):
     ax[1].legend(fontsize=7, loc="best")
     fig.tight_layout()
     fig.savefig(os.path.join(rundir, "fig_linear.png"), dpi=140)
-    print("wrote", os.path.join(rundir, "fig_linear.png"))
+    if plot:
+        print("wrote", os.path.join(rundir, "fig_linear.png"))
 
 
 # ----------------------------------------------------------------------------------------------------------
@@ -520,6 +553,8 @@ if __name__ == "__main__":
         cmd_design(sys.argv[2], sys.argv[3])
     elif cmd == "plot-bubble":
         cmd_plot_bubble(sys.argv[2])
+    elif cmd == "check-linear":            # numbers only; axis files every sys.argv[3] steps
+        cmd_plot_linear(sys.argv[2], plot=False, every=int(sys.argv[3]) if len(sys.argv) > 3 else 25)
     elif cmd == "plot-linear":
         cmd_plot_linear(sys.argv[2])
     else:

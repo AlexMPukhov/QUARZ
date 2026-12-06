@@ -12,6 +12,7 @@
 #pragma once
 
 #include <map>
+#include <stdexcept>
 #include <set>
 #include <string>
 #include <vector>
@@ -54,5 +55,15 @@ private:
     std::map<std::string, std::string> kv_;
     mutable std::set<std::string> used_;
 };
+
+// time.variable = t (default) | z: the slow variable of the run. t: a step is a snapshot of the box at the time t,
+// the beams advance by dt. z: a step is the plane z = s seen by all slices xi = z - t one after the other; the beams
+// advance by ds = time.dt along z (each particle by its own time ds / v_z) and the plasma is the layer at z = s.
+inline bool time_variable_is_z(const Config& cfg) {
+    const std::string v = cfg.get_string("time.variable", "t");
+    if (v == "z" || v == "s") return true;
+    if (v == "t") return false;
+    throw std::runtime_error("time.variable = " + v + ": t (steps in time) or z (steps along z)");
+}
 
 } // namespace quarz

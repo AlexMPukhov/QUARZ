@@ -192,6 +192,9 @@ Beam::Beam(const Config& cfg, const std::string& name, const RadialGrid& grid, c
         decay_seed_ = static_cast<uint64_t>(cfg.get_int(name + ".decay_seed", 1)) * 0xc2b2ae3d27d4eb4fULL ^
                       std::hash<std::string>{}(name + "#decay");
     }
+    // ---- slow variable of the run: the time t (snapshots of the box) or z (planes z = s; see Simulation)
+    zstep_ = time_variable_is_z(cfg);
+    vz_min_ = cfg.get_double("time.vz_min", 1e-3);
     if (qm) {   // empty beam, filled by add_new
         std::vector<double> none;
         set_particles(none);
@@ -769,6 +772,8 @@ void Beam::deposit(const View3D& src) const {
     const bool ngp = bg_.ngp;
     const Real R = grid_.R;
     const bool m1 = m1_;
+    const bool zstep = zstep_;
+    const Real vzmin = vz_min_;
     Kokkos::parallel_for("beam.deposit", Range(0, Np_), KOKKOS_LAMBDA(int i) {
         const Real wi = w(i);
         if (wi == Real(0)) return;
@@ -785,6 +790,10 @@ void Beam::deposit(const View3D& src) const {
         const Real gam = Kokkos::sqrt(Real(1) + p2 + pz(i) * pz(i));
         const Real omvz = (Real(1) + p2) / (gam * (gam + pz(i)));   // 1 - v_z without cancellation
         const Real vz = pz(i) / gam, vx = px(i) / gam, vy = py(i) / gam;
+        // time.variable = z: the particles are the crossings of the plane z = s, their weight per xi is the
+        // flux; the density is flux / v_z
+        if (zstep && !(vz > vzmin)) return;
+        const Real fl = zstep ? Real(1) / vz : Real(1);
         const Real vr = c * vx + s * vy, vt = c * vy - s * vx;
         int j; Real t;
         g.weights(r, j, t);
@@ -795,7 +804,7 @@ void Beam::deposit(const View3D& src) const {
             if (kk < 0 || kk >= nloc) continue;
             for (int b = 0; b < 2; ++b) {
                 const int jj = j + b;
-                const Real d = wi * q * Wk[a] * Wr[b] * g.inv_V(jj) * idxi;
+                const Real d = wi * q * Wk[a] * Wr[b] * g.inv_V(jj) * idxi * fl;
                 Kokkos::atomic_add(&src(kk, jj, B_RT0), d * omvz);
                 Kokkos::atomic_add(&src(kk, jj, B_JZ0), d * vz);
                 Kokkos::atomic_add(&src(kk, jj, B_JP1R), d * vr);
@@ -892,6 +901,8 @@ void Beam::deposit_impact(const View3D& imp) const {
     const int k0 = bg_.k0, nloc = bg_.nloc;
     const bool ngp = bg_.ngp;
     const Real R = grid_.R;
+    const bool zstep = zstep_;
+    const Real vzmin = vz_min_;
     Kokkos::parallel_for("beam.impact", Range(0, Np_), KOKKOS_LAMBDA(int i) {
         const Real wi = w(i);
         if (wi == Real(0)) return;
@@ -906,6 +917,8 @@ void Beam::deposit_impact(const View3D& imp) const {
         const Real g2 = Real(1) + u2;
         const Real b2 = u2 / g2, be = Kokkos::sqrt(b2);
         if (!(be > Real(0))) return;
+        if (zstep && !(pz(i) > vzmin * Kokkos::sqrt(g2))) return;
+        const Real fl = zstep ? Kokkos::sqrt(g2) / pz(i) : Real(1);   // flux -> density (time.variable = z)
         const Real L = Kokkos::log(u2) - b2;   // ln(beta^2 gamma^2) - beta^2
         const Real c0 = z2 * be, c1 = z2 * L / be, c2 = z2 / be;
         Real lw = 0, ka = 0;
@@ -919,7 +932,7 @@ void Beam::deposit_impact(const View3D& imp) const {
             if (kk < 0 || kk >= nloc) continue;
             for (int b = 0; b < 2; ++b) {
                 const int jj = j + b;
-                const Real d = wi * Wk[a] * Wr[b] * g.inv_V(jj) * idxi;
+                const Real d = wi * Wk[a] * Wr[b] * g.inv_V(jj) * idxi * fl;
                 Kokkos::atomic_add(&imp(kk, jj, 0), d * c0);
                 Kokkos::atomic_add(&imp(kk, jj, 1), d * c1);
                 Kokkos::atomic_add(&imp(kk, jj, 2), d * c2);
@@ -1014,6 +1027,8 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
     const uint64_t rkey = ion_mix(rr_seed_ ^ ion_mix(static_cast<uint64_t>(step) + 0x7a3c19ULL));
     const bool m1 = m1_;
     const int decay = move ? decay_ : 0;
+    const bool zstep = zstep_;
+    const Real vzmin = vz_min_;
     const Real itau = decay_ ? Real(1) / tau_ : Real(0);
     const uint64_t dkey = ion_mix(decay_seed_ ^ ion_mix(static_cast<uint64_t>(step) + 0x3c6ef372ULL));
     const bool spin = spin_;
@@ -1060,7 +1075,30 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
         }
         const push::V3 E{Ex, Ey, Ez}, B{Bx, By, Bz};
         push::V3 u{px(i), py(i), pz(i)};
-        const Real h = Real(0.5) * qm * dt_kick;
+        // time.variable = z: the step is ds along z, the particle's own time step is ds / v_z. v_z of the kick is
+        // that of the mean momentum of the kick (one predictor push), so the scheme stays centred in s.
+        Real tsc = Real(1);
+        if (zstep) {
+            const Real g0 = Kokkos::sqrt(Real(1) + push::dot(u, u));
+            if (!(u.z > vzmin * g0)) { w(i) = Real(0); return; }       // cannot be stepped in z: removed
+            tsc = g0 / u.z;
+            if (move) {
+                push::V3 up = u;
+                const Real hp = Real(0.5) * qm * dt_kick * tsc;
+                switch (mode) {
+                    case 0: up = push::vay(up, E, B, hp); break;
+                    case 1: up = push::boris(up, E, B, hp); break;
+                    case 2: up = push::higuera_cary(up, E, B, hp); break;
+                    default: up = push::imp(up, E, B, hp);
+                }
+                const push::V3 um = Real(0.5) * (u + up);
+                const Real gm = Kokkos::sqrt(Real(1) + push::dot(um, um));
+                if (!(um.z > vzmin * gm)) { w(i) = Real(0); return; }
+                tsc = gm / um.z;
+            }
+        }
+        const Real dtk = dt_kick * tsc;                     // time of the kick
+        const Real h = Real(0.5) * qm * dtk;
         // laser ponderomotive force (time-averaged):  du/dt = -qhat^2 grad<a^2> / (2 gamma_bar),  d/dz = -d/dxi
         push::V3 Fp{Real(0), Real(0), Real(0)};
         if (laser) {
@@ -1088,14 +1126,14 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
             sx(i) = s2.x; sy(i) = s2.y; sz(i) = s2.z;
         };
         if (!move) {
-            if (spin) rotate_spin(u, dt_kick);
+            if (spin) rotate_spin(u, dtk);
             const Real g0 = Kokkos::sqrt(Real(1) + push::dot(u, u));
-            u = u + (Real(2) * h) * (E + push::cross((Real(1) / g0) * u, B)) + dt_kick * Fp;
+            u = u + (Real(2) * h) * (E + push::cross((Real(1) / g0) * u, B)) + dtk * Fp;
             px(i) = u.x; py(i) = u.y; pz(i) = u.z;
             return;
         }
         const push::V3 uold = u;
-        u = u + (Real(0.5) * dt_kick) * Fp;   // half kick (Strang splitting around the Lorentz push)
+        u = u + (Real(0.5) * dtk) * Fp;   // half kick (Strang splitting around the Lorentz push)
         // stochastic radiation reaction: chi and the photon statistics from the momentum before the push (as nu of
         // imp_rr), the loss removed along u after it. Random numbers from a hash of the particle's state at the
         // start of the step (independent of memory index, rank and thread)
@@ -1106,7 +1144,7 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
             const push::V3 F = E + push::cross(v, B);
             const Real ve = push::dot(v, E);
             const Real wq = Kokkos::fmax(push::dot(F, F) - ve * ve, Real(0));
-            const rad::Step st = rad::step(g0, rad::chi(g0, wq, chiK), nK, Kokkos::fabs(dt_kick));
+            const rad::Step st = rad::step(g0, rad::chi(g0, wq, chiK), nK, Kokkos::fabs(dtk));
             union { double d; uint64_t u; } bx{X}, by{Y}, bz{xi(i)}, bp{pz(i)};
             const uint64_t id = ion_mix(bx.u ^ ion_mix(by.u ^ ion_mix(bz.u ^ ion_mix(bp.u + 0x2545f491ULL))));
             rloss = rad::sample_loss(st, rrmodel, rkey, id);
@@ -1118,12 +1156,12 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
             case 3: u = push::imp(u, E, B, h); break;
             default: {
                 const Real nu = push::rr_rate(u, E, B, qm, rr);
-                u = push::imp_rr(u, E, B, h, nu * dt_kick);
+                u = push::imp_rr(u, E, B, h, nu * dtk);
             }
         }
-        u = u + (Real(0.5) * dt_kick) * Fp;
+        u = u + (Real(0.5) * dtk) * Fp;
         if (rloss != Real(0)) rad::apply_loss(u.x, u.y, u.z, rloss);
-        if (spin) rotate_spin(Real(0.5) * (uold + u), dt_kick);
+        if (spin) rotate_spin(Real(0.5) * (uold + u), dtk);
         if (scat) {
             // multiple Coulomb scattering, d<p_x^2>/dt = kappa [Z^2 n_i L_i + (n_e + (Z - zeta) n_i) L_e]
             // per transverse axis; elastic: |p| is kept. Random numbers from a hash of the particle's
@@ -1146,7 +1184,7 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
                 union { double d; uint64_t u; } bx{X}, by{Y}, bz{xi(i)}, bp{pz(i)};
                 const uint64_t id = ion_mix(bx.u ^ ion_mix(by.u ^ ion_mix(bz.u ^ ion_mix(bp.u))));
                 const Real u1 = Kokkos::fmax(ion_rand(skey, id, 0), Real(1e-300)), u2 = ion_rand(skey, id, 1);
-                const Real s = Kokkos::sqrt(D * Kokkos::fabs(dt_kick)) * Kokkos::sqrt(Real(-2) * Kokkos::log(u1));
+                const Real s = Kokkos::sqrt(D * Kokkos::fabs(dtk)) * Kokkos::sqrt(Real(-2) * Kokkos::log(u1));
                 const Real ph = Real(6.283185307179586) * u2;
                 const push::V3 ub = u;
                 u.x += s * Kokkos::cos(ph);
@@ -1174,11 +1212,17 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
         const Real p2 = u.x * u.x + u.y * u.y;
         const Real gam = Kokkos::sqrt(Real(1) + p2 + u.z * u.z);
         const Real omvz = (Real(1) + p2) / (gam * (gam + u.z));
+        // drift: over the time dt, or (time.variable = z) over ds = dt along z, i.e. the time ds / v_z
+        Real dtd = dt;
+        if (zstep) {
+            if (!(u.z > vzmin * gam)) { px(i) = u.x; py(i) = u.y; pz(i) = u.z; w(i) = Real(0); return; }
+            dtd = dt * gam / u.z;
+        }
         if (decay != 0) {
             // decay in flight over the lab time dt at the time-centred gamma: survival exp(-dt / (gamma tau)).
             // Removal: random number from a hash of the particle's state at the start of the step (independent
             // of its memory index, rank and thread). Daughters are not created.
-            const Real a = dt * itau / gam;
+            const Real a = dtd * itau / gam;
             if (decay == 2) w(i) *= Kokkos::exp(-a);
             else {
                 union { double d; uint64_t u; } bx{X}, by{Y}, bz{xi(i)}, bp{pz(i)};
@@ -1186,10 +1230,10 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
                 if (ion_rand(dkey, id, 0) < -Kokkos::expm1(-a)) w(i) = Real(0);
             }
         }
-        const Real xn = X + u.x / gam * dt, yn = Y + u.y / gam * dt;
+        const Real xn = X + u.x / gam * dtd, yn = Y + u.y / gam * dtd;
         x(i) = xn; y(i) = yn;
         px(i) = u.x; py(i) = u.y; pz(i) = u.z;
-        xi(i) += omvz * dt;
+        xi(i) += omvz * dtd;
         if (xn * xn + yn * yn >= R * R || xi(i) < xmin || xi(i) > xmax) w(i) = Real(0);   // left the box
     });
 }

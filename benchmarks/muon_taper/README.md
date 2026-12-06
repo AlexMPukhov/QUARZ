@@ -13,7 +13,7 @@ k_p⁻¹ = 168.05 µm, E₀ = mcω_p/e = 3.04 GV/m.
 | file | content |
 |---|---|
 | `taper.py` | design of the taper, decks, model predictions, figures (numpy, scipy, matplotlib) |
-| `lin_shifted.in`, `lin_naive.in`, `lin_uniform.in` | linear wake, muon nine plasma periods behind the driver (written by `taper.py linear`) |
+| `lin_zstep.in`, `lin_shifted.in`, `lin_naive.in`, `lin_uniform.in` | linear wake, muon nine plasma periods behind the driver (written by `taper.py linear`) |
 | `bubble_static.in` | static wake of the 2023 driver in a uniform plasma (run for 14 densities) |
 | `mu_taper.in`, `mu_naive.in`, `mu_uniform.in` | 2023 parameters, muon in the first bucket (written by `taper.py design`) |
 | `run.sbatch` | everything in one job (24 cores, about 15 minutes) |
@@ -34,11 +34,18 @@ sees the wake phase k_p(z_h) ζ instead of k_p(z_w) ζ. For the taper that holds
 The error does not depend on the length of the taper: it is there from the first step. It is small for a fast
 witness or one close behind the driver, and large for a slow witness many periods behind.
 
-Remedy used here: the table of the deck is the designed taper as a function of the **head position**,
-`plasma.z_table`: z_h → n_design(z_w(z_h)), z_w(z_h) from the design orbit. The box then has the density that the
-real plasma has at the witness (`*_shifted.in`, `mu_taper.in`). The other positions of the box (the driver) then
-have a density that differs from the real one by the same small amount; for a rigid driver this changes nothing.
-`*_naive.in` uses the designed n(z) as it is.
+Two remedies:
+
+1. **Steps along z** (`time.variable = z`, `lin_zstep.in`): the slow variable of the run is z instead of t. A step is
+   then the plane z = s; all slices of the box are the plasma layer at this plane at successive times, and the
+   witness enters with the state it has when it arrives there. One density for the box is then exact, and the
+   designed n(z) goes into the deck as it is. This is the consistent form (variables s = z, ξ = z − ct).
+2. **Shifted table**, for runs that step in time: the table of the deck is the designed taper as a function of the
+   **head position**, `plasma.z_table`: z_h → n_design(z_w(z_h)), z_w(z_h) from the design orbit (`*_shifted.in`,
+   `mu_taper.in`). It is right at the witness only; the other slices (the driver) get a density that is off by the
+   same small amount, which changes nothing for a rigid driver.
+
+`*_naive.in` uses the designed n(z) as it is in a run that steps in time.
 
 ## 2. Linear wake, Φ₀ = 58.9 rad (ζ₀ = 9.90 mm): the test of the formula
 
@@ -50,14 +57,17 @@ Head → witness L = 63.9 k_p⁻¹: estimate δΦ = 58.9 · (63.9/58.9) · 0.015
 
 | deck | wake phase at the muon − Φ₀, start → end (rad): QUARZ | model | energy gain (MeV): QUARZ | model |
 |---|---|---|---|---|
+| designed n(z) as it is, steps along z (`time.variable = z`) | −0.021 → −0.020 | 0 → 0 | +4.81 | +4.91 |
 | taper at the head position, shifted to the witness | −0.021 → −0.020 | 0 → 0 | +4.74 | +4.84 |
-| designed n(z) used as it is | −0.991 → −0.756 | −0.978 → −0.743 | −0.76 | −0.68 |
+| designed n(z) as it is, steps in time | −0.991 → −0.756 | −0.978 → −0.743 | −0.76 | −0.68 |
 | uniform density | −0.021 → +30.63 | 0 → +30.65 | −0.06 | −0.06 |
 
 The phase is measured in the QUARZ fields (zero crossings of E_z on the axis); the model is the pair of equations
 dζ/dt = 1 − β, dγ/dt = κβE_z with the linear wake (Green's function) of the density that the box has. The common
 offset −0.02 rad is the nonlinear phase lag of the wake at n_b = 0.01 (it is −0.10 rad at n_b = 0.05) and is also
-there in the uniform plasma. With the shifted table the muon gains energy steadily; with the unshifted one it sits
+there in the uniform plasma. (The run along z covers 2000 k_p⁻¹ in z, slightly more than the 2000 k_p⁻¹ of time of
+the others, hence the larger gain.) With steps along z, or with the shifted table, the muon gains energy steadily;
+with the unshifted table in a run that steps in time it sits
 1 rad off, outside the accelerating quarter, and loses energy. The slip follows the closed formula for a constant
 gradient a = dγ/dz: (1/(2a))(1/γ₀ − 1/γ) = 30.19 k_p⁻¹; the design orbit, without the expansion in 1/γ², gives
 30.42, QUARZ 30.42 (difference to the model below 5·10⁻³).
@@ -92,7 +102,8 @@ Over 1250 k_p⁻¹ = 21.0 cm (500 steps; the range of the density scan ends ther
   defocused and lost.
 - Head-density rule here: the muon is close behind the driver (L = 5.9 … 22.5 k_p⁻¹), so the unshifted table gives
   the box a density 5 % … 3 % below the one at the muon: u starts at 0.47 instead of 0.50 and the energy gain is
-  7 % lower. Small, but not zero.
+  7 % lower. Small, but not zero. (This case was run with steps in time and the shifted table; a deck with
+  `time.variable = z` is not included for it.)
 - Decay: γτ = 12.6 µs for the muon, so 5.6·10⁻⁵ of the muons decay over 21 cm (0.3 macro-particles expected, none
   drawn). A pion of the same kinetic energy (γτ = 0.12 µs) would lose 0.6 %.
 - The transverse size grows as n^(−1/4) (adiabatic change of the focusing): (1/0.024)^(1/4) = 2.5, as in the run.

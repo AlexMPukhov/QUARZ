@@ -93,6 +93,8 @@ The generated grid is written to `out/grid.txt` (j, r_j, h_j, V_j).
 | `xi.convention` | — (required) | must be `z-t`: states that the deck uses ξ = z − t (v2.0.0 and later). Decks without it are refused, so that a v1 deck (ξ = t − z) cannot run unnoticed; `tools/convert_deck.py` converts a v1 deck and adds the key |
 | `xi.min`, `xi.max`, `xi.step` | —, 0, — | box (ξ = z − t; the head of the box is at `xi.max`) and slice spacing Δξ. The slices are xi.max, xi.max − Δξ, … |
 | `time.dt`, `time.steps`, `time.start` | 0, 0, 0 | beam time step and number of steps (0 = one quasi-static solve). With `time.adaptive`, `time.dt` (if given) is the largest step |
+| `time.variable` | `t` | slow variable of the run (section 1, "Steps in time or along z"). `t`: a step is a snapshot at the time t, the beams advance by Δt = `time.dt`, the plasma of the box has the density at the lab position of the box head. `z`: a step is the plane z = s, the beams advance by Δs = `time.dt` along z (each particle by its time Δs/v_z), the plasma is the layer at z = s; `time.start` is the first plane, the logs hold s in the time column. For slow witnesses (muons, pions, ions) in a tapered plasma. Not with a laser |
+| `time.vz_min` | 10⁻³ | `time.variable = z`: particles with v_z below this are removed |
 | `time.t_end` | — | end the run at this time instead of after `time.steps` steps (then only an upper bound); the last step is shortened to land on it exactly, without a tiny final step |
 | `time.adaptive` | 0 | adaptive beam time step from the betatron period, see below |
 | `time.nt_per_betatron` | 20 | steps per betatron period, 2π/(ω_β Δt) |
@@ -160,7 +162,7 @@ Errors name the position, e.g. `parser: unknown symbol 'q' … at position 2 in 
 | `plasma.channel_depth`, `plasma.channel_radius` | | for `channel` |
 | `plasma.radial_table` | | `r:n` pairs, piecewise linear |
 | `plasma.rmax` | ∞ | plasma column radius |
-| `plasma.z_table` | | `z:n` pairs; longitudinal profile at the lab position of the box front |
+| `plasma.z_table` | | `z:n` pairs; longitudinal profile at the lab position of the box front (with `time.variable = z`: at the plane z = s) |
 | `plasma.neutralize` | yes if no positive species | add an immobile neutralising background |
 | `plasma.seed` | 1 | RNG seed (thermal plasma) |
 | `<species>.charge` | −1 | charge in units of e |
