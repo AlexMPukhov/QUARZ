@@ -1,0 +1,68 @@
+xi.convention = z-t
+# Decay in flight: mono-energetic test bunches in a uniform plasma without a driver (no fields).
+# units.n0 = 1e9 cm^-3 makes the lifetimes short in units of 1/omega_p (pion 46.4, muon 3919).
+# The surviving fraction must follow exp(-t / (gamma tau)), tau = proper lifetime.
+#   pim  pi-, gamma 5:  named particle, decay on by default (macro-particles removed at random)
+#   mup  mu+, gamma 20: decay = weight (the weights fall, no random numbers)
+#   x    charge 2, mass 1000, lifetime 300 / omega_p given in the deck, gamma 30, decay = weight
+#   mus  mu-, gamma 3: slow, slips through the box (crosses the rank boundaries of an MPI run) and decays
+grid.type = uniform
+grid.rmax = 3
+grid.dr = 0.1
+xi.min = -20
+xi.max = 0
+xi.step = 0.1
+time.dt = 3.5
+time.steps = 200
+units.n0 = 1e9 cm^-3
+plasma.species = electrons
+electrons.ppc = 2
+beams = pim mup x mus
+
+pim.species = pion-
+pim.gamma = 5
+pim.nparticles = 100000
+
+mup.species = muon+
+mup.gamma = 20
+mup.decay = weight
+mup.nparticles = 2000
+
+x.charge = 2
+x.mass = 1000
+x.lifetime = 300
+x.decay = weight
+x.gamma = 30
+x.nparticles = 2000
+
+mus.species = muon-
+mus.gamma = 3
+mus.nparticles = 20000
+mus.xi0 = -1.0
+
+pim.n0 = 1e-8
+pim.sigma_r = 0.3
+pim.sigma_xi = 0.3
+pim.xi0 = -2
+pim.passive = 1
+pim.scattering = 0
+mup.n0 = 1e-8
+mup.sigma_r = 0.3
+mup.sigma_xi = 0.3
+mup.xi0 = -2
+mup.passive = 1
+mup.scattering = 0
+x.n0 = 1e-8
+x.sigma_r = 0.3
+x.sigma_xi = 0.3
+x.xi0 = -2
+x.passive = 1
+x.scattering = 0
+mus.n0 = 1e-8
+mus.sigma_r = 0.3
+mus.sigma_xi = 0.3
+mus.passive = 1
+mus.scattering = 0
+
+output.dir = out_decay
+output.every = 0

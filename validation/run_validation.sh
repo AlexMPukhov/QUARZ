@@ -2,7 +2,7 @@
 # Validation suite of QUARZ (results quoted in README §7).
 #
 # usage: cd validation && ./run_validation.sh [options] [sections]
-#   sections   numbers 1..29 (default: all)
+#   sections   numbers 1..30 (default: all)
 #   -q         quick mode: reduced sizes, ~2-3 min on 2 cores (regression test after code changes)
 #   -j N       run N sections in parallel (OpenMP threads are split between them)
 #   -c         compare with the stored reference (reference_full.txt / reference_quick.txt):
@@ -15,7 +15,7 @@ cd "$(dirname "$0")"
 QS=../build/quarz; QUICK=0; JOBS=1; CMP=0; UPD=0
 while getopts "qj:cx:u" o; do case $o in q) QUICK=1;; j) JOBS=$OPTARG;; c) CMP=1;; x) QS=$OPTARG;; u) UPD=1;; *) exit 2;; esac; done
 shift $((OPTIND-1))
-SECTIONS=${*:-$(seq 1 29)}
+SECTIONS=${*:-$(seq 1 30)}
 export OMP_PROC_BIND=${OMP_PROC_BIND:-false}
 NCORES=$(nproc); export OMP_NUM_THREADS=${OMP_NUM_THREADS:-$(( NCORES / JOBS > 0 ? NCORES / JOBS : 1 ))}
 MPIRUN=""; if command -v mpirun > /dev/null 2>&1; then MPIRUN="mpirun --oversubscribe -np"; [ "$(id -u)" = "0" ] && MPIRUN="mpirun --allow-run-as-root --oversubscribe -np"; fi
@@ -851,6 +851,46 @@ print(' muons with spin (normalised units) imported and written again vs the nat
         python3 cmp_runs.py out_op_s out_op_p 1e-5 --exact axis,dumps --roundoff fields || true
     fi
     rm -rf out_op_*
+}
+
+sec30() {
+    echo "== 30. beam particles of any charge and mass far from v = c; named particles; decay in flight =="
+    # (a) 500 MeV muon (species = muon-, energy = 500 MeV) slipping through the linear wake of a weak driver
+    $QS particles.in time.dt=$(q 2 4) time.steps=$(q 220 110) > /dev/null
+    echo " (a) 500 MeV muon in a linear wake: gamma(xi), t(xi) of the Hamiltonian orbit; energy gain and dephasing time of linear theory:"
+    python3 particles_check.py orbit out_part mu -1 206.7682830 linear 0.01 0.5 1.0 4.0 4 8.0
+    # (b) antiproton and a C6+ ion (charge and mass as numbers) crossing a nonlinear wake and leaving the box
+    $QS particles_strong.in time.dt=$(q 0.1 0.2) time.steps=$(q 500 250) > /dev/null
+    echo " (b) antiproton (gamma 1.5) and C6+ (charge 6, mass 21874.66; gamma 1.2) crossing a nonlinear wake:"
+    python3 particles_check.py exit out_part_s pbar -1 1836.15267343
+    python3 particles_check.py exit out_part_s ion 6 21874.66
+    # (c) two muons at the two sides of the trapping threshold D_0 = max (q/M) (psi - psi_0)
+    $QS particles_strong.in "beams=driver mu_t mu_u" time.dt=250 time.steps=$(q 400 320) output.dir=out_part_t > /dev/null
+    echo " (c) muons at the two sides of the trapping threshold (gamma_0 = 90 and 40):"
+    python3 particles_check.py trap out_part_t mu_t -1 206.7682830
+    python3 particles_check.py trap out_part_t mu_u -1 206.7682830
+    # (d) decay in flight: surviving fraction vs exp(-t / (gamma tau))
+    $QS decay.in pim.nparticles=$(q 100000 40000) > /dev/null
+    echo " (d) decay in flight (pi- removed at random: default of the named particle; mu+ and a particle with its own lifetime: weights):"
+    python3 particles_check.py decay out_decay pim 5 1e9 remove 2.6033e-8s
+    python3 particles_check.py decay out_decay mup 20 1e9 weight 2.1969811e-6s
+    python3 particles_check.py decay out_decay x 30 1e9 weight 300
+    # (e) restart and MPI: the random numbers of the decay hash the particle state, not its index or rank
+    export OMP_NUM_THREADS=1
+    local M="decay.in time.steps=10 output.beam_every=5 output.every=5 beams.xi_shape=ngp pim.nparticles=20000"
+    $QS $M checkpoint.every=4 checkpoint.keep=0 checkpoint.dir=out_dec_chk output.dir=out_dec_A > /dev/null
+    $QS $M restart.from=out_dec_chk/chk_000004 output.dir=out_dec_B > /dev/null
+    echo " (e) restart (expected: bit-identical):"
+    python3 restart_check.py out_dec_A out_dec_B 0 || true
+    if [ -n "$MPIRUN" ]; then
+        for P in 2 3; do
+            $MPIRUN $P $QS $M output.dir=out_dec_P$P > /dev/null
+            echo " $P ranks vs serial (expected: particles bit-identical, the same macro-particles decay):"
+            python3 cmp_runs.py out_dec_A out_dec_P$P 1e-10 --exact axis,dumps --roundoff fields || true
+        done
+    fi
+    unset OMP_NUM_THREADS
+    rm -rf out_part out_part_s out_part_t out_decay out_dec_*
 }
 
 MODE=$(q full quick); TMP=$(mktemp -d); T0=$(date +%s)

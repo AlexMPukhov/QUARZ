@@ -1,0 +1,78 @@
+xi.convention = z-t
+# Heavy test particles in the nonlinear wake of a strong rigid electron driver (coarse grid: only a
+# stationary psi(xi) on the axis is needed). On the axis gamma - p_z + (q/m) psi is conserved for any
+# psi(xi), so that gamma(xi), t(xi) and the trapping threshold follow from the psi of the axis file
+# (particles_check.py).
+#   beams = driver pbar ion     antiproton (gamma 1.5) and a C6+ ion given by charge and mass (gamma 1.2):
+#                               they slip through the wake and leave the box through its rear end
+#   beams = driver mu_t mu_u    two muons at the two sides of the trapping threshold: mu_t is caught by the
+#                               wake (phase locked, gamma grows without limit), mu_u slips over the potential
+#                               minimum and loses its energy again
+grid.type   = uniform
+grid.rmax   = 6.0
+grid.dr     = 0.05
+xi.min  = -12
+xi.max  = 0
+xi.step = 0.04
+time.dt    = 0.2
+time.steps = 400
+units.n0 = 1e15 cm^-3
+plasma.species = electrons
+electrons.ppc  = 4
+beams = driver pbar ion
+driver.n0        = 1.0
+driver.sigma_r   = 1.0
+driver.sigma_xi  = 1.0
+driver.xi0       = -3.5
+driver.gamma     = 20000
+driver.cut       = 3
+driver.nparticles = 400000
+driver.rigid     = 1
+
+pbar.species  = antiproton
+pbar.gamma    = 1.5
+pbar.xi0      = -4.0
+
+ion.charge    = 6
+ion.mass      = 21874.66
+ion.gamma     = 1.2
+ion.xi0       = -4.0
+
+mu_t.species  = muon-
+mu_t.gamma    = 90
+mu_t.decay    = 0
+mu_t.xi0      = -6.0
+mu_u.species  = muon-
+mu_u.gamma    = 40
+mu_u.decay    = 0
+mu_u.xi0      = -6.0
+
+# common to the test bunches: on the axis, no charge deposited, no scattering
+pbar.n0 = 1e-10
+pbar.sigma_r = 1e-5
+pbar.sigma_xi = 1e-5
+pbar.nparticles = 16
+pbar.passive = 1
+pbar.scattering = 0
+ion.n0 = 1e-10
+ion.sigma_r = 1e-5
+ion.sigma_xi = 1e-5
+ion.nparticles = 16
+ion.passive = 1
+ion.scattering = 0
+mu_t.n0 = 1e-10
+mu_t.sigma_r = 1e-5
+mu_t.sigma_xi = 1e-5
+mu_t.nparticles = 16
+mu_t.passive = 1
+mu_t.scattering = 0
+mu_u.n0 = 1e-10
+mu_u.sigma_r = 1e-5
+mu_u.sigma_xi = 1e-5
+mu_u.nparticles = 16
+mu_u.passive = 1
+mu_u.scattering = 0
+
+output.dir   = out_part_s
+output.every = 100000
+output.field_files = 0

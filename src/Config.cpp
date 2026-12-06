@@ -1,4 +1,5 @@
 #include "Config.hpp"
+#include "Particles.hpp"
 
 #include <fstream>
 #include <iostream>
@@ -343,10 +344,22 @@ void Config::apply_standard_names() {
             const std::string s = trim(kv_[b + ".species"]);
             if (kv_.count(b + ".charge") || kv_.count(b + ".mass"))
                 throw std::runtime_error("Config: '" + b + ".species' and '" + b + ".charge' / '.mass' (numbers): give one");
-            if (s == "electron") { put(b + ".charge", -1); put(b + ".mass", 1); }
-            else if (s == "positron") { put(b + ".charge", 1); put(b + ".mass", 1); }
-            else if (s == "proton") { put(b + ".charge", 1); put(b + ".mass", 1836.15267343); }
-            else throw std::runtime_error("Config: " + b + ".species = " + s + ": electron, positron or proton");
+            const NamedParticle* np = find_particle(s);
+            if (!np)
+                throw std::runtime_error("Config: " + b + ".species = " + s + ": one of " + particle_list() +
+                                         " (any other particle: give " + b + ".charge and " + b + ".mass as numbers)");
+            put(b + ".charge", np->charge);
+            // electron, positron: exactly 1; proton: the CODATA ratio (the values before this table existed)
+            if (np->mass_MeV == kElectronMassMeV) put(b + ".mass", 1.0);
+            else if (s == "proton" || s == "p" || s == "antiproton" || s == "pbar") put(b + ".mass", 1836.15267343);
+            else put(b + ".mass", np->mass_MeV / kElectronMassMeV);
+            // unstable particle: its proper lifetime, unless the deck gives one
+            if (np->lifetime_s > 0 && !kv_.count(b + ".lifetime")) {
+                std::ostringstream os;
+                os.precision(17);
+                os << np->lifetime_s << " s";
+                kv_[b + ".lifetime"] = os.str();
+            }
             kv_.erase(b + ".species");
         }
         const double qnum = kv_.count(b + ".charge") ? number(kv_[b + ".charge"], "key '" + b + ".charge'") : -1.0;

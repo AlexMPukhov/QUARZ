@@ -72,6 +72,10 @@ public:
     };
     bool scattering() const { return sc_.on && !rigid_; }
     std::string scattering_description() const;
+    // charge, mass, name of the particle if it is a known one, lifetime and decay model
+    std::string particle_description() const;
+    int decay() const { return rigid_ ? 0 : decay_; }
+    Real lifetime() const { return tau_; }
     // adaptive time step: min over live particles of max(gamma, gthr) * m / |q|
     // (omega_beta^2 = (|q|/m) n / (2 gamma)); +inf for rigid beams or with <beam>.adaptive_dt = 0
     double min_gamma_eff(double gthr) const;
@@ -160,6 +164,12 @@ private:
     Parser dens_;
     BeamPusher pusher_ = BeamPusher::Vay;
     Scatter sc_;   // <beam>.scattering
+    // decay of unstable particles (<beam>.lifetime, <beam>.decay): 0 off, 1 removal of macro-particles with
+    // probability 1 - exp(-dt / (gamma tau)), 2 the weight falls by exp(-dt / (gamma tau)) (no random numbers)
+    int decay_ = 0;
+    Real tau_ = 0;                  // proper lifetime, 1/omega_p
+    double tau_s_ = 0;              // the same in seconds (0: given in 1/omega_p)
+    uint64_t decay_seed_ = 1;
     Real rr_ = 0;   // (2/3) r_e k_p q^2/m, 0 = no radiation reaction
     int rrmodel_ = 0;                       // pusher.rr_model: 0 classical (imp_rr), 1 stochastic, 2 gaussian
     Real rr_chiK_ = 0, rr_nK_ = 0;          // see Radiation.hpp

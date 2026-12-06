@@ -11,6 +11,7 @@
 #   (5) the common key names (grid.m_max, grid.r_max; bunch: species, charge with a unit = total charge, energy,
 #       sigma_x/y/z, zeta_center, macroparticles) = the old keys: the total charge and the kinetic energy are
 #       computed here independently (awk) from the peak density and gamma of the flat deck (1e-7 relative)
+#   (5b) named particles: an unknown name, decay without a lifetime, a lifetime in seconds without units.n0: errors
 #   (6) laser: wavelength, tau_fwhm, waist, z_focus = lambda0_um, L0, w0, focus: laser.txt of step 0 (1e-7);
 #       two names of one quantity in one deck: error
 #   sh tests/deck_standard.sh <quarz executable>
@@ -176,6 +177,18 @@ d=$(maxdiff flatn0/beams.txt common/beams.txt)
 if [ -s common/beams.txt ] && awk -v d="$d" 'BEGIN { exit !(d < 1e-7) }'; then
     ok "common names (species, total charge $(qpc 0.5 0.5 1) pC, energy $(mev 2000) MeV, sigma_x/y/z, zeta_center) = old keys (max relative difference $d)"
 else bad "common names = old keys (max relative difference $d)"; head -n 3 flatn0/beams.txt common/beams.txt | cut -c1-300; fi
+
+
+# ---- (5b) named particles and lifetimes: wrong names and missing data are errors before the first step
+{ cat flat.in; echo "witness.species = kaon"; } > kaon.in
+expect "an unknown particle name is an error and lists the known ones" "muon-" kaon.in
+{ cat flat.in; echo "witness.mass = 1000"; echo "witness.decay = 1"; } > nolife.in
+expect "decay without a lifetime is an error" "lifetime" nolife.in
+{ cat flat.in; echo "witness.species = muon-"; } > mu_nounit.in
+expect "a muon (lifetime in seconds) without the reference density is an error" "units.n0" mu_nounit.in
+"$Q" mu_nounit.in witness.decay=0 --check output.dir=mu0 > mu0.log 2>&1 && grep -q "muon-" mu0.log \
+    && ok "the same muon with decay = 0 needs no reference density: $(grep -m1 'muon-' mu0.log | cut -c1-90)" \
+    || { bad "muon with decay = 0 and without units.n0"; tail -n 3 mu0.log; }
 
 # ---- (6) laser names; two names of one quantity
 cat > laser_old.in <<'IN'

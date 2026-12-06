@@ -1,0 +1,41 @@
+xi.convention = z-t
+# Tapered density for a 500 MeV mu- many plasma periods behind a weak driver (uniform density).
+# Written by benchmarks/muon_taper/taper.py linear; see the README there.
+units.n0 = 1e15 cm^-3                 # 1/k_p = 168.05 um, E0 = 3.04 GV/m
+grid.type = uniform
+grid.rmax = 14
+grid.dr   = 0.05
+xi.min  = -112
+xi.max  = 0
+xi.step = 0.05
+time.dt    = 4
+time.steps = 500
+pusher.ab_order = 4
+plasma.species = electrons
+electrons.ppc  = 4
+plasma.z_table = 0.000000:1.00000000
+
+beams = driver mu
+# weak rigid driver at v = c, deposited on the grid without particles (linear wake)
+driver.analytic = 1
+driver.n0       = 0.01
+driver.sigma_r  = 1
+driver.sigma_xi = 1
+driver.xi0      = -5
+driver.gamma    = 20000
+driver.rigid    = 1
+
+# test muons: wake phase 58.9049 rad behind the driver centre (accelerating and focusing for mu-)
+mu.species    = muon-                # charge -1, mass 206.768 m_e, lifetime 2.197 us (decay on)
+mu.energy     = 500 MeV
+mu.xi0        = -63.904862
+mu.sigma_r    = 0.05
+mu.sigma_xi   = 0.05
+mu.n0         = 1e-8
+mu.nparticles = 2000
+mu.passive    = 1
+mu.scattering = 0
+
+output.dir   = out_lin_uniform
+output.every = 25
+output.field_files = 0
