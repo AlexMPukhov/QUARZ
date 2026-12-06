@@ -1,4 +1,4 @@
-| the same deck on an RTX 5090 (CUDA 13), steps in time and along z | the same pions decay into muons with the same energy limits, angles and counts (72 473 and 73 570); the later decay of these muons removes other macro-particles than on the CPU (6009 and 6405 instead of 6106 and 6383; expected 6142.7 and 6357.6), because the boost rounds differently and the random numbers hash the particle state |
+| the same deck on an RTX 5090 (CUDA 13), steps in time and along z | the same pions decay into muons with the same energy limits, angles and counts (72 473 and 73 570); the later decay of these muons removes other macro-particles than on the CPU (6043 and 6456 instead of 6139 and 6431; expected 6142.7 and 6357.6; with 400 000 pions 24 447 and 24 640 vs 24 570.6), because the boost rounds differently and the random numbers hash the particle state |
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/logo/quarz-logo-dark.svg">
@@ -399,7 +399,7 @@ and position, and moves to a muon beam that is created automatically (`<beam>.de
 `<beam>_mu`; do not list it in `beams`). The number of live macro-particles of the two beams
 together never grows and the charge on the grid does not change at the decay. The cost is that of
 pushing the same number of particles: a test with 2 × 400 000 pions over 1.3 decay times takes
-9.4 s with stable pions, 10.6 s with decay and products (the 12 % are mostly the random draw of the
+9.5 s with stable pions, 10.6 s with decay and products (the 12 % are mostly the random draw of the
 decay itself) and 8.0 s when the pions are only removed and the beam shrinks (8 threads; on an
 RTX 5090: 6.8 s with products, 6.1 s without). The decay point
 is drawn from the exponential law within the step: the pion covers the first part of the step, the
@@ -1878,8 +1878,8 @@ straight from its birth; the reference is the two-body kinematics, coded indepen
 | transverse momentum, largest lab angle | largest p_⊥ = 29.7921 MeV/c = p*; largest angle 57.5880 mrad = asin(p*/(m_μ βγ)); ⟨p_⊥²⟩/p*² = 0.6656 (2/3) |
 | birth points, reconstructed from r = v_⊥(t − t_b) of each muon | exponential law with γτ_π = 232.21 ω_p⁻¹: D√N = 0.56; ξ of each muon = pion up to t_b, muon from there, to 3.4·10⁻³ (bunch size 10⁻³; without the decay point inside the step it would be 3·10⁻²) |
 | number of muons against t; macro-particles; charge | 72 473 at t = 300, N(1 − exp(−t/(γτ_π))) = 72 525.7 (largest deviation on the way 1.0 σ); pions + muons = 100 000 at every step; total charge constant to the print precision of the log (4·10⁻¹⁰) |
-| the muons decay in turn (`mup.lifetime = 400`) | 6106 of 72 481 muons have decayed at t = 300, expected 6142.7 (1.9 σ on the way) |
-| the same with steps along z | energies 402.941 … 694.840 MeV, D√N = 1.36; largest angle 57.5880 mrad; birth points D√N = 0.99 with βγτ_π = 227.52, ξ to 3.7·10⁻³; 73 570 muons at z = 300, expected 73 248.0 (3.1 σ on the way; with 400 000 pions and two other seeds: 292 985 and 292 477 vs 292 991.9, i.e. −0.02 σ and −1.8 σ); muon decays 6383 vs 6357.6 |
+| the muons decay in turn (`mup.lifetime = 400`) | 6139 of 72 481 muons have decayed at t = 300, expected 6142.7 (largest deviation on the way 1.3 σ; with 400 000 pions and two seeds 24 639 and 24 404 vs 24 570.6, i.e. +0.4 σ and −1.1 σ) |
+| the same with steps along z | energies 402.941 … 694.840 MeV, D√N = 1.36; largest angle 57.5880 mrad; birth points D√N = 0.99 with βγτ_π = 227.52, ξ to 3.7·10⁻³; 73 570 muons at z = 300, expected 73 248.0 (largest deviation on the way 3.1 σ; with 400 000 pions and two other seeds 292 985 and 292 477 vs 292 991.9, i.e. −0.02 σ and −1.8 σ: a fluctuation, not a bias); muon decays 6431 vs 6357.6 (3.3 σ on the way; with 400 000 pions 25 303 vs 25 430.4, −0.8 σ) |
 | restart; 2 and 3 MPI ranks vs serial (pions and muons cross the rank boundary); 2 ranks with steps along z | restart bit-identical; particles and axis files bit-identical (the same pions decay into the same muons), fields round-off |
 
 **MPI vs serial** (`validation/cmp_runs.py` compares every output file; serial runs with

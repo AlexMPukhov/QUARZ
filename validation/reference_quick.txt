@@ -421,7 +421,7 @@ out_opmd_nat vs out_opmd_p2n: iterations [0, 2], max rel diff 0.00e+00
   mup: gamma = 20, gamma tau = 78387.68 / omega_p; weights after t = 700.0: 0.991110 of the initial charge, exp(-t / (gamma tau)) = 0.991110; max rel. error on the way 1.2e-10
   x: gamma = 30, gamma tau = 9000.00 / omega_p; weights after t = 700.0: 0.925170 of the initial charge, exp(-t / (gamma tau)) = 0.925170; max rel. error on the way 1.2e-10
  (e) restart (expected: bit-identical):
-  13 output files of the restarted run vs the uninterrupted run: max rel. difference 0.00e+00  OK
+  15 output files of the restarted run vs the uninterrupted run: max rel. difference 0.00e+00  OK
  2 ranks vs serial (expected: particles bit-identical, the same macro-particles decay):
   bit-identical (axis dumps): OK;  round-off, within 1e-12 of the maximum (fields): OK;  within 1e-10 (beamlog): OK
  3 ranks vs serial (expected: particles bit-identical, the same macro-particles decay):
@@ -445,8 +445,30 @@ out_opmd_nat vs out_opmd_p2n: iterations [0, 2], max rel diff 0.00e+00
   zstep   : gamma end 5.73502 (model 5.73512), max |gamma - model| 1.03e-04 of a change 2.89e-03; max |zeta - model| 6.64e-04; wake phase at the witness - Phi0: start -0.021, end -0.021 rad (model +0.000, +0.000); alive 2000 of 2000
     steps along z, designed n(z) as it is: the muon stays at the designed phase (the unshifted table in a run that steps in time: -0.92 rad or more)  OK
  (f) restart (expected: bit-identical):
-  13 output files of the restarted run vs the uninterrupted run: max rel. difference 0.00e+00  OK
+  15 output files of the restarted run vs the uninterrupted run: max rel. difference 0.00e+00  OK
  2 ranks vs serial (expected: particles bit-identical):
   bit-identical (axis dumps): OK;  round-off, within 1e-12 of the maximum (fields): OK;  within 1e-10 (beamlog): OK
  3 ranks vs serial (expected: particles bit-identical):
+  bit-identical (axis dumps): OK;  round-off, within 1e-12 of the maximum (fields): OK;  within 1e-10 (beamlog): OK
+== 32. pion decay with products (pi -> mu nu): the decayed macro-particle becomes one muon of the same weight ==
+ (a) steps in time, mono-energetic pions (gamma = 5), stable muons: spectrum, angles, birth points, numbers:
+  29020 muons at t = 300: lab energy 402.959 ... 694.821 MeV, two-body kinematics gamma (E* -+ beta p*) = 402.940 ... 694.842 MeV; flat spectrum: Kolmogorov-Smirnov D sqrt(N) = 0.83, mean 548.489 (gamma E* = 548.891)  OK [verdict]
+  largest p_perp 29.7921 MeV/c (p* = 29.7921); largest lab angle 57.5880 mrad (asin(p* / (m_mu beta gamma)) = 57.5880); <p_perp^2> / p*^2 = 0.6662 (2/3)  OK [verdict]
+  birth points from r = v_perp (t - t_b) (27677 muons with p_perp > 0.3 p*): exponential law with gamma tau_pi = 232.21: Kolmogorov-Smirnov D sqrt(N) = 0.66; xi of the muons vs pion to t_b, muon from there: max deviation 3.3e-03 (bunch size 1e-3)  OK [verdict]
+  muons at t = 300: 29020 of 40000 pions, N (1 - exp(-t / (gamma tau_pi))) = 29010.3; largest deviation on the way 1.16 sigma; pions + muons = 40000 ... 40000 macro-particles; charge of both beams constant to 4e-10 (print precision of the log)  OK [verdict]
+ (b) the muons decay in turn (their beam has its own lifetime key):
+  muons with the proper lifetime 400 / omega_p: 2455 of 29144 have decayed at t = 300, expected 2457.1; largest deviation on the way 1.35 sigma; charge lost 0.06137 of the initial charge = fraction of decayed muons 0.06137  OK [verdict]
+ (c) the same with steps along z (time.variable = z):
+  29369 muons at z = 300: lab energy 402.982 ... 694.832 MeV, two-body kinematics gamma (E* -+ beta p*) = 402.940 ... 694.842 MeV; flat spectrum: Kolmogorov-Smirnov D sqrt(N) = 1.26, mean 549.553 (gamma E* = 548.891)  OK [verdict]
+  largest p_perp 29.7921 MeV/c (p* = 29.7921); largest lab angle 57.5880 mrad (asin(p* / (m_mu beta gamma)) = 57.5880); <p_perp^2> / p*^2 = 0.6633 (2/3)  OK [verdict]
+  birth points from r = v_perp (z - z_b) (27955 muons with p_perp > 0.3 p*): exponential law with beta gamma tau_pi = 227.52: Kolmogorov-Smirnov D sqrt(N) = 1.07; xi of the muons vs pion to z_b, muon from there: max deviation 3.7e-03 (bunch size 1e-3)  OK [verdict]
+  muons at z = 300: 29369 of 40000 pions, N (1 - exp(-z / (beta gamma tau_pi))) = 29299.2; largest deviation on the way 1.98 sigma; pions + muons = 40000 ... 40000 macro-particles; charge of both beams constant to 4e-10 (print precision of the log)  OK [verdict]
+  muons with the proper lifetime 400 / omega_p: 2565 of 29218 have decayed at z = 300, expected 2543.0; largest deviation on the way 2.76 sigma; charge lost 0.06412 of the initial charge = fraction of decayed muons 0.06413  OK [verdict]
+ (d) restart (expected: bit-identical):
+  13 output files of the restarted run vs the uninterrupted run: max rel. difference 0.00e+00  OK
+ 2 ranks vs serial (expected: particles bit-identical, the same pions decay into the same muons):
+  bit-identical (axis dumps): OK;  round-off, within 1e-12 of the maximum (fields): OK;  within 1e-10 (beamlog): OK
+ 3 ranks vs serial (expected: particles bit-identical, the same pions decay into the same muons):
+  bit-identical (axis dumps): OK;  round-off, within 1e-12 of the maximum (fields): OK;  within 1e-10 (beamlog): OK
+ 2 ranks vs serial, steps along z:
   bit-identical (axis dumps): OK;  round-off, within 1e-12 of the maximum (fields): OK;  within 1e-10 (beamlog): OK
