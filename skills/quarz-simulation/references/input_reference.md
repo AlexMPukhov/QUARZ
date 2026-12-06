@@ -47,7 +47,9 @@ both names of one quantity is an error.
 | `laser.tau_fwhm` | `laser.L0` | FWHM of the intensity: L0 = c τ / √(2 ln 2) |
 | `laser.waist` | `laser.w0` | |
 | `laser.z_focus` | `laser.focus` | |
-| `<bunch>.species = electron \| positron \| proton \| antiproton \| muon- \| muon+ \| pion- \| pion+` | `<beam>.charge`, `<beam>.mass`, and `<beam>.lifetime` for muons and pions | short forms `e- e+ p pbar mu- mu+ pi- pi+`; any other particle: `charge` and `mass` as numbers (and `lifetime` if it decays), see §1 |
+| `<bunch>.species = electron \| positron \| proton \| antiproton \| muon- \| muon+ \| pion- \| pion+` | `<beam>.charge`, `<beam>.mass`, and `<beam>.lifetime` for muons and pions | short forms `e- e+ p pbar mu- mu+ pi- pi+`; any other particle: `particle.mass` and `particle.charge` (and `lifetime` if it decays), see §1 |
+| `<bunch>.particle.mass` (number in m_e, or `m_e m_mu m_pi m_p u MeV/c^2 GeV/c^2 kg`), `<bunch>.particle.charge` (in e, not 0) | `<beam>.mass`, `<beam>.charge` (numbers) | mass and charge of ONE particle, instead of `species` (both together: error) |
+| `<bunch>.decay = on \| off`, `<bunch>.decay_products = on \| off`, `<bunch>.lifetime`, `<bunch>.product_lifetime` | the same keys (`1`, `0`, `remove`, `weight` also accepted for `decay`); `<beam>_mu.lifetime` | decay in flight and its charged products, §1; daughter beams `<name>_mu`, `<name>_e`, `<name>_mu_e` |
 | `<bunch>.charge` **with a unit** (`fC pC nC`) | `<beam>.n0` | total charge of a `gaussian` or `flattop` bunch (inside its cut); needs the reference density. A plain number stays the charge number of the particles |
 | `<bunch>.energy` (`eV … TeV`) | `<beam>.gamma` | kinetic energy: γ = 1 + E/(m c²) |
 | `<bunch>.energy_spread` | `<beam>.espread` | |
@@ -94,7 +96,7 @@ The generated grid is written to `out/grid.txt` (j, r_j, h_j, V_j).
 | `xi.min`, `xi.max`, `xi.step` | —, 0, — | box (ξ = z − t; the head of the box is at `xi.max`) and slice spacing Δξ. The slices are xi.max, xi.max − Δξ, … |
 | `time.dt`, `time.steps`, `time.start` | 0, 0, 0 | beam time step and number of steps (0 = one quasi-static solve). With `time.adaptive`, `time.dt` (if given) is the largest step |
 | `time.variable` | `t` | slow variable of the run (section 1, "Steps in time or along z"). `t`: a step is a snapshot at the time t, the beams advance by Δt = `time.dt`, the plasma of the box has the density at the lab position of the box head. `z`: a step is the plane z = s, the beams advance by Δs = `time.dt` along z (each particle by its time Δs/v_z), the plasma is the layer at z = s; `time.start` is the first plane, the logs hold s in the time column. For slow witnesses (muons, pions, ions) in a tapered plasma. Not with a laser |
-| `time.vz_min` | 10⁻³ | `time.variable = z`: particles with v_z below this are removed |
+| `time.vz_min` | 10⁻³ | particles with v_z below this cannot be followed by the window: with `time.variable = z` they are removed; decay products born below it are removed at birth with steps in time and along z alike, and counted in `decays.txt` (§1) |
 | `time.t_end` | — | end the run at this time instead of after `time.steps` steps (then only an upper bound); the last step is shortened to land on it exactly, without a tiny final step |
 | `time.adaptive` | 0 | adaptive beam time step from the betatron period, see below |
 | `time.nt_per_betatron` | 20 | steps per betatron period, 2π/(ω_β Δt) |
@@ -270,11 +272,13 @@ separate species.
 
 | key | default | meaning |
 |---|---|---|
-| `<beam>.charge`, `<beam>.mass` | −1, 1 | charge in e and mass in m_e of the beam particles, any values (protons: 1, 1836.15; C⁶⁺: 6, 21874.66). Or `<beam>.species` (table of common names above) |
+| `<beam>.species` | `electron` | named particle: `electron positron proton antiproton muon- muon+ pion- pion+` (short `e- e+ p pbar mu- mu+ pi- pi+`): charge, mass and, for muons and pions, the lifetime |
+| `<beam>.particle.mass`, `<beam>.particle.charge` | —, 1 | instead of `species` (both together: error): mass of one particle, a number in m_e or with a unit (`m_e m_mu m_pi m_p u MeV/c^2 GeV/c^2 kg`), and charge of one particle in e, any value except 0 (C⁶⁺: `12 u`, 6). Key names of the VLPL family. The older `<beam>.mass`, `<beam>.charge` (numbers in m_e and e) still work; `<beam>.charge` with a unit (`100 pC`) is the total charge of the beam |
 | `<beam>.lifetime` | — (muons, pions: PDG) | proper lifetime τ of the particles: a time with its unit (`2.2e-6 s`, needs `units.n0`) or a number in 1/ω_p. Set by `<beam>.species` for `muon±` (2.1969811·10⁻⁶ s) and `pion±` (2.6033·10⁻⁸ s) |
-| `<beam>.decay` | 1 if a lifetime is known (accepted on 2026-12-06, see §1) | decay in flight with the survival probability exp(−Δt/(γτ)) per step: `1` or `remove` = macro-particles removed at random; `weight` = the weights fall (no random numbers); `0` = off. Rigid beams do not decay |
-| `<beam>.decay_products` | 1 for `pion±` with `decay = remove` (proposal), else 0 | π± → μ± ν_μ (accepted on 2026-12-06, see §1): the decayed macro-particle becomes one muon of the same weight (isotropic in the pion rest frame, p* = 29.792 MeV/c, boosted) in the beam `<beam>.decay_beam`; no new macro-particles. `0`: the pion is only removed. Pions only; needs `decay = remove` |
-| `<beam>.decay_beam` | `<beam>_mu` | name of the muon beam of the decay products (created automatically, initially empty; not listed in `beams`). Its keys (`<name>.decay`, `.lifetime`, `.scattering`, `.pusher`, `.spin`, …) apply as for any beam; default lifetime: the muon's |
+| `<beam>.decay` | `on` if a lifetime is known (accepted on 2026-12-06, see §1) | decay in flight with the survival probability exp(−Δt/(γτ)) per step: `on` (also `1`, `remove`) = macro-particles removed at random (pions and muons: converted into their daughters, see `decay_products`); `weight` = the weights fall (no random numbers, no daughters); `off` (`0`). Rigid beams do not decay |
+| `<beam>.decay_products` | `on` for pions and muons with `decay = on` (accepted on 2026-12-06 for the VLPL family), else `off` | π± → μ± ν (two-body, p* = 29.792 MeV/c, isotropic) and μ∓ → e∓ ν ν̄ (Michel spectrum, isotropic), boosted with the parent: the decayed macro-particle becomes one daughter macro-particle of the same weight in the beam `<beam>.decay_beam`; no new macro-particles. `off`: the parent is only removed. Products born with v_z ≤ `time.vz_min` are removed and counted in `decays.txt`. Pions and muons only; error with `decay = weight` |
+| `<beam>.decay_beam` | `<beam>_mu` (pions), `<beam>_e` (muons; `<beam>_mu_e` at the end of a chain) | name of the daughter beam (created automatically, initially empty; not listed in `beams`). Its keys (`<name>.decay`, `.lifetime`, `.scattering`, `.pusher`, `.spin`, …) apply as for any beam; it inherits `passive` and a switched-off `scattering` from the parent |
+| `<beam>.product_lifetime` | muon lifetime | pion beams: lifetime of the muons of the daughter beam (short for `<beam>_mu.lifetime`; for tests) |
 | `<beam>.decay_seed` | 1 | seed of the random removal and of the decay kinematics |
 | `<beam>.profile` | `gaussian` | `gaussian` \| `flattop` \| `file` \| `openpmd` \| `parsed` |
 | `<beam>.n0` | — | peak density / n₀ (of the uncut bunch) |
