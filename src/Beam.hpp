@@ -95,6 +95,7 @@ public:
     // append particles (7 doubles each) that are already in the leapfrog layout; nothing else is touched
     void append_new(const std::vector<double>& p7);
     void set_passive(bool p) { passive_ = p; }
+    void set_scattering_off() { sc_.on = false; }
     // decay of the daughter in the rest of its birth step: decay model (0, 1 remove, 2 weight) and proper lifetime
     // of the daughter beam
     void set_daughter_decay(int model, Real tau) { ddecay_ = model; ditau_ = model != 0 ? Real(1) / tau : Real(0); }

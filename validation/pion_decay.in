@@ -3,7 +3,8 @@ xi.convention = z-t
 # point-like) in a uniform plasma without a driver (no fields), so that every muon flies straight from its birth.
 # units.n0 = 1e9 cm^-3 makes the lifetimes short in units of 1/omega_p (pion 46.4, muon 3919).
 #   pim  pi-: its muons (beam pim_mu, created automatically) are kept stable: spectrum, angles, birth points, counts
-#   pip  pi+: its muons (beam mup, named by pip.decay_beam) get a short lifetime 400 / omega_p: the chain pi -> mu -> gone
+#   pip  pi+: its muons (beam pip_mu) get a short lifetime 400 / omega_p (pip.product_lifetime) and decay into
+#        positrons (beam pip_mu_e): the chain pi -> mu -> e
 # The grid is wide (the muons leave the axis at up to 58 mrad) and coarse (nothing is deposited: passive beams).
 grid.type = uniform
 grid.rmax = 60
@@ -28,7 +29,6 @@ pim.xi0 = -2
 pim.passive = 1
 pim.scattering = 0
 pim_mu.decay = 0
-pim_mu.scattering = 0
 
 pip.species = pion+
 pip.gamma = 5
@@ -39,9 +39,7 @@ pip.sigma_xi = 0.001
 pip.xi0 = -2
 pip.passive = 1
 pip.scattering = 0
-pip.decay_beam = mup
-mup.lifetime = 400
-mup.scattering = 0
+pip.product_lifetime = 400
 
 output.dir = out_pidec
 output.every = 0

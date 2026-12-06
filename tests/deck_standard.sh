@@ -197,9 +197,17 @@ expect "a muon (lifetime in seconds) without the reference density is an error" 
     && grep -A1 "Beam 'witness_mu'" pi0.log | grep -q "muon+.*proper lifetime" \
     && ok "a pion beam gets its muon beam: $(grep -A1 "Beam 'witness_mu'" pi0.log | tail -n 1 | cut -c1-100)" \
     || { bad "pion beam with decay products"; grep -A2 "Beam 'witness" pi0.log; tail -n 3 pi0.log; }
-expect "decay products with decay = weight are an error" "decay = remove" pion.in witness.decay=weight witness.decay_products=1
-{ cat flat.in; echo "witness.species = muon-"; echo "units.n0_cm3 = 1e17"; echo "witness.decay_products = 1"; } > mu_prod.in
-expect "decay products of a muon are an error" "only pi" mu_prod.in
+expect "decay products with decay = weight are an error" "decay = on" pion.in witness.decay=weight witness.decay_products=1
+# the muon beam of a pion beam and the electron beam of a muon beam; family names particle.mass, particle.charge
+"$Q" pion.in --check output.dir=pi0 > pi0.log 2>&1 && grep -q "Beam .witness_mu_e." pi0.log \n    && ok "the chain pi -> mu -> e gets the beams witness_mu and witness_mu_e" || { bad "electron beam of the muon beam"; grep "^Beam" pi0.log; }
+{ cat flat.in; echo "witness.particle.mass = 105.6583755 MeV/c^2"; echo "witness.particle.charge = -1"; echo "witness.decay = off"; } > pmass.in
+"$Q" pmass.in --check output.dir=pm0 > pm0.log 2>&1 && grep -q "(muon-)" pm0.log \n    && ok "particle.mass with a unit and particle.charge give the muon: $(grep -m1 "(muon-)" pm0.log | cut -c1-70)" || { bad "particle.mass, particle.charge"; tail -n 3 pm0.log; }
+{ cat flat.in; echo "witness.species = muon-"; echo "witness.particle.mass = 300 m_e"; } > both.in
+expect "species together with particle.mass is an error" "give one" both.in
+{ cat flat.in; echo "witness.particle.charge = 0"; } > zeroq.in
+expect "particle.charge = 0 is an error" "except 0" zeroq.in
+{ cat flat.in; echo "witness.species = electron"; echo "units.n0_cm3 = 1e17"; echo "witness.decay_products = on"; } > e_prod.in
+expect "decay products of a stable particle are an error" "only pi" e_prod.in
 
 # ---- (6) laser names; two names of one quantity
 cat > laser_old.in <<'IN'

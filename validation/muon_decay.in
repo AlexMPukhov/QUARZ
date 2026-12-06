@@ -1,0 +1,34 @@
+xi.convention = z-t
+# Muon decay with products, mu -> e nu nu (validation section 32): a mono-energetic, point-like muon bunch
+# (gamma = 5) in a uniform plasma without a driver (no fields), so every electron flies straight from its birth.
+# The lifetime is made short (4 / omega_p, gamma tau = 20) to get many decays in a short run; the box holds all
+# electrons until the end (r < 20, slip in xi < 40), also those emitted backward (time.vz_min = -1 keeps them).
+# Keys of the VLPL family for one particle: particle.mass, particle.charge (the same as species = muon-).
+grid.type = uniform
+grid.rmax = 25
+grid.dr = 0.5
+xi.min = -45
+xi.max = 0
+xi.step = 0.25
+time.dt = 0.25
+time.steps = 80
+units.n0 = 1e9 cm^-3
+plasma.species = electrons
+electrons.ppc = 1
+beams = mu
+
+mu.particle.mass = 105.6583755 MeV/c^2
+mu.particle.charge = -1
+mu.lifetime = 4
+mu.gamma = 5
+mu.nparticles = 200000
+mu.n0 = 1e-8
+mu.sigma_r = 0.001
+mu.sigma_xi = 0.001
+mu.xi0 = -2
+mu.passive = 1
+mu.scattering = 0
+
+output.dir = out_mudec
+output.every = 0
+output.beam_every = 80

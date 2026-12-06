@@ -192,6 +192,8 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
         const double qm[2] = {beams_[i]->charge(), beams_[i]->daughter_mass()};
         beams_.push_back(std::make_unique<Beam>(cfg, bn, *grid_, box_, m1_, qm, beams_[i]->daughter_lifetime_s()));
         if (!cfg.has(bn + ".passive")) beams_.back()->set_passive(beams_[i]->passive());
+        // the products inherit `passive` and a switched-off Coulomb scattering from their parent unless set for them
+        if (!cfg.has(bn + ".scattering") && !beams_[i]->scattering()) beams_.back()->set_scattering_off();
         beams_[i]->set_daughter_decay(beams_.back()->decay(), beams_.back()->lifetime());
         nglobal.push_back(0);
         decay_beam_[i] = static_cast<int>(beams_.size()) - 1;
