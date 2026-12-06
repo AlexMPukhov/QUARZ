@@ -1,0 +1,43 @@
+xi.convention = z-t
+# Heavy test particles far from v = c in the linear wake of a weak rigid electron driver:
+# a muon of 500 MeV (gamma 5.73).
+# It slips back through the wake; on the axis gamma - p_z + (q/m) psi is conserved, so that
+# gamma(xi) and t(xi) follow from psi(xi) alone (particles_check.py; psi from linear theory).
+grid.type   = uniform
+grid.rmax   = 8.0
+grid.dr     = 0.02
+xi.min  = -20
+xi.max  = 0
+xi.step = 0.02
+time.dt    = 2
+time.steps = 220
+pusher.ab_order = 4
+units.n0 = 1e15 cm^-3
+plasma.species = electrons
+electrons.ppc  = 4
+beams = driver mu
+driver.n0        = 0.01
+driver.sigma_r   = 0.5
+driver.sigma_xi  = 1.0
+driver.xi0       = -4.0
+driver.gamma     = 20000
+driver.cut       = 4
+driver.nparticles = 1000000
+driver.rigid     = 1
+
+mu.species    = muon-
+mu.energy     = 500 MeV
+mu.decay      = 0
+mu.xi0        = -7.0
+
+# test bunch: on the axis, no charge deposited, no scattering
+mu.n0 = 1e-10
+mu.sigma_r = 1e-5
+mu.sigma_xi = 1e-5
+mu.nparticles = 16
+mu.passive = 1
+mu.scattering = 0
+
+output.dir   = out_part
+output.every = 100000
+output.field_files = 0
