@@ -363,6 +363,32 @@ spin, at each step), s_x, s_y, s_z appended to the particle dumps and the openPM
 Cost: a beam-only test (10⁶ particles, 1 thread, no plasma particles) runs 17 % longer with spin;
 in a run with plasma this is negligible.
 
+**Beam particles of any charge and mass; unstable particles.** A beam is a set of particles of one
+charge q (in e) and mass M (in m_e): `<beam>.charge`, `<beam>.mass`, any values, or a name,
+`<beam>.species = electron | positron | proton | antiproton | muon- | muon+ | pion- | pion+`
+(short forms `e- e+ p pbar mu- mu+ pi- pi+`; PDG masses 105.6583755 and 139.57039 MeV for the muon
+and the charged pion). Momenta are in M c, so that only q/M enters the equations of motion; M alone
+enters the conversion of an energy to γ, the Coulomb logarithms, the radiation reaction and the
+openPMD output (`mass`, `charge` records). Nothing in the beam part of the code assumes v ≈ c: the
+slip against the box is 1 − v_z = (1 + u_⊥²)/(γ(γ + u_z)) (no expansion in 1/γ), the deposit uses
+the true v_z, and a particle that falls back through the rear end of the box (or reaches the wall)
+is removed, the run goes on.
+
+Unstable particles decay in flight: with the proper lifetime τ (`<beam>.lifetime`, a time with its
+unit, e.g. `2.2e-6 s`, or a number in 1/ω_p; the named muons and pions carry their PDG values,
+2.1969811·10⁻⁶ s and 2.6033·10⁻⁸ s) a particle survives a step Δt with probability
+exp(−Δt/(γτ)), γ at the middle of the step. `<beam>.decay = 1` (or `remove`) removes
+macro-particles at random with that probability; `<beam>.decay = weight` lowers every weight by the
+factor instead (no random numbers, smooth beam loading, the number of macro-particles stays);
+`<beam>.decay = 0` switches the decay off. The daughters (μ → e ν ν̄, π → μ ν) are not created:
+the charge of the beam simply falls. The random numbers are a hash of the particle's state at the
+start of the step, of the step number and of `<beam>.decay_seed`, so restarts and MPI runs remove
+the same particles. Rigid beams do not decay. *Default (a proposal, to be confirmed): the decay is
+on whenever a lifetime is known*, i.e. for `species = muon±, pion±` and for any beam with
+`lifetime`; a lifetime in seconds needs the reference density `units.n0`, and a named unstable
+particle without it stops the run with a message (set `units.n0` or `decay = 0`). For scale:
+γτc is 3.8 km for a 500 MeV muon and 36 m for a 500 MeV pion.
+
 Leapfrog start-up uses a half kick. The quantity 1 − v_z is evaluated as
 (1+p⊥²)/(γ(γ+p_z)) to avoid cancellation.
 
@@ -940,7 +966,7 @@ both names of one quantity is an error.
 | `laser.tau_fwhm` | `laser.L0` | FWHM of the intensity: L0 = c τ / √(2 ln 2) |
 | `laser.waist` | `laser.w0` | |
 | `laser.z_focus` | `laser.focus` | |
-| `<bunch>.species = electron \| positron \| proton` | `<beam>.charge`, `<beam>.mass` | |
+| `<bunch>.species = electron \| positron \| proton \| antiproton \| muon- \| muon+ \| pion- \| pion+` | `<beam>.charge`, `<beam>.mass`, and `<beam>.lifetime` for muons and pions | short forms `e- e+ p pbar mu- mu+ pi- pi+`; any other particle: `charge` and `mass` as numbers (and `lifetime` if it decays), see §1 |
 | `<bunch>.charge` **with a unit** (`fC pC nC`) | `<beam>.n0` | total charge of a `gaussian` or `flattop` bunch (inside its cut); needs the reference density. A plain number stays the charge number of the particles |
 | `<bunch>.energy` (`eV … TeV`) | `<beam>.gamma` | kinetic energy: γ = 1 + E/(m c²) |
 | `<bunch>.energy_spread` | `<beam>.espread` | |
@@ -1161,7 +1187,10 @@ separate species.
 
 | key | default | meaning |
 |---|---|---|
-| `<beam>.charge`, `<beam>.mass` | −1, 1 | e.g. protons: 1, 1836.15 |
+| `<beam>.charge`, `<beam>.mass` | −1, 1 | charge in e and mass in m_e of the beam particles, any values (protons: 1, 1836.15; C⁶⁺: 6, 21874.66). Or `<beam>.species` (table of common names above) |
+| `<beam>.lifetime` | — (muons, pions: PDG) | proper lifetime τ of the particles: a time with its unit (`2.2e-6 s`, needs `units.n0`) or a number in 1/ω_p. Set by `<beam>.species` for `muon±` (2.1969811·10⁻⁶ s) and `pion±` (2.6033·10⁻⁸ s) |
+| `<beam>.decay` | 1 if a lifetime is known (proposal, see §1) | decay in flight with the survival probability exp(−Δt/(γτ)) per step: `1` or `remove` = macro-particles removed at random; `weight` = the weights fall (no random numbers); `0` = off. Daughters are not created; rigid beams do not decay |
+| `<beam>.decay_seed` | 1 | seed of the random removal |
 | `<beam>.profile` | `gaussian` | `gaussian` \| `flattop` \| `file` \| `openpmd` \| `parsed` |
 | `<beam>.n0` | — | peak density / n₀ (of the uncut bunch) |
 | `<beam>.sigma_r` | — | rms size per transverse coordinate (σ_x = σ_y) |
@@ -1486,7 +1515,7 @@ All results can be reproduced with `validation/run_validation.sh`:
 
 ```bash
 cd validation
-./run_validation.sh -j 4 -c          # full suite (sections 1-29), compared with reference_full.txt
+./run_validation.sh -j 4 -c          # full suite (sections 1-30), compared with reference_full.txt
 ./run_validation.sh -q -j 4 -c       # quick regression test after code changes (~2 min on 2 cores)
 ./run_validation.sh -c 9 10          # selected sections only
 ```
