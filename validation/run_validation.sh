@@ -925,7 +925,7 @@ print('  max rel. difference of <gamma> %.1e, of r_rms %.1e; of <xi> %.1e (gain 
     # (e) the plasma is the layer at the plane: the designed taper n(z) of benchmarks/muon_taper, unshifted
     mkdir -p out_z_taper
     python3 ../benchmarks/muon_taper/taper.py linear out_z_taper > /dev/null
-    ( cd out_z_taper && $QS lin_zstep.in time.steps=$(q 60 30) output.every=$(q 20 15) > /dev/null )
+    $QS out_z_taper/lin_zstep.in time.steps=$(q 60 30) output.every=$(q 20 15) output.dir=out_z_taper/out_lin_zstep > /dev/null
     echo " (e) tapered density for a slow witness (benchmarks/muon_taper), designed n(z) given as it is:"
     python3 ../benchmarks/muon_taper/taper.py check-linear out_z_taper $(q 20 15) | grep -A1 "zstep"
     # (f) restart and MPI

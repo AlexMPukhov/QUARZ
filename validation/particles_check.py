@@ -148,7 +148,7 @@ if mode in ("orbit", "exit"):
         dt = t[1] - t[0]
         last = t[nlive - 1]
         ok = last <= t_exit + 1e-9 and t_exit <= last + dt * 1.0000001 and nlive < len(b["t"])
-        print(f"    leaves the box through its rear end between t = {last:.2f} and {last + dt:.2f}; "
+        print(f"    leaves the box through its rear end between {TN} = {last:.2f} and {last + dt:.2f}; "
               f"predicted {t_exit:.3f}; the run goes on without it  {'OK' if ok else 'FAIL'}")
 
 if mode == "trap":
