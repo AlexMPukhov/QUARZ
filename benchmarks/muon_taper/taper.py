@@ -263,7 +263,7 @@ def cmd_plot_linear(rundir):
 # The wake of the driver in a uniform plasma of density nu comes from static QUARZ runs (bubble_static.in,
 # one per nu). Position in the bucket: u = (zeta - zeta_z) / (zeta_c - zeta_z), zeta_z = zero of E_z (middle of
 # the bubble), zeta_c = its minimum at the closure; u in (0, 1) accelerates and focuses a mu-.
-BUB = dict(xi_d=-2.0, xi_max=0.0, f=0.5, T=1500.0, dt=4.0)
+BUB = dict(xi_d=-2.0, xi_max=0.0, f=0.5, T=1250.0, dt=2.5)
 
 
 def bucket(zeta, ez):
