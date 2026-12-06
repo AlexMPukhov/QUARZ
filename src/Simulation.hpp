@@ -137,7 +137,8 @@ private:
     std::string outdir_;
     unsigned long long seed_ = 1;
     std::ofstream beamlog_;
-    std::ofstream spinlog_;   // spin.txt: mean spin (polarization) of the beams with <beam>.spin
+    std::ofstream decaylog_;  // decays.txt: decay products made and removed per step
+    std::ofstream spinlog_;  // spin.txt: mean spin (polarization) of the beams with <beam>.spin
     long lost_total_ = 0;
     std::vector<int> trap_beam_;   // per plasma species: index of the beam its trapped particles join (-1: none)
     std::vector<int> decay_beam_;  // per beam: index of the beam of its decay products (-1: none)

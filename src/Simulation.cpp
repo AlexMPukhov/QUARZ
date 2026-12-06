@@ -19,6 +19,12 @@
 namespace quarz {
 
 namespace {
+const char* const kDecayHeader =
+    "# decay products made by the push of each step (beams with decay_products); t = time or plane reached by the push\n"
+    "# beam step t  n_made q_made  n_slow q_slow  n_box q_box  n_gone q_gone\n"
+    "#   made: decayed macro-particles that became a product in the daughter beam (number, charge in the units of beams.txt)\n"
+    "#   slow: products removed at birth because v_z < time.vz_min (backward or too slow for the window)\n"
+    "#   box:  products that left the box in the step of their birth;  gone: products that decayed in that step themselves\n";
 const char* const ION_LOG_NOTE =
     "\n# born_weight: sum of the weights of the electrons created in the sweep (n0 (c/omega_p)^2 per c/omega_p)"
     "\n# born_per_m: the same as electrons per metre of plasma; born_p2: mean p_perp^2 at birth (m_e c)^2"
@@ -172,9 +178,13 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
         trap_beam_[i] = static_cast<int>(beams_.size()) - 1;
     }
     // beams of decay products (<beam>.decay_products, pi -> mu nu): initially empty
+    // Order: the muon beams of the pion beams, then the electron beams of all muon beams (<name>_mu, <name>_e,
+    // <name>_mu_e), each in the order of the beams.
     decay_beam_.assign(beams_.size(), -1);
+    for (int pass = 1; pass <= 2; ++pass)
     for (size_t i = 0, nb = beams_.size(); i < nb; ++i) {
-        if (!beams_[i]->decay_products()) continue;
+        if (!beams_[i]->decay_products() || beams_[i]->decay_model() != pass) continue;
+        decay_beam_.resize(beams_.size() + 1, -1);
         const std::string bn = beams_[i]->decay_beam();
         for (const auto& b : beams_)
             if (b->name() == bn)
@@ -281,6 +291,14 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
     if (P == 1 && fresh_beams)
         beamlog_ << "# beam step t alive npart charge gamma_mean gamma_rms xi_mean xi_rms r_rms emit_nx"
                     " x_mean y_mean emit_ny sigma_x sigma_y\n";
+    bool any_products = false;
+    for (int d : decay_beam_) any_products = any_products || d >= 0;
+    if (any_products) {
+        const bool fresh_dec = fresh("decays.txt");
+        if (P == 1) decaylog_.open(outdir_ + "/decays.txt", std::ios::out | log_mode);
+        else decaylog_.open(outdir_ + "/decays.part" + std::to_string(r));
+        if (P == 1 && fresh_dec) decaylog_ << kDecayHeader;
+    }
     bool any_spin = false;
     for (const auto& b : beams_) any_spin = any_spin || b->spin();
     if (any_spin) {
@@ -1130,6 +1148,7 @@ void Simulation::write_beam_output(int n) {
         }
     }
     beamlog_.flush();
+    if (decaylog_.is_open()) decaylog_.flush();
     if (spinlog_.is_open()) spinlog_.flush();
 }
 
@@ -1237,6 +1256,35 @@ void Simulation::merge_partial_outputs() {
               << d.npart << " " << d.charge << " " << d.gamma_mean << " " << d.gamma_rms << " " << d.xi_mean << " "
               << d.xi_rms << " " << d.r_rms << " " << d.emit_nx << " " << d.x_mean << " " << d.y_mean << " "
               << d.emit_ny << " " << d.sigma_x << " " << d.sigma_y << "\n";
+        }
+    }
+    // decays.txt: sums over the ranks
+    if (fs::exists(outdir_ + "/decays.part0")) {
+        std::map<std::pair<int, int>, std::pair<double, std::array<double, 8>>> acc;   // (step, beam) -> t, sums
+        std::map<std::string, int> bidx;
+        for (size_t b = 0; b < beams_.size(); ++b) bidx[beams_[b]->name()] = static_cast<int>(b);
+        for (int r = 0; r < P; ++r) {
+            std::ifstream in(outdir_ + "/decays.part" + std::to_string(r));
+            std::string name;
+            int n;
+            double t;
+            while (in >> name >> n >> t) {
+                std::array<double, 8> S;
+                for (auto& x : S) in >> x;
+                const auto key = std::make_pair(n, bidx[name]);
+                auto it = acc.find(key);
+                if (it == acc.end()) acc[key] = {t, S};
+                else for (int c = 0; c < 8; ++c) it->second.second[c] += S[c];
+            }
+            fs::remove(outdir_ + "/decays.part" + std::to_string(r));
+        }
+        const bool hdr = !restarted_ || !fs::exists(outdir_ + "/decays.txt");
+        std::ofstream o(outdir_ + "/decays.txt", restarted_ ? std::ios::app : std::ios::trunc);
+        if (hdr) o << kDecayHeader;
+        for (const auto& e : acc) {
+            o << beams_[e.first.second]->name() << " " << e.first.first << " " << std::setprecision(17) << e.second.first;
+            for (double x : e.second.second) o << " " << x;
+            o << "\n";
         }
     }
     // spin.txt: sum the partial spin sums
@@ -1471,7 +1519,15 @@ void Simulation::run() {
             std::vector<std::vector<double>> born(beams_.size());   // decay products of this step, per daughter beam
             for (size_t b = 0; b < beams_.size(); ++b) {
                 beams_[b]->push(fld, dkick, ddrift, laser_ ? laser_->ponderomotive() : View3D(), diag, n);
-                if (decay_beam_[b] >= 0) born[decay_beam_[b]] = beams_[b]->take_converted();
+                if (decay_beam_[b] >= 0) {
+                    born[decay_beam_[b]] = beams_[b]->take_converted();
+                    // decays.txt: products of this step (the plane / time reached by the push), see the header
+                    const auto& S = beams_[b]->decay_stats();
+                    const double q = beams_[b]->charge();
+                    decaylog_ << beams_[b]->name() << " " << n << " " << std::setprecision(17) << t_ + cur_dt_;
+                    for (int c = 0; c < 8; c += 2) decaylog_ << " " << S[c] << " " << q * S[c + 1];
+                    decaylog_ << "\n";
+                }
             }
             for (size_t b = 0; b < beams_.size(); ++b) {
                 beams_[b]->append_new(born[b]);   // after the push of the daughter beam: they are already at t_{n+1}
@@ -1509,6 +1565,7 @@ void Simulation::run() {
     for (auto& g : groups_)
         if (g.opmd) g.opmd->close();
     beamlog_.close();
+    if (decaylog_.is_open()) decaylog_.close();
     if (spinlog_.is_open()) spinlog_.close();
     laserlog_.close();
     ionlog_.close();

@@ -255,6 +255,10 @@ const char* const charge_units[] = {"fC", "pC", "nC", "uC", "C"};
 const double charge_factors[] = {1e-15, 1e-12, 1e-9, 1e-6, 1.0};
 const char* const energy_units[] = {"eV", "keV", "MeV", "GeV", "TeV"};
 const double energy_factors[] = {1e-6, 1e-3, 1.0, 1e3, 1e6};
+// mass of one particle (particle.mass), in electron masses
+const char* const mass_units[] = {"m_e", "m_mu", "m_pi", "m_p", "u", "MeV/c^2", "GeV/c^2", "kg"};
+const double mass_factors[] = {1.0, 105.6583755 / 0.51099895, 139.57039 / 0.51099895, 1836.15267343, 931.49410242 / 0.51099895,
+                               1.0 / 0.51099895, 1e3 / 0.51099895, 1.0 / 9.1093837015e-31};
 }  // namespace
 
 void Config::apply_standard_names() {
@@ -339,11 +343,40 @@ void Config::apply_standard_names() {
             total = true;
             kv_.erase(b + ".charge");
         }
+        // charge and mass of ONE particle under the names of the VLPL family: particle.charge (e), particle.mass
+        // (a mass with its unit, or a number in m_e); `charge` with a unit of charge stays the total charge
+        if (kv_.count(b + ".particle.charge")) {
+            if (kv_.count(b + ".charge"))
+                throw std::runtime_error("Config: '" + b + ".particle.charge' and '" + b + ".charge' (a number): give one");
+            if (number(kv_[b + ".particle.charge"], "key '" + b + ".particle.charge'") == 0)
+                throw std::runtime_error("Config: " + b + ".particle.charge = 0: the charge of one particle in e, any value except 0");
+            kv_[b + ".charge"] = kv_[b + ".particle.charge"];
+            kv_.erase(b + ".particle.charge");
+        }
+        if (kv_.count(b + ".particle.mass")) {
+            if (kv_.count(b + ".mass"))
+                throw std::runtime_error("Config: '" + b + ".particle.mass' and '" + b + ".mass': give one");
+            double m = 0;
+            if (!with_unit(kv_[b + ".particle.mass"], mass_units, mass_factors, 8, m))
+                m = number(kv_[b + ".particle.mass"], "key '" + b + ".particle.mass' (a mass with its unit m_e m_mu m_pi m_p u "
+                                                      "MeV/c^2 GeV/c^2 kg, or a number in m_e)");
+            if (!(m > 0)) throw std::runtime_error("Config: " + b + ".particle.mass must be positive");
+            put(b + ".mass", m);
+            kv_.erase(b + ".particle.mass");
+        }
+        // lifetime of the muons of a pion bunch (tests): the lifetime key of its muon beam
+        if (kv_.count(b + ".product_lifetime")) {
+            const std::string dn = kv_.count(b + ".decay_beam") ? trim(kv_[b + ".decay_beam"]) : b + "_mu";
+            if (kv_.count(dn + ".lifetime"))
+                throw std::runtime_error("Config: '" + b + ".product_lifetime' and '" + dn + ".lifetime': give one");
+            kv_[dn + ".lifetime"] = kv_[b + ".product_lifetime"];
+            kv_.erase(b + ".product_lifetime");
+        }
         // particle species
         if (kv_.count(b + ".species")) {
             const std::string s = trim(kv_[b + ".species"]);
             if (kv_.count(b + ".charge") || kv_.count(b + ".mass"))
-                throw std::runtime_error("Config: '" + b + ".species' and '" + b + ".charge' / '.mass' (numbers): give one");
+                throw std::runtime_error("Config: '" + b + ".species' and '" + b + ".particle.charge' / '.particle.mass' (or '.charge' / '.mass' as numbers): give one");
             const NamedParticle* np = find_particle(s);
             if (!np)
                 throw std::runtime_error("Config: " + b + ".species = " + s + ": one of " + particle_list() +

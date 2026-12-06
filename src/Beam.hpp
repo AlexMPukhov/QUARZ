@@ -78,7 +78,13 @@ public:
     int decay() const { return rigid_ ? 0 : decay_; }
     Real lifetime() const { return tau_; }
     // decay products (<beam>.decay_products): a decayed macro-particle becomes one daughter of the same weight
-    // (pi -> mu nu: the muon; the neutrino is not followed), which moves to the beam decay_beam()
+    // (pi -> mu nu: the muon; mu -> e nu nu: the electron; neutrinos are not followed), which moves to the beam
+    // decay_beam()
+    int decay_model() const { return pmodel_; }      // 0 none, 1 two-body (pi -> mu nu), 2 Michel (mu -> e nu nu)
+    // decays of the last push: number and weight of the products made [0, 1], of the products removed because they
+    // are slower than time.vz_min [2, 3] or left the box in the step of their birth [4, 5], and of the products
+    // that decayed themselves in the step of their birth [6, 7]
+    const std::array<double, 8>& decay_stats() const { return dstat_; }
     bool decay_products() const { return products_; }
     const std::string& decay_beam() const { return dname_; }
     Real daughter_mass() const { return dm_; }
@@ -194,7 +200,9 @@ private:
     Real du_ = 0, dg_ = 0;          // daughter momentum and energy in the parent rest frame, units of the daughter mass
     double dtau_s_ = 0;             // proper lifetime of the daughter, s
     IView1D conv_;                  // 1: this slot holds a daughter made in the last push
-    int ddecay_ = 0;                // decay model of the daughter beam
+    int pmodel_ = 0;                // 1: two-body decay, 2: Michel spectrum (du_ = largest u*)
+    std::array<double, 8> dstat_{};
+    int ddecay_ = 0;               // decay model of the daughter beam
     Real ditau_ = 0;                // 1 / proper lifetime of the daughter, omega_p
     Real rr_ = 0;   // (2/3) r_e k_p q^2/m, 0 = no radiation reaction
     int rrmodel_ = 0;                       // pusher.rr_model: 0 classical (imp_rr), 1 stochastic, 2 gaussian
