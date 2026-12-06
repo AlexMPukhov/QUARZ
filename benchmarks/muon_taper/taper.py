@@ -170,6 +170,19 @@ def cmd_linear(outdir):
         open(os.path.join(outdir, f"lin_{name}.in"), "w").write(LIN_DECK.format(
             tag=tag, name="lin_" + name, table=table_line(zt, nt), steps=int(round(c["T"] / c["dt"])),
             xi_w=c["xi_d"] - zeta0, **{k: c[k] for k in ("R", "xi_min", "xi_max", "dt", "nb", "sr", "sx", "xi_d", "Phi0")}))
+    # the same designed n(z), unshifted, in a run that steps along z (time.variable = z): the box is the plasma layer
+    # at the plane z = s, which the witness crosses with zeta_d, gamma_d of the design. s starts at z_w(0).
+    sz = z_w[0] + np.linspace(0, c["T"], 2001)
+    pz = np.column_stack([sz - z_w[0], np.interp(sz, z_w, zeta_d), np.interp(sz, z_w, g_d), np.interp(sz, z_w, nu_d),
+                          np.full_like(sz, c["Phi0"])])
+    np.savetxt(os.path.join(outdir, "predict_zstep.txt"), pz,
+               header="z - z_0  zeta  gamma  nu(plane)  wake phase at the witness   [design orbit at the plane z]")
+    deck = LIN_DECK.format(tag="designed taper n(z) as it is, steps along z", name="lin_zstep", table=table_line(z_w, nu_d),
+                           steps=int(round(c["T"] / c["dt"])), xi_w=c["xi_d"] - zeta0,
+                           **{k: c[k] for k in ("R", "xi_min", "xi_max", "dt", "nb", "sr", "sx", "xi_d", "Phi0")})
+    deck = deck.replace("time.dt ", "time.variable = z                     # a step is the plane z = s\n"
+                        f"time.start = {z_w[0]:.6f}             # the plane where the witness is at the start\ntime.dt ", 1)
+    open(os.path.join(outdir, "lin_zstep.in"), "w").write(deck)
     np.savetxt(os.path.join(outdir, "design_linear.txt"),
                np.column_stack([t, z_w, z_h, zeta_d, g_d, nu_d, c["Phi0"] * (L / zeta_d) * one_minus_beta(g_d) / beta(g_d)]),
                header="t  z_witness  z_head  zeta  gamma  nu_design(z_witness)  estimate Phi0 (L/zeta) (1-beta)/beta of the phase error")
@@ -216,16 +229,19 @@ def cmd_plot_linear(rundir):
     import matplotlib.pyplot as plt
     c = LIN
     fig, ax = plt.subplots(1, 3, figsize=(15, 4.3))
-    col = {"shifted": "C2", "naive": "C3", "uniform": "C0"}
+    col = {"shifted": "C2", "naive": "C3", "uniform": "C0", "zstep": "C1"}
     lab = {"shifted": "taper at the head position, shifted to the witness", "naive": "designed taper n(z) used as it is",
-           "uniform": "uniform density"}
+           "uniform": "uniform density", "zstep": "designed n(z) as it is, steps along z (time.variable = z)"}
     print("linear case, QUARZ vs the quasi-static model (ODE):")
-    for name in ("shifted", "naive", "uniform"):
+    for name in ("shifted", "naive", "uniform", "zstep"):
         run = os.path.join(rundir, "out_lin_" + name)
+        if not os.path.exists(os.path.join(run, "beams.txt")):
+            continue
         p = np.loadtxt(os.path.join(rundir, f"predict_{name}.txt"))
         b = read_beam_log(os.path.join(run, "beams.txt"), "mu")
         live = b["alive"] > 0
         t, g, xi = b["t"][live], b["gamma_mean"][live], b["xi_mean"][live]
+        t = t - t[0]                        # zstep: the log holds the plane position, starting at time.start
         zeta = c["xi_d"] - xi
         zm = t * KP0_INV_M
         dt = t[1] - t[0]

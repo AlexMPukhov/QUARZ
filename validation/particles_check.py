@@ -17,6 +17,7 @@ usage:
   particles_check.py decay  OUT BEAM GAMMA N0_CM3 remove|weight TAU [T_MAX]   surviving fraction vs exp(-t / (gamma tau));
                                          TAU: seconds ('2.6033e-8s') or 1/omega_p (plain number)
 """
+import os
 import sys
 
 import numpy as np
@@ -26,6 +27,11 @@ from scipy.special import i0e, k0e
 sys.path.insert(0, "../tools")
 from quarz_read import read_beamlog  # noqa: E402
 
+# QUARZ_ZSTEP=1: the run has time.variable = z; the log column t is then the plane position z, and
+#   dz/ds = v_z / (1 - v_z) = (1 + D^2) / (2 D^2) - 1;   decay over the flight time z / v_z
+ZM = os.environ.get("QUARZ_ZSTEP", "0") == "1"
+TN = "z" if ZM else "t"
+DL = "length" if ZM else "time"
 mode, out, beam = sys.argv[1], sys.argv[2], sys.argv[3]
 b = read_beamlog(out + "/beams.txt")[beam]
 
@@ -73,6 +79,8 @@ class Orbit:
         sg = np.linspace(self.s0, s1, n)
         D = self.D(sg)
         f = (1 + D * D) / (2 * D * D)
+        if ZM:
+            f = f - 1.0
         t = np.concatenate([[0.0], np.cumsum(0.5 * (f[1:] + f[:-1]) * np.diff(sg))])
         return sg, t
 
@@ -104,7 +112,7 @@ if mode in ("orbit", "exit"):
     sg, tg = o.time_table(sc[-1])
     et = np.abs(tc - np.interp(sc, sg, tg) - t[0]).max() / (tc[-1] - t[0])
     print(f"  {beam}: q = {q:g} e, M = {M:.4f} m_e, gamma_0 = {g[0]:.6f}: max change of gamma {scale:.3e}; "
-          f"error of gamma(xi) {eg:.1e}, of t(xi) {et:.1e} (Hamiltonian orbit in the psi of the axis file)")
+          f"error of gamma(xi) {eg:.1e}, of {TN}(xi) {et:.1e} (Hamiltonian orbit in the psi of the axis file)")
     if mode == "orbit" and len(sys.argv) > 6 and sys.argv[6] == "linear":
         nb, sr, sx, x0, cut = [float(x) for x in sys.argv[7:12]]
         R = float(sys.argv[12])
@@ -128,8 +136,10 @@ if mode in ("orbit", "exit"):
         exl = extrema(tgl + t[0], ol.gamma(sgl))
         if len(ex) >= 2 and len(exl) >= 2:
             beta0 = np.sqrt(1 - 1 / g[0]**2)
-            print(f"    dephasing time (energy maximum -> minimum, slip by half a plasma period): QUARZ "
-                  f"{ex[1] - ex[0]:.2f}, linear theory {exl[1] - exl[0]:.2f}, pi / (1 - beta_0) = {np.pi / (1 - beta0):.2f}")
+            print(f"    dephasing {DL} (energy maximum -> minimum, slip by half a plasma period): QUARZ "
+                  f"{ex[1] - ex[0]:.2f}, linear theory {exl[1] - exl[0]:.2f}, "
+                  + (f"pi beta_0 / (1 - beta_0) = {np.pi * beta0 / (1 - beta0):.2f}" if ZM else
+                     f"pi / (1 - beta_0) = {np.pi / (1 - beta0):.2f}"))
         else:
             print("    dephasing time: fewer than two extrema of gamma in the run  FAIL")
     if mode == "exit":
@@ -178,6 +188,8 @@ if mode == "decay":
     tmax = float(sys.argv[8]) if len(sys.argv) > 8 else 1e300
     sel = b["t"] <= tmax
     t = b["t"][sel]
+    if ZM:
+        t = (t - t[0]) / np.sqrt(1 - 1 / gam**2)      # flight time over the distance z
     p = np.exp(-t / (gam * tau))
     if kind == "remove":
         N = b["alive"][0]
