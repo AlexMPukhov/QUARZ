@@ -35,8 +35,9 @@ class Beam {
 public:
     // qm != nullptr: an initially empty beam with charge qm[0] and mass qm[1] (trapped plasma
     // particles); the pusher, spin and scattering keys of <name> still apply
+    // tau_default_s: proper lifetime (s) used if the deck gives no <name>.lifetime (daughter beams)
     Beam(const Config& cfg, const std::string& name, const RadialGrid& grid, const BeamGrid& bg, bool mode1,
-         const double* qm = nullptr);
+         const double* qm = nullptr, double tau_default_s = 0);
 
     // add this beam's sources to src(xi, r, comp)  (layout BeamComp)
     void deposit(const View3D& src) const;
@@ -76,6 +77,18 @@ public:
     std::string particle_description() const;
     int decay() const { return rigid_ ? 0 : decay_; }
     Real lifetime() const { return tau_; }
+    // decay products (<beam>.decay_products): a decayed macro-particle becomes one daughter of the same weight
+    // (pi -> mu nu: the muon; the neutrino is not followed), which moves to the beam decay_beam()
+    bool decay_products() const { return products_; }
+    const std::string& decay_beam() const { return dname_; }
+    Real daughter_mass() const { return dm_; }
+    double daughter_lifetime_s() const { return dtau_s_; }
+    // the daughters made by the last push (7 doubles each: x y p_x p_y p_z xi w, momenta in units of the daughter
+    // mass, already advanced to the end of the step); their slots in this beam are emptied
+    std::vector<double> take_converted();
+    // append particles (7 doubles each) that are already in the leapfrog layout; nothing else is touched
+    void append_new(const std::vector<double>& p7);
+    void set_passive(bool p) { passive_ = p; }
     // adaptive time step: min over live particles of max(gamma, gthr) * m / |q|
     // (omega_beta^2 = (|q|/m) n / (2 gamma)); +inf for rigid beams or with <beam>.adaptive_dt = 0
     double min_gamma_eff(double gthr) const;
@@ -172,6 +185,12 @@ private:
     Real tau_ = 0;                  // proper lifetime, 1/omega_p
     double tau_s_ = 0;              // the same in seconds (0: given in 1/omega_p)
     uint64_t decay_seed_ = 1;
+    bool products_ = false;         // <beam>.decay_products
+    std::string dname_;             // name of the daughter beam
+    Real dm_ = 0;                   // daughter mass, m_e
+    Real du_ = 0, dg_ = 0;          // daughter momentum and energy in the parent rest frame, units of the daughter mass
+    double dtau_s_ = 0;             // proper lifetime of the daughter, s
+    IView1D conv_;                  // 1: this slot holds a daughter made in the last push
     Real rr_ = 0;   // (2/3) r_e k_p q^2/m, 0 = no radiation reaction
     int rrmodel_ = 0;                       // pusher.rr_model: 0 classical (imp_rr), 1 stochastic, 2 gaussian
     Real rr_chiK_ = 0, rr_nK_ = 0;          // see Radiation.hpp

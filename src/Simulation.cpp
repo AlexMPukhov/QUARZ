@@ -171,6 +171,21 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
         nglobal.push_back(0);
         trap_beam_[i] = static_cast<int>(beams_.size()) - 1;
     }
+    // beams of decay products (<beam>.decay_products, pi -> mu nu): initially empty
+    decay_beam_.assign(beams_.size(), -1);
+    for (size_t i = 0, nb = beams_.size(); i < nb; ++i) {
+        if (!beams_[i]->decay_products()) continue;
+        const std::string bn = beams_[i]->decay_beam();
+        for (const auto& b : beams_)
+            if (b->name() == bn)
+                throw std::runtime_error(beams_[i]->name() + ".decay_beam '" + bn + "' is created automatically: do not list it in 'beams'");
+        const double qm[2] = {beams_[i]->charge(), beams_[i]->daughter_mass()};
+        beams_.push_back(std::make_unique<Beam>(cfg, bn, *grid_, box_, m1_, qm, beams_[i]->daughter_lifetime_s()));
+        if (!cfg.has(bn + ".passive")) beams_.back()->set_passive(beams_[i]->passive());
+        nglobal.push_back(0);
+        decay_beam_[i] = static_cast<int>(beams_.size()) - 1;
+    }
+    decay_beam_.resize(beams_.size(), -1);
     outbox_.resize(beams_.size());
 
     const int M = grid_->N + 1;
@@ -1452,8 +1467,13 @@ void Simulation::run() {
         if (!have_prev_) { dt_prev_ = cur_dt_; have_prev_ = true; }
         if (!last || chk) {
             const Real dkick = Real(0.5) * (dt_prev_ + cur_dt_), ddrift = cur_dt_;
+            std::vector<std::vector<double>> born(beams_.size());   // decay products of this step, per daughter beam
             for (size_t b = 0; b < beams_.size(); ++b) {
                 beams_[b]->push(fld, dkick, ddrift, laser_ ? laser_->ponderomotive() : View3D(), diag, n);
+                if (decay_beam_[b] >= 0) born[decay_beam_[b]] = beams_[b]->take_converted();
+            }
+            for (size_t b = 0; b < beams_.size(); ++b) {
+                beams_[b]->append_new(born[b]);   // after the push of the daughter beam: they are already at t_{n+1}
                 if (P > 1) {
                     auto out = beams_[b]->extract_outgoing();
                     if (rank < P - 1) outbox_[b].insert(outbox_[b].end(), out.begin(), out.end());

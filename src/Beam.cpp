@@ -52,7 +52,7 @@ OpenPMDBeamRequest openpmd_request(const Config& cfg, const std::string& p) {
 } // namespace
 
 Beam::Beam(const Config& cfg, const std::string& name, const RadialGrid& grid, const BeamGrid& bg, bool mode1,
-           const double* qm)
+           const double* qm, double tau_default_s)
     : name_(name), grid_(grid), bg_(bg), m1_(mode1) {
     q_ = qm ? qm[0] : cfg.get_double(name + ".charge", -1.0);
     m_ = qm ? qm[1] : cfg.get_double(name + ".mass", 1.0);
@@ -161,7 +161,8 @@ Beam::Beam(const Config& cfg, const std::string& name, const RadialGrid& grid, c
     // ---- decay of unstable particles: <beam>.lifetime = proper lifetime (set by <beam>.species for muons and
     // pions), <beam>.decay = 1 | remove (Monte-Carlo removal, default when a lifetime is given) | weight | 0
     {
-        const bool has_tau = cfg.has(name + ".lifetime");
+        const bool deck_tau = cfg.has(name + ".lifetime");
+        const bool has_tau = deck_tau || tau_default_s > 0;
         std::string d = cfg.get_string(name + ".decay", has_tau ? "1" : "0");
         std::transform(d.begin(), d.end(), d.begin(), ::tolower);
         if (d == "0" || d == "false" || d == "no" || d == "off") decay_ = 0;
@@ -176,9 +177,8 @@ Beam::Beam(const Config& cfg, const std::string& name, const RadialGrid& grid, c
             decay_ = 0;
         }
         if (has_tau) {
-            const std::string raw = cfg.get_string(name + ".lifetime");
             const double n0 = cfg.get_double("units.n0_cm3", 0.0);
-            if (decay_) {
+            if (decay_ && deck_tau) {
                 try { tau_ = cfg.get_double(name + ".lifetime"); }
                 catch (const std::exception& e) {
                     throw std::runtime_error(std::string(e.what()) + "\n  (the particles of beam '" + name + "' decay: give the "
@@ -186,11 +186,40 @@ Beam::Beam(const Config& cfg, const std::string& name, const RadialGrid& grid, c
                 }
                 if (!(tau_ > 0)) throw std::runtime_error(name + ".lifetime must be positive");
                 if (n0 > 0) tau_s_ = tau_ / (5.64146e4 * std::sqrt(n0));
+            } else if (decay_) {   // the lifetime of the particle in seconds (daughter beam)
+                if (!(n0 > 0))
+                    throw std::runtime_error("the particles of beam '" + name + "' decay (proper lifetime " +
+                                             std::to_string(tau_default_s * 1e6) + " us): give the reference density units.n0, "
+                                             "the lifetime " + name + ".lifetime in 1/omega_p, or switch the decay off with " +
+                                             name + ".decay = 0");
+                tau_s_ = tau_default_s;
+                tau_ = tau_default_s * 5.64146e4 * std::sqrt(n0);
             }
-            (void)raw;
         }
         decay_seed_ = static_cast<uint64_t>(cfg.get_int(name + ".decay_seed", 1)) * 0xc2b2ae3d27d4eb4fULL ^
                       std::hash<std::string>{}(name + "#decay");
+    }
+    // ---- decay products: pi+- -> mu+- nu_mu (two-body, branching taken as 100 %). The decayed macro-particle
+    // becomes one muon of the same weight (no new macro-particles); the neutrino is not followed.
+    {
+        const std::string pn = particle_name(q_, m_);
+        const bool pion = !qm && (pn == "pion-" || pn == "pion+");
+        products_ = cfg.get_bool(name + ".decay_products", pion && decay_ == 1);
+        if (products_) {
+            if (!pion)
+                throw std::runtime_error(name + ".decay_products: only pi+- -> mu+- nu is implemented (" + name +
+                                         ".species = pion- | pion+)");
+            if (rigid_) throw std::runtime_error(name + ".decay_products: not for rigid beams");
+            if (decay_ != 1)
+                throw std::runtime_error(name + ".decay_products needs " + name + ".decay = remove (a decayed macro-particle "
+                                         "becomes one muon; with decay = weight | 0 set " + name + ".decay_products = 0)");
+            const NamedParticle* mu = find_particle("muon-");
+            dm_ = mu->mass_MeV / kElectronMassMeV;
+            dtau_s_ = mu->lifetime_s;
+            du_ = (m_ * m_ - dm_ * dm_) / (2 * m_ * dm_);   // p* / (m_mu c)
+            dg_ = (m_ * m_ + dm_ * dm_) / (2 * m_ * dm_);   // E* / (m_mu c^2)
+            dname_ = cfg.get_string(name + ".decay_beam", name + "_mu");
+        }
     }
     // ---- slow variable of the run: the time t (snapshots of the box) or z (planes z = s; see Simulation)
     zstep_ = time_variable_is_z(cfg);
@@ -973,6 +1002,9 @@ std::string Beam::particle_description() const {
         o << ", decay: " << (decay_ == 1 ? "macro-particles removed with probability 1 - exp(-dt / (gamma tau))"
                                          : "weights fall by exp(-dt / (gamma tau))");
     } else if (decay_ != 0) o << "; rigid: no decay";
+    if (products_)
+        o << "\n  decay products: pi -> mu nu, the decayed macro-particle becomes one muon of the same weight in beam '"
+          << dname_ << "' (p* = " << std::setprecision(8) << du_ * dm_ * kElectronMassMeV << " MeV/c, isotropic in the pion rest frame)";
     return o.str();
 }
 
@@ -1034,6 +1066,11 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
     const bool spin = spin_;
     const Real an = anom_;
     auto sx = sx_; auto sy = sy_; auto sz = sz_;
+    // decay products: the slot of a decayed particle receives the daughter and is flagged (take_converted)
+    const bool prod = products_ && decay == 1;
+    const Real ust = du_, gst = dg_;
+    if (prod && static_cast<int>(conv_.extent(0)) != Np_) conv_ = IView1D(name_ + ".conv", Np_);
+    auto conv = conv_;
     Kokkos::parallel_for("beam.push", Range(i0, Np_), KOKKOS_LAMBDA(int i) {
         if (w(i) == Real(0)) return;
         const Real X = x(i), Y = y(i);
@@ -1221,13 +1258,46 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
         if (decay != 0) {
             // decay in flight over the lab time dt at the time-centred gamma: survival exp(-dt / (gamma tau)).
             // Removal: random number from a hash of the particle's state at the start of the step (independent
-            // of its memory index, rank and thread). Daughters are not created.
+            // of its memory index, rank and thread).
             const Real a = dtd * itau / gam;
             if (decay == 2) w(i) *= Kokkos::exp(-a);
             else {
                 union { double d; uint64_t u; } bx{X}, by{Y}, bz{xi(i)}, bp{pz(i)};
                 const uint64_t id = ion_mix(bx.u ^ ion_mix(by.u ^ ion_mix(bz.u ^ ion_mix(bp.u + 0x6a09e667ULL))));
-                if (ion_rand(dkey, id, 0) < -Kokkos::expm1(-a)) w(i) = Real(0);
+                const Real P = -Kokkos::expm1(-a);
+                if (ion_rand(dkey, id, 0) < P) {
+                    if (!prod) w(i) = Real(0);
+                    else {
+                        // two-body decay into a daughter (mass m_d) and a massless particle that is not followed:
+                        // in the parent rest frame the daughter has u* = p*/(m_d c), gamma* = E*/(m_d c^2), direction
+                        // n isotropic; boost with the parent four-velocity (gam, u). The decay point is drawn from
+                        // the exponential law within the step: the parent covers the fraction f, the daughter the rest.
+                        const Real r1 = ion_rand(dkey, id, 1);
+                        const Real f = a > Real(1e-6) ? -Kokkos::log1p(-r1 * P) / a : r1;
+                        const Real ct = Real(1) - Real(2) * ion_rand(dkey, id, 2);
+                        const Real st = Kokkos::sqrt(Kokkos::fmax(Real(0), Real(1) - ct * ct));
+                        const Real ph = Real(6.283185307179586) * ion_rand(dkey, id, 3);
+                        const push::V3 n{st * Kokkos::cos(ph), st * Kokkos::sin(ph), ct};
+                        const Real un = push::dot(u, n);
+                        const Real gd = gam * gst + un * ust;
+                        const push::V3 ud = ust * n + (un * ust / (gam + Real(1)) + gst) * u;
+                        const Real t1 = f * dtd;
+                        Real t2 = (Real(1) - f) * dt;
+                        bool ok = true;
+                        if (zstep) {
+                            if (ud.z > vzmin * gd) t2 *= gd / ud.z;
+                            else ok = false;                       // the daughter cannot be stepped in z: removed
+                        }
+                        const Real omvzd = (Real(1) + ud.x * ud.x + ud.y * ud.y) / (gd * (gd + ud.z));
+                        const Real xd = X + u.x / gam * t1 + ud.x / gd * t2, yd = Y + u.y / gam * t1 + ud.y / gd * t2;
+                        x(i) = xd; y(i) = yd;
+                        px(i) = ud.x; py(i) = ud.y; pz(i) = ud.z;
+                        xi(i) += omvz * t1 + omvzd * t2;
+                        if (!ok || xd * xd + yd * yd >= R * R || xi(i) < xmin || xi(i) > xmax) w(i) = Real(0);
+                        else conv(i) = 1;
+                        return;
+                    }
+                }
             }
         }
         const Real xn = X + u.x / gam * dtd, yn = Y + u.y / gam * dtd;
@@ -1236,6 +1306,52 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
         xi(i) += omvz * dtd;
         if (xn * xn + yn * yn >= R * R || xi(i) < xmin || xi(i) > xmax) w(i) = Real(0);   // left the box
     });
+}
+
+// the daughters made by the last push leave this beam (their slots become empty); the number of live
+// macro-particles of parent + daughter beam does not change
+std::vector<double> Beam::take_converted() {
+    if (!products_ || Np_ == 0 || static_cast<int>(conv_.extent(0)) != Np_) return {};
+    auto conv = conv_;
+    IView1D pos(name_ + ".convpos", Np_);
+    int n = 0;
+    Kokkos::parallel_scan("beam.conv_scan", Range(0, Np_), KOKKOS_LAMBDA(int i, int& a, bool fin) {
+        if (fin) pos(i) = a;
+        a += conv(i);
+    }, n);
+    if (n == 0) return {};
+    Kokkos::View<double**, Kokkos::LayoutRight, MemSpace> buf(name_ + ".convbuf", n, 7);
+    auto x = x_; auto y = y_; auto px = px_; auto py = py_; auto pz = pz_; auto xi = xi_; auto w = w_;
+    Kokkos::parallel_for("beam.conv_take", Range(0, Np_), KOKKOS_LAMBDA(int i) {
+        if (conv(i) == 0) return;
+        const int k = pos(i);
+        buf(k, 0) = x(i); buf(k, 1) = y(i); buf(k, 2) = px(i); buf(k, 3) = py(i); buf(k, 4) = pz(i);
+        buf(k, 5) = xi(i); buf(k, 6) = w(i);
+        w(i) = Real(0);
+        conv(i) = 0;
+    });
+    auto h = Kokkos::create_mirror_view_and_copy(HostSpace(), buf);
+    std::vector<double> out(7 * static_cast<size_t>(n));
+    for (int k = 0; k < n; ++k)
+        for (int c = 0; c < 7; ++c) out[7 * static_cast<size_t>(k) + c] = h(k, c);
+    return out;
+}
+
+// particles in the leapfrog layout (positions at t_{n+1}, momenta at t_{n+1/2}) join the beam; the arrays grow on
+// the device, only the new particles are copied from the host
+void Beam::append_new(const std::vector<double>& p7) {
+    const int n = static_cast<int>(p7.size() / 7);
+    if (n == 0) return;
+    const int N0 = Np_;
+    const auto views = comps();
+    for (size_t c = 0; c < static_cast<size_t>(nc_); ++c) {
+        Kokkos::resize(*views[c], N0 + n);
+        Kokkos::View<double*, HostSpace> h("h", n);
+        for (int i = 0; i < n; ++i) h(i) = c < 7 ? p7[7 * static_cast<size_t>(i) + c] : s0_[c - 7];
+        Kokkos::deep_copy(Kokkos::subview(*views[c], std::make_pair(N0, N0 + n)), h);
+    }
+    Np_ = N0 + n;
+    started_ = true;
 }
 
 std::array<double, 17> Beam::sums() const {
