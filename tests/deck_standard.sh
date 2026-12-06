@@ -12,6 +12,7 @@
 #       sigma_x/y/z, zeta_center, macroparticles) = the old keys: the total charge and the kinetic energy are
 #       computed here independently (awk) from the peak density and gamma of the flat deck (1e-7 relative)
 #   (5b) named particles: an unknown name, decay without a lifetime, a lifetime in seconds without units.n0: errors
+#   (5c) time.variable: a wrong value, and steps along z with a laser: errors (tested at the end)
 #   (6) laser: wavelength, tau_fwhm, waist, z_focus = lambda0_um, L0, w0, focus: laser.txt of step 0 (1e-7);
 #       two names of one quantity in one deck: error
 #   sh tests/deck_standard.sh <quarz executable>
@@ -230,6 +231,10 @@ else bad "laser names (max relative difference $d)"; head -n 3 lold/laser.txt ln
 expect "two names of one quantity (laser.tau_fwhm and laser.L0) are an error" "two names of one quantity" two.in
 sed 's/sigma_y = [^;]*;/sigma_y = 1 um;/' common.in > oval.in
 expect "sigma_x differing from sigma_y is an error (round beams)" "are round" oval.in
+{ cat flat.in; echo "time.variable = x"; } > tvar.in
+expect "time.variable other than t or z is an error" "time.variable" tvar.in
+{ cat laser_old.in; echo "time.variable = z"; } > zlaser.in
+expect "steps along z with a laser are refused" "not available with a laser" zlaser.in
 
 [ $fail -eq 0 ] && echo "deck_standard: all passed" || echo "deck_standard: FAILED"
 exit $fail
