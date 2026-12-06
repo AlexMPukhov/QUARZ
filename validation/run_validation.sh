@@ -986,10 +986,11 @@ sec32() {
     echo " (g) chain pi -> mu -> e: restart (expected: bit-identical):"
     python3 restart_check.py out_pid_A out_pid_B 0 || true
     if [ -n "$MPIRUN" ]; then
+        $QS $M output.dir=out_pid_S > /dev/null    # (the run with the checkpoint logs the decays of one more push)
         for P in 2 3; do
             $MPIRUN $P $QS $M output.dir=out_pid_P$P > /dev/null
             echo " $P ranks vs serial (expected: particles bit-identical, the same parents decay into the same products):"
-            python3 cmp_runs.py out_pid_A out_pid_P$P 1e-10 --exact axis,dumps --roundoff fields || true
+            python3 cmp_runs.py out_pid_S out_pid_P$P 1e-10 --exact axis,dumps --roundoff fields || true
         done
         $QS $M time.variable=z output.dir=out_pid_zA > /dev/null
         $MPIRUN 2 $QS $M time.variable=z output.dir=out_pid_zP > /dev/null

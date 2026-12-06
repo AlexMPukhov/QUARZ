@@ -1527,7 +1527,7 @@ void Simulation::run() {
                     const auto& S = beams_[b]->decay_stats();
                     const double q = beams_[b]->charge();
                     decaylog_ << beams_[b]->name() << " " << n << " " << std::setprecision(17) << t_ + cur_dt_;
-                    for (int c = 0; c < 8; c += 2) decaylog_ << " " << S[c] << " " << q * S[c + 1];
+                    for (int c = 0; c < 8; c += 2) decaylog_ << " " << S[c] << " " << q * S[c + 1] + 0.0;   // (+ 0.0: no "-0")
                     decaylog_ << "\n";
                 }
             }
