@@ -164,7 +164,8 @@ if mode == "trap":
         gref = o.gamma(sc)
         eg = np.abs(gc / gref - 1).max()
         gmax_ref = o.gamma(np.linspace(s[0], sc[-1], 200001)).max()
-        turned = gc.max() > gc[-1] * 1.5 and gc.argmax() < len(gc) - 2 and eg < 0.01
+        turned = (gc.max() > gc[-1] * 1.005 and gc.argmax() < len(gc) - 5 and abs(gc.max() / gmax_ref - 1) < 0.01
+                  and eg < 0.01)             # past the maximum of psi the particle loses energy: it slips on
         print(f"  {beam}: gamma_0 = {g[0]:.3f}, D_0 = {o.D0:.3e} > threshold {Dc:.3e}: not trapped. QUARZ: gamma rises "
               f"to {gc.max():.2f} (predicted {gmax_ref:.2f}) and falls again to {gc[-1]:.2f} before the particle leaves "
               f"the box; error of gamma(xi) {eg:.1e}  {'OK' if turned else 'FAIL'}")
