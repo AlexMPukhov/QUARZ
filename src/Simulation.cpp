@@ -208,8 +208,7 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
 
     if (comm_.root()) {
         std::cout << "QUARZ " QUARZ_VERSION " - Quasistatic Arbitrary-resolution RZ code, Kokkos execution space: " << ExecSpace::name() << "\n";
-        if (zstep_) std::cout << "Steps along z (time.variable = z): a step is the plane z = s; beams advance by ds = time.dt, each particle by its own time ds / v_z; plasma density of the layer at z = s
-";
+        if (zstep_) std::cout << "Steps along z (time.variable = z): a step is the plane z = s; beams advance by ds = time.dt, each particle by its own time ds / v_z; plasma density of the layer at z = s\n";
         if (P > 1)
             std::cout << "MPI: " << P << " ranks, xi decomposition with time pipelining, " << K / P
                       << "-" << (K + P - 1) / P << " slices per rank\n";
