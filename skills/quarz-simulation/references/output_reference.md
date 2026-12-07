@@ -26,6 +26,10 @@ Section numbers (§) refer to the README.md of https://github.com/AlexMPukhov/QU
   decays of that step by outcome: `n_made q_made` (became a daughter), `n_slow q_slow` (daughter
   removed at birth, v_z ≤ `time.vz_min`), `n_box q_box` (born outside the box), `n_gone q_gone`
   (the daughter decayed again within its birth step). The four add up to the decays of the step.
+  In a chain π → μ → e the muons that decay in the step of their birth are `n_gone` of the pion
+  beam; these decays and their electrons are counted in the row of the muon beam (`made`, `slow`,
+  `box`), so that the row of a muon beam holds all its decays and `n_made` is the number of
+  electrons that joined the electron beam.
 - **`slices_<beam>_NNNNNN.txt`**: per-ξ-bin charge, ⟨x⟩, ⟨y⟩, σ_x, σ_y, ⟨γ⟩
   and ε_n,x, for hosing studies. Bins are `output.beam_slices` equal bins over
   `output.beam_slices_range` (empty bins are skipped).

@@ -415,9 +415,13 @@ not change at a decay. The neutrinos are not followed.
   shell and is boosted with the velocity of the muon.
 
 The decay point is drawn from the exponential law within the step: the parent covers the first
-part of the step, the daughter the rest. A muon born from a pion can already decay in the rest of
-its birth step; it is then removed without an electron and counted (`gone` in `decays.txt`; 38 of
-72 000 muons in the test below, where τ_μ is shortened by a factor 10⁴). A daughter beam is an
+part of the step, the daughter the rest. The decay probability of every particle over a stretch of time Δt is the exact
+P = 1 − exp(−Δt/(γτ)) (not the linearised Δt/(γτ)); it depends on the proper time of that stretch
+only, not on the history of the particle, so nothing like a decay time is stored. A muon born from
+a pion therefore decays in the rest of its birth step with the same law, and it leaves its
+electron like any other muon: the slot of the pion then receives the electron, which joins
+`<beam>_mu_e` (38 of 72 000 muons in the test below, where τ_μ is shortened by a factor 10⁴;
+until 2026-12-07 these muons were removed without their electron). A daughter beam is an
 ordinary beam: the muons have the PDG lifetime and decay in turn into `<beam>_mu_e`, the electrons
 are stable. It inherits `passive` and a switched-off `scattering` from its parent, and its own
 keys apply under its name (`<beam>_mu.decay = off`, `<beam>_mu.lifetime` or the short form
@@ -1440,6 +1444,10 @@ frequent small dumps and rare full dumps can be combined (§6):
   decays of that step by outcome: `n_made q_made` (became a daughter), `n_slow q_slow` (daughter
   removed at birth, v_z ≤ `time.vz_min`), `n_box q_box` (born outside the box), `n_gone q_gone`
   (the daughter decayed again within its birth step). The four add up to the decays of the step.
+  In a chain π → μ → e the muons that decay in the step of their birth are `n_gone` of the pion
+  beam; these decays and their electrons are counted in the row of the muon beam (`made`, `slow`,
+  `box`), so that the row of a muon beam holds all its decays and `n_made` is the number of
+  electrons that joined the electron beam.
 - **`slices_<beam>_NNNNNN.txt`**: per-ξ-bin charge, ⟨x⟩, ⟨y⟩, σ_x, σ_y, ⟨γ⟩
   and ε_n,x, for hosing studies. Bins are `output.beam_slices` equal bins over
   `output.beam_slices_range` (empty bins are skipped).
@@ -1927,16 +1935,19 @@ the PDG, γτ_π = 232.2 ω_p⁻¹; muon lifetime shortened to 400 ω_p⁻¹ in 
 | transverse momentum, largest lab angle | largest p_⊥ = 29.7921 MeV/c = p*; largest angle 57.5880 mrad = asin(p*/(m_μ βγ)); ⟨p_⊥²⟩/p*² = 0.6656 (2/3) |
 | birth points, reconstructed from r = v_⊥(t − t_b) of each muon | exponential law with γτ_π = 232.21 ω_p⁻¹: D√N = 0.56; ξ of each muon = pion up to t_b, muon from there, to 3.4·10⁻³ (bunch size 10⁻³; without the decay point inside the step it would be 3·10⁻²) |
 | number of muons against t; macro-particles; charge | 72 473 at t = 300, N(1 − exp(−t/(γτ_π))) = 72 525.7 (1.0 σ on the way); pions + muons = 100 000 at every step; total charge constant to the print precision of the log (4·10⁻¹⁰) |
-| chain π → μ → e, populations at t = 300 against the Bateman solution | pions 27 519 (27 474.3), muons 66 249 (66 383.1), muon decays 6232 (6142.7; 2.6 σ on the way); of these: 6132 electrons made, 62 removed below `vz_min` = 10⁻³ (fraction 0.0099; expected 0.0106 ± 0.0013), 38 muons decayed in their birth step; pions + muons + decays = 100 000 at every step |
-| the same with steps along z | muons: energies 402.941 … 694.840 MeV, D√N = 1.36; largest angle 57.5880 mrad; birth points D√N = 0.99 with βγτ_π = 227.52, ξ to 3.7·10⁻³; 73 570 muons at z = 300, expected 73 248.0 (3.1 σ on the way; with 400 000 pions and two other seeds −0.02 σ and −1.8 σ: a fluctuation, not a bias). Chain: pions 26 770 (26 752.0), muons 66 860 (66 890.4), muon decays 6370 (6357.6); 58 electrons removed (0.0091; 0.0106 ± 0.0013), 10 born outside the box |
+| chain π → μ → e, populations at t = 300 against the Bateman solution | pions 27 519 (27 474.3; survival curve 2.7 σ on the way), muons 66 249 (66 383.1), muon decays 6232 (6142.7) |
+| every decayed muon gives its electron (decayed muons counted from `beams.txt` as pions gone − muons left; electrons from `decays.txt`) | 6232 decayed muons = 6170 electrons made + 62 removed below `vz_min` = 10⁻³ (fraction 0.0099; expected 0.0106 ± 0.0013), the equality holds at every step; 38 of these muons decayed in the step of their birth (before 2026-12-07 they left no electron: 6132 made); charge of pions + muons + electrons made + removed constant to 4·10⁻¹⁰ |
+| the chain with 5 times larger steps (Δt = 10) | pions 27 595 (27 474.3; 1.6 σ on the way), muons 66 433, muon decays 5972 (6142.7, −2.2 σ) = 5917 electrons + 55 removed, at every step; 169 muons decayed in their birth step. With 400 000 pions, two seeds, Δt = 10 and Δt = 30: 24 438, 24 485, 24 404, 24 572 muon decays against 24 570.6 (−0.8, −0.5, −1.1, 0.0 σ), each equal to electrons made + removed + born outside the box; 673 … 2185 decays in the birth step |
+| the same with steps along z | muons: energies 402.941 … 694.840 MeV, D√N = 1.36; largest angle 57.5880 mrad; birth points D√N = 0.99 with βγτ_π = 227.52, ξ to 3.7·10⁻³; 73 570 muons at z = 300, expected 73 248.0 (3.1 σ on the way; with 400 000 pions and two other seeds −0.02 σ and −1.8 σ: a fluctuation, not a bias). Chain: pions 26 770 (26 752.0), muons 66 860 (66 890.4), muon decays 6370 (6357.6) = 6300 electrons made + 60 removed (0.0094; 0.0106 ± 0.0013) + 10 born outside the box, at every step; 55 in the birth step |
 | μ → e, all electrons kept (`time.vz_min = -1`): rest frame | 126 733 electrons; Michel spectrum x³(2 − x): D√N = 1.19; mean momentum 37.004 MeV/c, (7/20) m_μ = 36.980 ± 0.031; largest x = 1.00000; isotropy D√N = 0.65 |
 | the same: laboratory spectrum against the boosted Michel distribution | D√N = 0.60; mean 185.12 MeV (reference 184.92), largest 522.16 MeV (limit γ(E*_max + βp*_max) = 522.97) |
 | number of electrons against t; charge | 126 733 decays of 200 000 muons at t = 20, N(1 − exp(−t/(γτ))) = 126 424.1 (2.5 σ on the way); muons + decays = 200 000 at every step; charge of muons + electrons + removed products constant to 4·10⁻¹⁰ |
 | default `time.vz_min = 10⁻³`: removed products | 1251 of 126 733 decays removed and logged with their charge: 0.00987, expected 0.00998 ± 0.00028; spectrum of the remaining 125 482 electrons against the cut reference: D√N = 0.59 |
+| survival curve with 8 times larger steps (Δt = 2 = 0.1 γτ, 10 steps; the linearised probability Δt/(γτ) would give 5 % too many decays at the first step, 3 % at the end) | 126 563 decays at t = 20 against 126 424.1, 0.7 σ on the way (Δt = 0.25: 126 733, 2.5 σ); electrons in the beam = electrons made (125 246), 1317 removed = 0.01041 (0.00998 ± 0.00028) |
 | steps along z, `time.vz_min = 0.8` | 128 000 decays at z = 20 (expected 127 925.8; 1.8 σ on the way); 10 698 removed = 0.08358, expected 0.08398 ± 0.00078; spectrum of the 117 302 electrons: D√N = 0.88, mean 200.47 MeV (200.14) |
 | `decay_products = off` (pion and muon decks) | the same parents decay at the same steps (pions left 27 519, muons left 73 267 as with products); no daughter beams, no `decays.txt` |
 | restart; 2 and 3 MPI ranks vs serial (pions, muons and electrons cross the rank boundary); 2 ranks with steps along z | restart bit-identical; particles and axis files bit-identical (the same parents decay into the same daughters), fields round-off |
-| the decks on an RTX 5090 (CUDA 13) | muon deck: the same numbers as on the CPU in all three variants (126 733 decays; 1251 and 10 698 removed). Pion deck: the same muons (72 473 and 73 570, the same energy limits and angles); the later decays of these muons hit other macro-particles than on the CPU (6213 and 6379 instead of 6232 and 6370; expected 6142.7 and 6357.6), since the hash uses the bits of the muon state, which the boost rounds differently on the GPU; populations and charge balance pass the same checks |
+| the decks on an RTX 5090 (CUDA 13) | muon deck: the same numbers as on the CPU in all three variants (126 733 decays; 1251 and 10 698 removed). Pion deck: the same muons (72 473 and 73 570, the same energy limits and angles); the later decays of these muons hit other macro-particles than on the CPU (6213 and 6379 instead of 6232 and 6370; expected 6142.7 and 6357.6; on the GPU too every decayed muon gives its electron: 6213 = 6157 + 56, 6379 = 6310 + 54 + 15), since the hash uses the bits of the muon state, which the boost rounds differently on the GPU; populations and charge balance pass the same checks |
 
 **MPI vs serial** (`validation/cmp_runs.py` compares every output file; serial runs with
 `beams.xi_shape = ngp`, one OpenMP thread per rank, 2 cores; P = 3, 4 oversubscribed):
