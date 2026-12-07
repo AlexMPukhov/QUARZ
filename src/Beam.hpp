@@ -92,6 +92,8 @@ public:
     // the daughters made by the last push (7 doubles each: x y p_x p_y p_z xi w, momenta in units of the daughter
     // mass, already advanced to the end of the step); their slots in this beam are emptied
     std::vector<double> take_converted();
+    // (public for the CUDA lambdas) state of the slots with the given flag, 7 doubles each
+    std::vector<double> gather_flag(int flag);
     // append particles (7 doubles each) that are already in the leapfrog layout; nothing else is touched
     void append_new(const std::vector<double>& p7);
     void set_passive(bool p) { passive_ = p; }
@@ -215,7 +217,6 @@ private:
     std::vector<double> born2_;
     bool gprod_ = false;           // the daughter's own decay makes a product (set_granddaughter)
     Real gdu_ = 0;
-    std::vector<double> gather_flag(int flag);
     int ddecay_ = 0;               // decay model of the daughter beam
     Real ditau_ = 0;                // 1 / proper lifetime of the daughter, omega_p
     Real rr_ = 0;   // (2/3) r_e k_p q^2/m, 0 = no radiation reaction
