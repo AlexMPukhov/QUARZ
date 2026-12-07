@@ -364,10 +364,14 @@ Cost: a beam-only test (10⁶ particles, 1 thread, no plasma particles) runs 17 
 in a run with plasma this is negligible.
 
 **Beam particles of any charge and mass; unstable particles.** A beam is a set of particles of one
-charge q (in e) and mass M (in m_e): `<beam>.charge`, `<beam>.mass`, any values, or a name,
+charge q and mass M, given by a name,
 `<beam>.species = electron | positron | proton | antiproton | muon- | muon+ | pion- | pion+`
 (short forms `e- e+ p pbar mu- mu+ pi- pi+`; PDG masses 105.6583755 and 139.57039 MeV for the muon
-and the charged pion). Momenta are in M c, so that only q/M enters the equations of motion; M alone
+and the charged pion), or, for any other particle, by `<beam>.particle.mass` (a number in m_e or
+with a unit: `m_e m_mu m_pi m_p u MeV/c^2 GeV/c^2 kg`) and `<beam>.particle.charge` (the charge of
+*one* particle in e, any value except 0, default 1; e.g. 6 and `12 u` for C⁶⁺). These are the key
+names of the whole VLPL family; `species` together with `particle.*` is an error. The older QUARZ
+keys `<beam>.charge` and `<beam>.mass` (numbers in e and m_e) still work. Momenta are in M c, so that only q/M enters the equations of motion; M alone
 enters the conversion of an energy to γ, the Coulomb logarithms, the radiation reaction and the
 openPMD output (`mass`, `charge` records). Nothing in the beam part of the code assumes v ≈ c: the
 slip against the box is 1 − v_z = (1 + u_⊥²)/(γ(γ + u_z)) (no expansion in 1/γ), the deposit uses
@@ -377,17 +381,82 @@ is removed, the run goes on.
 Unstable particles decay in flight: with the proper lifetime τ (`<beam>.lifetime`, a time with its
 unit, e.g. `2.2e-6 s`, or a number in 1/ω_p; the named muons and pions carry their PDG values,
 2.1969811·10⁻⁶ s and 2.6033·10⁻⁸ s) a particle survives a step Δt with probability
-exp(−Δt/(γτ)), γ at the middle of the step. `<beam>.decay = 1` (or `remove`) removes
+exp(−Δt/(γτ)), γ at the middle of the step. `<beam>.decay = on` (also `1` or `remove`) removes
 macro-particles at random with that probability; `<beam>.decay = weight` lowers every weight by the
-factor instead (no random numbers, smooth beam loading, the number of macro-particles stays);
-`<beam>.decay = 0` switches the decay off. The daughters (μ → e ν ν̄, π → μ ν) are not created:
-the charge of the beam simply falls. The random numbers are a hash of the particle's state at the
+factor instead (no random numbers, smooth beam loading, the number of macro-particles stays, no
+decay products); `<beam>.decay = off` (or `0`) switches the decay off. Pions and muons leave their
+charged daughters behind, see the next paragraph; for any other particle with a lifetime the charge
+of the beam simply falls. The random numbers are a hash of the particle's state at the
 start of the step, of the step number and of `<beam>.decay_seed`, so restarts and MPI runs remove
 the same particles. Rigid beams do not decay. *Default (accepted on 2026-12-06): the decay is
 on whenever a lifetime is known*, i.e. for `species = muon±, pion±` and for any beam with
 `lifetime`; a lifetime in seconds needs the reference density `units.n0`, and a named unstable
 particle without it stops the run with a message (set `units.n0` or `decay = 0`). For scale:
 γτc is 3.8 km for a 500 MeV muon and 36 m for a 500 MeV pion.
+
+**Decay products (`<beam>.decay_products`): π → μ ν and μ → e ν ν̄.** *Default: on for pion and muon
+beams whose decay is on (accepted on 2026-12-06 for the whole VLPL family);
+`<beam>.decay_products = off` gives the bare decay without daughters, as described above.*
+
+*No macro-particles are bred:* a decayed macro-particle itself becomes the daughter, with the same
+weight, charge sign and position, and moves to a daughter beam that is created automatically (do
+not list it in `beams`). The daughter beams have the names of the VLPL family: `<beam>_mu` (muons
+of the pion beam `<beam>`), `<beam>_e` (electrons or positrons of a muon beam), `<beam>_mu_e` (end
+of the chain π → μ → e); `<beam>.decay_beam` gives another name. The number of live
+macro-particles of a beam and its daughters together never grows, and the charge on the grid does
+not change at a decay. The neutrinos are not followed.
+
+- *π± → μ± ν_μ* (two-body, branching taken as 100 %; the true value is 99.988 %): in the pion rest
+  frame the muon has p* = (m_π² − m_μ²)/(2 m_π) = 29.792 MeV/c in a direction drawn isotropically;
+  it is boosted with the velocity of the pion.
+- *μ∓ → e∓ ν ν̄*: in the muon rest frame the electron has the Michel spectrum
+  dN/dx = 2x²(3 − 2x), x = 2p*/m_μ ∈ [0, 1] (drawn by inverting the cumulative x³(2 − x); mean
+  energy (7/20) m_μ = 36.98 MeV), in an isotropic direction (unpolarised muons); it is on its mass
+  shell and is boosted with the velocity of the muon.
+
+The decay point is drawn from the exponential law within the step: the parent covers the first
+part of the step, the daughter the rest. The decay probability of every particle over a stretch of time Δt is the exact
+P = 1 − exp(−Δt/(γτ)) (not the linearised Δt/(γτ)); it depends on the proper time of that stretch
+only, not on the history of the particle, so nothing like a decay time is stored. A muon born from
+a pion therefore decays in the rest of its birth step with the same law, and it leaves its
+electron like any other muon: the slot of the pion then receives the electron, which joins
+`<beam>_mu_e` (38 of 72 000 muons in the test below, where τ_μ is shortened by a factor 10⁴;
+until 2026-12-07 these muons were removed without their electron). A daughter beam is an
+ordinary beam: the muons have the PDG lifetime and decay in turn into `<beam>_mu_e`, the electrons
+are stable. It inherits `passive` and a switched-off `scattering` from its parent, and its own
+keys apply under its name (`<beam>_mu.decay = off`, `<beam>_mu.lifetime` or the short form
+`<beam>.product_lifetime`, `<beam>_mu.pusher`, …); it appears in `beams.txt`, in the particle
+dumps and in the openPMD output as a species of its own. The random numbers (decay point,
+direction, x) come from the same hash as the decay itself, so restarts and MPI runs make the same
+daughters. `decay_products` needs `decay = on` (macro-particles removed at random); with
+`decay = weight` every macro-particle would have to split, so that combination is an error.
+
+*Limit of the quasi-static window: slow and backward products.* A beam particle is followed only
+while it moves forward with the window. A decay electron emitted backward in the rest frame of a
+slow muon is slow or moves backward in the laboratory; it would cross the whole box in a few steps
+and cannot be stepped along z at all. Products born with v_z ≤ `time.vz_min` (default 10⁻³ c, with
+steps in time and along z alike) are therefore removed at birth and **counted, with their charge,
+in `decays.txt`** (columns `n_slow q_slow`), so the charge balance of a run stays closed. For
+isotropic massless electrons the removed fraction of the decays is
+(1 − β)(1 + v)/(2(1 − vβ)) with v = `vz_min` and β of the muon, about 1/(4γ²) for the default:
+
+| γ of the muon | 2 | 3 | 5 | 5.73 (500 MeV) | 10 |
+|---|---|---|---|---|---|
+| removed, `vz_min = 10⁻³` | 6.7 % | 2.9 % | 1.0 % | 0.77 % | 0.25 % |
+| removed, `vz_min = 0.8` (the value of GEM-PIC-RZ) | 39 % | 22 % | 8.4 % | 6.5 % | 2.2 % |
+
+Electrons above the threshold are followed like any beam particle; those that are slower than the
+window leave the box through its back end within the following steps (they slip by (1 − v_z) Δt
+per step) and are then counted as lost in `beams.txt`. For muons from pions the threshold matters
+only for pions slower than β = 0.27. Products born outside the box (`n_box`) are counted likewise.
+
+Cost: that of pushing the same number of particles. 2 × 400 000 pions over 1.3 decay times take
+9.5 s as stable pions, 10.6 s with decay and products (the 12 % are mostly the random draw of the
+decay itself) and 8.0 s when the pions are only removed and the beam shrinks (8 threads; on an
+RTX 5090: 6.8 s with products, 6.1 s without). Not included: the polarization of the muon (it is
+born with helicity ∓1 in the pion rest frame, which correlates the direction of its electron with
+its spin; a muon beam with `spin` starts with the direction given in the deck), radiative
+corrections to the Michel spectrum, and the rare branches (π → e ν: 1.2·10⁻⁴).
 
 **Steps in time or along z (`time.variable`).** By default a step is a snapshot of the box at the
 time t: all beam particles advance by Δt, and the plasma of the whole box has the density at the
@@ -994,7 +1063,9 @@ both names of one quantity is an error.
 | `laser.tau_fwhm` | `laser.L0` | FWHM of the intensity: L0 = c τ / √(2 ln 2) |
 | `laser.waist` | `laser.w0` | |
 | `laser.z_focus` | `laser.focus` | |
-| `<bunch>.species = electron \| positron \| proton \| antiproton \| muon- \| muon+ \| pion- \| pion+` | `<beam>.charge`, `<beam>.mass`, and `<beam>.lifetime` for muons and pions | short forms `e- e+ p pbar mu- mu+ pi- pi+`; any other particle: `charge` and `mass` as numbers (and `lifetime` if it decays), see §1 |
+| `<bunch>.species = electron \| positron \| proton \| antiproton \| muon- \| muon+ \| pion- \| pion+` | `<beam>.charge`, `<beam>.mass`, and `<beam>.lifetime` for muons and pions | short forms `e- e+ p pbar mu- mu+ pi- pi+`; any other particle: `particle.mass` and `particle.charge` (and `lifetime` if it decays), see §1 |
+| `<bunch>.particle.mass` (number in m_e, or `m_e m_mu m_pi m_p u MeV/c^2 GeV/c^2 kg`), `<bunch>.particle.charge` (in e, not 0) | `<beam>.mass`, `<beam>.charge` (numbers) | mass and charge of ONE particle, instead of `species` (both together: error) |
+| `<bunch>.decay = on \| off`, `<bunch>.decay_products = on \| off`, `<bunch>.lifetime`, `<bunch>.product_lifetime` | the same keys (`1`, `0`, `remove`, `weight` also accepted for `decay`); `<beam>_mu.lifetime` | decay in flight and its charged products, §1; daughter beams `<name>_mu`, `<name>_e`, `<name>_mu_e` |
 | `<bunch>.charge` **with a unit** (`fC pC nC`) | `<beam>.n0` | total charge of a `gaussian` or `flattop` bunch (inside its cut); needs the reference density. A plain number stays the charge number of the particles |
 | `<bunch>.energy` (`eV … TeV`) | `<beam>.gamma` | kinetic energy: γ = 1 + E/(m c²) |
 | `<bunch>.energy_spread` | `<beam>.espread` | |
@@ -1041,7 +1112,7 @@ The generated grid is written to `out/grid.txt` (j, r_j, h_j, V_j).
 | `xi.min`, `xi.max`, `xi.step` | —, 0, — | box (ξ = z − t; the head of the box is at `xi.max`) and slice spacing Δξ. The slices are xi.max, xi.max − Δξ, … |
 | `time.dt`, `time.steps`, `time.start` | 0, 0, 0 | beam time step and number of steps (0 = one quasi-static solve). With `time.adaptive`, `time.dt` (if given) is the largest step |
 | `time.variable` | `t` | slow variable of the run (section 1, "Steps in time or along z"). `t`: a step is a snapshot at the time t, the beams advance by Δt = `time.dt`, the plasma of the box has the density at the lab position of the box head. `z`: a step is the plane z = s, the beams advance by Δs = `time.dt` along z (each particle by its time Δs/v_z), the plasma is the layer at z = s; `time.start` is the first plane, the logs hold s in the time column. For slow witnesses (muons, pions, ions) in a tapered plasma. Not with a laser |
-| `time.vz_min` | 10⁻³ | `time.variable = z`: particles with v_z below this are removed |
+| `time.vz_min` | 10⁻³ | particles with v_z below this cannot be followed by the window: with `time.variable = z` they are removed; decay products born below it are removed at birth with steps in time and along z alike, and counted in `decays.txt` (§1) |
 | `time.t_end` | — | end the run at this time instead of after `time.steps` steps (then only an upper bound); the last step is shortened to land on it exactly, without a tiny final step |
 | `time.adaptive` | 0 | adaptive beam time step from the betatron period, see below |
 | `time.nt_per_betatron` | 20 | steps per betatron period, 2π/(ω_β Δt) |
@@ -1217,10 +1288,14 @@ separate species.
 
 | key | default | meaning |
 |---|---|---|
-| `<beam>.charge`, `<beam>.mass` | −1, 1 | charge in e and mass in m_e of the beam particles, any values (protons: 1, 1836.15; C⁶⁺: 6, 21874.66). Or `<beam>.species` (table of common names above) |
+| `<beam>.species` | `electron` | named particle: `electron positron proton antiproton muon- muon+ pion- pion+` (short `e- e+ p pbar mu- mu+ pi- pi+`): charge, mass and, for muons and pions, the lifetime |
+| `<beam>.particle.mass`, `<beam>.particle.charge` | —, 1 | instead of `species` (both together: error): mass of one particle, a number in m_e or with a unit (`m_e m_mu m_pi m_p u MeV/c^2 GeV/c^2 kg`), and charge of one particle in e, any value except 0 (C⁶⁺: `12 u`, 6). Key names of the VLPL family. The older `<beam>.mass`, `<beam>.charge` (numbers in m_e and e) still work; `<beam>.charge` with a unit (`100 pC`) is the total charge of the beam |
 | `<beam>.lifetime` | — (muons, pions: PDG) | proper lifetime τ of the particles: a time with its unit (`2.2e-6 s`, needs `units.n0`) or a number in 1/ω_p. Set by `<beam>.species` for `muon±` (2.1969811·10⁻⁶ s) and `pion±` (2.6033·10⁻⁸ s) |
-| `<beam>.decay` | 1 if a lifetime is known (accepted on 2026-12-06, see §1) | decay in flight with the survival probability exp(−Δt/(γτ)) per step: `1` or `remove` = macro-particles removed at random; `weight` = the weights fall (no random numbers); `0` = off. Daughters are not created; rigid beams do not decay |
-| `<beam>.decay_seed` | 1 | seed of the random removal |
+| `<beam>.decay` | `on` if a lifetime is known (accepted on 2026-12-06, see §1) | decay in flight with the survival probability exp(−Δt/(γτ)) per step: `on` (also `1`, `remove`) = macro-particles removed at random (pions and muons: converted into their daughters, see `decay_products`); `weight` = the weights fall (no random numbers, no daughters); `off` (`0`). Rigid beams do not decay |
+| `<beam>.decay_products` | `on` for pions and muons with `decay = on` (accepted on 2026-12-06 for the VLPL family), else `off` | π± → μ± ν (two-body, p* = 29.792 MeV/c, isotropic) and μ∓ → e∓ ν ν̄ (Michel spectrum, isotropic), boosted with the parent: the decayed macro-particle becomes one daughter macro-particle of the same weight in the beam `<beam>.decay_beam`; no new macro-particles. `off`: the parent is only removed. Products born with v_z ≤ `time.vz_min` are removed and counted in `decays.txt`. Pions and muons only; error with `decay = weight` |
+| `<beam>.decay_beam` | `<beam>_mu` (pions), `<beam>_e` (muons; `<beam>_mu_e` at the end of a chain) | name of the daughter beam (created automatically, initially empty; not listed in `beams`). Its keys (`<name>.decay`, `.lifetime`, `.scattering`, `.pusher`, `.spin`, …) apply as for any beam; it inherits `passive` and a switched-off `scattering` from the parent |
+| `<beam>.product_lifetime` | muon lifetime | pion beams: lifetime of the muons of the daughter beam (short for `<beam>_mu.lifetime`; for tests) |
+| `<beam>.decay_seed` | 1 | seed of the random removal and of the decay kinematics |
 | `<beam>.profile` | `gaussian` | `gaussian` \| `flattop` \| `file` \| `openpmd` \| `parsed` |
 | `<beam>.n0` | — | peak density / n₀ (of the uncut bunch) |
 | `<beam>.sigma_r` | — | rms size per transverse coordinate (σ_x = σ_y) |
@@ -1364,6 +1439,15 @@ frequent small dumps and rare full dumps can be combined (§6):
   ⟨p_x²⟩ = ⟨p⊥²⟩/2, ⟨x p_x⟩ = ⟨r·p⊥⟩/2, means 0). Before 2026-10-30 they were the projections of the
   representative particles; for the parsed loader, which puts all of them at y = 0, σ_x was r_rms and
   ε_n,x about √2 too large and not conserved under radial forces.
+- **`decays.txt`** (runs with decay products), one line per parent beam and step: beam, step, t (the
+  time or plane reached by the push of that step), then number and charge (unit of `beams.txt`) of the
+  decays of that step by outcome: `n_made q_made` (became a daughter), `n_slow q_slow` (daughter
+  removed at birth, v_z ≤ `time.vz_min`), `n_box q_box` (born outside the box), `n_gone q_gone`
+  (the daughter decayed again within its birth step). The four add up to the decays of the step.
+  In a chain π → μ → e the muons that decay in the step of their birth are `n_gone` of the pion
+  beam; these decays and their electrons are counted in the row of the muon beam (`made`, `slow`,
+  `box`), so that the row of a muon beam holds all its decays and `n_made` is the number of
+  electrons that joined the electron beam.
 - **`slices_<beam>_NNNNNN.txt`**: per-ξ-bin charge, ⟨x⟩, ⟨y⟩, σ_x, σ_y, ⟨γ⟩
   and ε_n,x, for hosing studies. Bins are `output.beam_slices` equal bins over
   `output.beam_slices_range` (empty bins are skipped).
@@ -1545,7 +1629,7 @@ All results can be reproduced with `validation/run_validation.sh`:
 
 ```bash
 cd validation
-./run_validation.sh -j 4 -c          # full suite (sections 1-31), compared with reference_full.txt
+./run_validation.sh -j 4 -c          # full suite (sections 1-32), compared with reference_full.txt
 ./run_validation.sh -q -j 4 -c       # quick regression test after code changes (~2 min on 2 cores)
 ./run_validation.sh -c 9 10          # selected sections only
 ```
@@ -1837,6 +1921,34 @@ dz/dξ = −v_z/(1 − v_z), and the design orbit of `benchmarks/muon_taper`):
 | restart; 2 and 3 MPI ranks vs serial | restart bit-identical; particles and axis files bit-identical, fields round-off |
 | the decks of the first three rows on an RTX 5090 (CUDA 13) | the same orbit and exit numbers; 4603 pions survive (CPU 4601: the division by v_z rounds differently, so a few other macro-particles are drawn; with steps in time CPU and GPU remove the same ones) |
 
+**Decay products, π → μ ν and μ → e ν ν̄** (section 32; `pion_decay.in` with
+`decay_products_check.py`, `muon_decay.in` with `muon_decay_check.py`). Point-like mono-energetic
+beams at γ = 5 in a field-free plasma, so every daughter flies straight from its birth; the
+references are coded independently in Python: two-body kinematics, the Michel distribution boosted
+by quadrature over (x, cos θ*), the exponential and Bateman laws. 100 000 pions per beam (τ_π from
+the PDG, γτ_π = 232.2 ω_p⁻¹; muon lifetime shortened to 400 ω_p⁻¹ in the chain), 200 000 muons with
+τ = 4 ω_p⁻¹. "σ on the way" is the largest deviation of a count from its expectation over all steps.
+
+| case | result |
+|---|---|
+| π → μ: lab energy of the muons (flat between γ(E* ∓ βp*)) | 402.942 … 694.831 MeV in the run, 402.940 … 694.842 MeV expected; Kolmogorov–Smirnov distance from the flat spectrum D√N = 0.92 (72 473 muons); mean 548.63 vs γE* = 548.89 (0.8 σ) |
+| transverse momentum, largest lab angle | largest p_⊥ = 29.7921 MeV/c = p*; largest angle 57.5880 mrad = asin(p*/(m_μ βγ)); ⟨p_⊥²⟩/p*² = 0.6656 (2/3) |
+| birth points, reconstructed from r = v_⊥(t − t_b) of each muon | exponential law with γτ_π = 232.21 ω_p⁻¹: D√N = 0.56; ξ of each muon = pion up to t_b, muon from there, to 3.4·10⁻³ (bunch size 10⁻³; without the decay point inside the step it would be 3·10⁻²) |
+| number of muons against t; macro-particles; charge | 72 473 at t = 300, N(1 − exp(−t/(γτ_π))) = 72 525.7 (1.0 σ on the way); pions + muons = 100 000 at every step; total charge constant to the print precision of the log (4·10⁻¹⁰) |
+| chain π → μ → e, populations at t = 300 against the Bateman solution | pions 27 519 (27 474.3; survival curve 2.7 σ on the way), muons 66 249 (66 383.1), muon decays 6232 (6142.7) |
+| every decayed muon gives its electron (decayed muons counted from `beams.txt` as pions gone − muons left; electrons from `decays.txt`) | 6232 decayed muons = 6170 electrons made + 62 removed below `vz_min` = 10⁻³ (fraction 0.0099; expected 0.0106 ± 0.0013), the equality holds at every step; 38 of these muons decayed in the step of their birth (before 2026-12-07 they left no electron: 6132 made); charge of pions + muons + electrons made + removed constant to 4·10⁻¹⁰ |
+| the chain with 5 times larger steps (Δt = 10) | pions 27 595 (27 474.3; 1.6 σ on the way), muons 66 433, muon decays 5972 (6142.7, −2.2 σ) = 5917 electrons + 55 removed, at every step; 169 muons decayed in their birth step. With 400 000 pions, two seeds, Δt = 10 and Δt = 30: 24 438, 24 485, 24 404, 24 572 muon decays against 24 570.6 (−0.8, −0.5, −1.1, 0.0 σ), each equal to electrons made + removed + born outside the box; 673 … 2185 decays in the birth step |
+| the same with steps along z | muons: energies 402.941 … 694.840 MeV, D√N = 1.36; largest angle 57.5880 mrad; birth points D√N = 0.99 with βγτ_π = 227.52, ξ to 3.7·10⁻³; 73 570 muons at z = 300, expected 73 248.0 (3.1 σ on the way; with 400 000 pions and two other seeds −0.02 σ and −1.8 σ: a fluctuation, not a bias). Chain: pions 26 770 (26 752.0), muons 66 860 (66 890.4), muon decays 6370 (6357.6) = 6300 electrons made + 60 removed (0.0094; 0.0106 ± 0.0013) + 10 born outside the box, at every step; 55 in the birth step |
+| μ → e, all electrons kept (`time.vz_min = -1`): rest frame | 126 733 electrons; Michel spectrum x³(2 − x): D√N = 1.19; mean momentum 37.004 MeV/c, (7/20) m_μ = 36.980 ± 0.031; largest x = 1.00000; isotropy D√N = 0.65 |
+| the same: laboratory spectrum against the boosted Michel distribution | D√N = 0.60; mean 185.12 MeV (reference 184.92), largest 522.16 MeV (limit γ(E*_max + βp*_max) = 522.97) |
+| number of electrons against t; charge | 126 733 decays of 200 000 muons at t = 20, N(1 − exp(−t/(γτ))) = 126 424.1 (2.5 σ on the way); muons + decays = 200 000 at every step; charge of muons + electrons + removed products constant to 4·10⁻¹⁰ |
+| default `time.vz_min = 10⁻³`: removed products | 1251 of 126 733 decays removed and logged with their charge: 0.00987, expected 0.00998 ± 0.00028; spectrum of the remaining 125 482 electrons against the cut reference: D√N = 0.59 |
+| survival curve with 8 times larger steps (Δt = 2 = 0.1 γτ, 10 steps; the linearised probability Δt/(γτ) would give 5 % too many decays at the first step, 3 % at the end) | 126 563 decays at t = 20 against 126 424.1, 0.7 σ on the way (Δt = 0.25: 126 733, 2.5 σ); electrons in the beam = electrons made (125 246), 1317 removed = 0.01041 (0.00998 ± 0.00028) |
+| steps along z, `time.vz_min = 0.8` | 128 000 decays at z = 20 (expected 127 925.8; 1.8 σ on the way); 10 698 removed = 0.08358, expected 0.08398 ± 0.00078; spectrum of the 117 302 electrons: D√N = 0.88, mean 200.47 MeV (200.14) |
+| `decay_products = off` (pion and muon decks) | the same parents decay at the same steps (pions left 27 519, muons left 73 267 as with products); no daughter beams, no `decays.txt` |
+| restart; 2 and 3 MPI ranks vs serial (pions, muons and electrons cross the rank boundary); 2 ranks with steps along z | restart bit-identical; particles and axis files bit-identical (the same parents decay into the same daughters), fields round-off |
+| the decks on an RTX 5090 (CUDA 13) | muon deck: the same numbers as on the CPU in all three variants (126 733 decays; 1251 and 10 698 removed). Pion deck: the same muons (72 473 and 73 570, the same energy limits and angles); the later decays of these muons hit other macro-particles than on the CPU (6213 and 6379 instead of 6232 and 6370; expected 6142.7 and 6357.6; on the GPU too every decayed muon gives its electron: 6213 = 6157 + 56, 6379 = 6310 + 54 + 15), since the hash uses the bits of the muon state, which the boost rounds differently on the GPU; populations and charge balance pass the same checks |
+
 **MPI vs serial** (`validation/cmp_runs.py` compares every output file; serial runs with
 `beams.xi_shape = ngp`, one OpenMP thread per rank, 2 cores; P = 3, 4 oversubscribed):
 
@@ -2009,7 +2121,7 @@ comparison, the blowout on the stretched grid, and the SMI run.
 | `src/PlasmaSpecies.*` | loading, mode deposits (sources, S₊), Adams–Bashforth push in ξ (with the ponderomotive force) |
 | `src/Laser.*` | laser envelope solver (complex tridiagonal per slice), ponderomotive arrays, laser diagnostics |
 | `src/Ionization.*` | element tables, ADK and cycle-averaged laser rates, Bethe impact cross-section; the ionization kernel is in `PlasmaSpecies.cpp` |
-| `src/Beam.*` | beam loading, 2D deposit, push, decay in flight, diagnostics |
+| `src/Beam.*` | beam loading, 2D deposit, push, decay in flight (with the muon of the pion decay), diagnostics |
 | `src/Particles.hpp` | named beam particles: charge, mass, proper lifetime (PDG) |
 | `src/Pushers.hpp` | Boris, Vay, Higuera–Cary and the two schemes of the IMP note (+ radiation reaction) |
 | `src/Radiation.hpp` | stochastic radiation reaction: photon statistics, zero-inflated Gamma sampler of the step energy loss |

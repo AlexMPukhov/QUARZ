@@ -15,7 +15,7 @@ cd "$(dirname "$0")"
 QS=../build/quarz; QUICK=0; JOBS=1; CMP=0; UPD=0
 while getopts "qj:cx:u" o; do case $o in q) QUICK=1;; j) JOBS=$OPTARG;; c) CMP=1;; x) QS=$OPTARG;; u) UPD=1;; *) exit 2;; esac; done
 shift $((OPTIND-1))
-SECTIONS=${*:-$(seq 1 31)}
+SECTIONS=${*:-$(seq 1 32)}
 export OMP_PROC_BIND=${OMP_PROC_BIND:-false}
 NCORES=$(nproc); export OMP_NUM_THREADS=${OMP_NUM_THREADS:-$(( NCORES / JOBS > 0 ? NCORES / JOBS : 1 ))}
 MPIRUN=""; if command -v mpirun > /dev/null 2>&1; then MPIRUN="mpirun --oversubscribe -np"; [ "$(id -u)" = "0" ] && MPIRUN="mpirun --allow-run-as-root --oversubscribe -np"; fi
@@ -883,10 +883,11 @@ sec30() {
     echo " (e) restart (expected: bit-identical):"
     python3 restart_check.py out_dec_A out_dec_B 0 || true
     if [ -n "$MPIRUN" ]; then
+        $QS $M output.dir=out_dec_S > /dev/null    # (the run with the checkpoint logs the decays of one more push)
         for P in 2 3; do
             $MPIRUN $P $QS $M output.dir=out_dec_P$P > /dev/null
             echo " $P ranks vs serial (expected: particles bit-identical, the same macro-particles decay):"
-            python3 cmp_runs.py out_dec_A out_dec_P$P 1e-10 --exact axis,dumps --roundoff fields || true
+            python3 cmp_runs.py out_dec_S out_dec_P$P 1e-10 --exact axis,dumps --roundoff fields || true
         done
     fi
     unset OMP_NUM_THREADS
@@ -936,14 +937,76 @@ print('  max rel. difference of <gamma> %.1e, of r_rms %.1e; of <xi> %.1e (gain 
     echo " (f) restart (expected: bit-identical):"
     python3 restart_check.py out_z_A out_z_B 0 || true
     if [ -n "$MPIRUN" ]; then
+        $QS $M output.dir=out_z_S > /dev/null    # (the run with the checkpoint logs the decays of one more push)
         for P in 2 3; do
             $MPIRUN $P $QS $M output.dir=out_z_P$P > /dev/null
             echo " $P ranks vs serial (expected: particles bit-identical):"
-            python3 cmp_runs.py out_z_A out_z_P$P 1e-10 --exact axis,dumps --roundoff fields || true
+            python3 cmp_runs.py out_z_S out_z_P$P 1e-10 --exact axis,dumps --roundoff fields || true
         done
     fi
     unset OMP_NUM_THREADS
     rm -rf out_z_*
+}
+
+sec32() {
+    echo "== 32. decay products (pi -> mu nu, mu -> e nu nu): the decayed macro-particle becomes one daughter of the same weight =="
+    local N=$(q 100000 40000) NM=$(q 200000 80000)
+    $QS pion_decay.in pim.nparticles=$N pip.nparticles=$N > /dev/null
+    echo " (a) pi -> mu nu, steps in time, mono-energetic pions (gamma = 5), stable muons: spectrum, angles, birth points, numbers:"
+    python3 decay_products_check.py spectrum out_pidec pim pim_mu 5 1e9 -2
+    echo " (b) the chain pi -> mu -> e (muon lifetime 400 / omega_p from product_lifetime): muon decays, populations:"
+    python3 decay_products_check.py chain out_pidec pip pip_mu 5 1e9 400
+    python3 muon_decay_check.py bateman out_pidec pip pip_mu pip_mu_e 5 1e9 400 1e-3
+    $QS pion_decay.in pim.nparticles=$N pip.nparticles=$N pim.decay_products=off pip.decay_products=off output.dir=out_pidec_off > /dev/null
+    python3 muon_decay_check.py off out_pidec out_pidec_off pim pip
+    $QS pion_decay.in pim.nparticles=$N pip.nparticles=$N time.dt=10 time.steps=30 output.beam_every=30 output.dir=out_pidec_c > /dev/null
+    echo " (b2) the chain with 5 times larger steps (dt = 10: more muons decay in the step of their birth):"
+    python3 muon_decay_check.py bateman out_pidec_c pip pip_mu pip_mu_e 5 1e9 400 1e-3
+    export QUARZ_ZSTEP=1
+    $QS pion_decay.in time.variable=z pim.nparticles=$N pip.nparticles=$N output.dir=out_pidec_z > /dev/null
+    echo " (c) the same with steps along z (time.variable = z):"
+    python3 decay_products_check.py spectrum out_pidec_z pim pim_mu 5 1e9 -2
+    python3 decay_products_check.py chain out_pidec_z pip pip_mu 5 1e9 400
+    python3 muon_decay_check.py bateman out_pidec_z pip pip_mu pip_mu_e 5 1e9 400 1e-3
+    unset QUARZ_ZSTEP
+    # mu -> e nu nu: mono-energetic muons (gamma = 5, lifetime 4 / omega_p)
+    $QS muon_decay.in mu.nparticles=$NM time.vz_min=-1 output.dir=out_mudec_all > /dev/null
+    echo " (d) mu -> e nu nu, steps in time, all electrons kept (time.vz_min = -1): Michel spectrum, boosted spectrum, numbers:"
+    python3 muon_decay_check.py michel out_mudec_all mu mu_e 5 4 -1
+    $QS muon_decay.in mu.nparticles=$NM > /dev/null
+    echo " (e) the same with the default time.vz_min = 1e-3 (electrons emitted backward in the lab are removed and counted):"
+    python3 muon_decay_check.py michel out_mudec mu mu_e 5 4 1e-3
+    $QS muon_decay.in mu.nparticles=$NM mu.decay_products=off output.dir=out_mudec_off > /dev/null
+    python3 muon_decay_check.py off out_mudec out_mudec_off mu
+    $QS muon_decay.in mu.nparticles=$NM time.dt=2 time.steps=10 output.beam_every=10 output.dir=out_mudec_c > /dev/null
+    echo " (e2) survival curve with 8 times larger steps (dt = 2 = 0.1 gamma tau; a linearised probability would be off by 5 %):"
+    python3 muon_decay_check.py michel out_mudec_c mu mu_e 5 4 1e-3
+    export QUARZ_ZSTEP=1
+    $QS muon_decay.in mu.nparticles=$NM time.variable=z time.vz_min=0.8 output.dir=out_mudec_z > /dev/null
+    echo " (f) steps along z, time.vz_min = 0.8:"
+    python3 muon_decay_check.py michel out_mudec_z mu mu_e 5 4 0.8
+    unset QUARZ_ZSTEP
+    # (g) restart and MPI: pions, muons and electrons cross the rank boundary of the 2-rank run at xi = -10
+    export OMP_NUM_THREADS=1
+    local M="pion_decay.in time.steps=10 time.dt=8 output.beam_every=5 output.every=5 beams.xi_shape=ngp pim.nparticles=20000 pip.nparticles=20000 pim.xi0=-9.5 pip.xi0=-9.5 pip.product_lifetime=40"
+    $QS $M checkpoint.every=4 checkpoint.keep=0 checkpoint.dir=out_pid_chk output.dir=out_pid_A > /dev/null
+    $QS $M restart.from=out_pid_chk/chk_000004 output.dir=out_pid_B > /dev/null
+    echo " (g) chain pi -> mu -> e: restart (expected: bit-identical):"
+    python3 restart_check.py out_pid_A out_pid_B 0 || true
+    if [ -n "$MPIRUN" ]; then
+        $QS $M output.dir=out_pid_S > /dev/null    # (the run with the checkpoint logs the decays of one more push)
+        for P in 2 3; do
+            $MPIRUN $P $QS $M output.dir=out_pid_P$P > /dev/null
+            echo " $P ranks vs serial (expected: particles bit-identical, the same parents decay into the same products):"
+            python3 cmp_runs.py out_pid_S out_pid_P$P 1e-10 --exact axis,dumps --roundoff fields || true
+        done
+        $QS $M time.variable=z output.dir=out_pid_zA > /dev/null
+        $MPIRUN 2 $QS $M time.variable=z output.dir=out_pid_zP > /dev/null
+        echo " 2 ranks vs serial, steps along z:"
+        python3 cmp_runs.py out_pid_zA out_pid_zP 1e-10 --exact axis,dumps --roundoff fields || true
+    fi
+    unset OMP_NUM_THREADS
+    rm -rf out_pidec out_pidec_z out_pidec_off out_pidec_c out_mudec out_mudec_c out_mudec_all out_mudec_off out_mudec_z out_pid_*
 }
 
 MODE=$(q full quick); TMP=$(mktemp -d); T0=$(date +%s)

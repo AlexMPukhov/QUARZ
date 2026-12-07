@@ -11,7 +11,8 @@
 #   (5) the common key names (grid.m_max, grid.r_max; bunch: species, charge with a unit = total charge, energy,
 #       sigma_x/y/z, zeta_center, macroparticles) = the old keys: the total charge and the kinetic energy are
 #       computed here independently (awk) from the peak density and gamma of the flat deck (1e-7 relative)
-#   (5b) named particles: an unknown name, decay without a lifetime, a lifetime in seconds without units.n0: errors
+#   (5b) named particles: an unknown name, decay without a lifetime, a lifetime in seconds without units.n0: errors;
+#        a pion beam gets its muon beam (decay products); decay products with decay = weight or for a muon: errors
 #   (5c) time.variable: a wrong value, and steps along z with a laser: errors (tested at the end)
 #   (6) laser: wavelength, tau_fwhm, waist, z_focus = lambda0_um, L0, w0, focus: laser.txt of step 0 (1e-7);
 #       two names of one quantity in one deck: error
@@ -190,6 +191,23 @@ expect "a muon (lifetime in seconds) without the reference density is an error" 
 "$Q" mu_nounit.in witness.decay=0 --check output.dir=mu0 > mu0.log 2>&1 && grep -q "muon-" mu0.log \
     && ok "the same muon with decay = 0 needs no reference density: $(grep -m1 'muon-' mu0.log | cut -c1-90)" \
     || { bad "muon with decay = 0 and without units.n0"; tail -n 3 mu0.log; }
+# decay products (pi -> mu nu): the muon beam is created automatically with the muon lifetime; wrong uses are errors
+{ cat flat.in; echo "witness.species = pion+"; echo "units.n0_cm3 = 1e17"; } > pion.in
+"$Q" pion.in --check output.dir=pi0 > pi0.log 2>&1 && grep -q "decay products: pi -> mu nu" pi0.log \
+    && grep -A1 "Beam 'witness_mu'" pi0.log | grep -q "muon+.*proper lifetime" \
+    && ok "a pion beam gets its muon beam: $(grep -A1 "Beam 'witness_mu'" pi0.log | tail -n 1 | cut -c1-100)" \
+    || { bad "pion beam with decay products"; grep -A2 "Beam 'witness" pi0.log; tail -n 3 pi0.log; }
+expect "decay products with decay = weight are an error" "decay = on" pion.in witness.decay=weight witness.decay_products=1
+# the muon beam of a pion beam and the electron beam of a muon beam; family names particle.mass, particle.charge
+"$Q" pion.in --check output.dir=pi0 > pi0.log 2>&1 && grep -q "Beam .witness_mu_e." pi0.log && ok "the chain pi -> mu -> e gets the beams witness_mu and witness_mu_e" || { bad "electron beam of the muon beam"; grep "^Beam" pi0.log; }
+{ cat flat.in; echo "witness.particle.mass = 105.6583755 MeV/c^2"; echo "witness.particle.charge = -1"; echo "witness.decay = off"; } > pmass.in
+"$Q" pmass.in --check output.dir=pm0 > pm0.log 2>&1 && grep -q "(muon-)" pm0.log && ok "particle.mass with a unit and particle.charge give the muon: $(grep -m1 "(muon-)" pm0.log | cut -c1-70)" || { bad "particle.mass, particle.charge"; tail -n 3 pm0.log; }
+{ cat flat.in; echo "witness.species = muon-"; echo "witness.particle.mass = 300 m_e"; } > both.in
+expect "species together with particle.mass is an error" "give one" both.in
+{ cat flat.in; echo "witness.particle.charge = 0"; } > zeroq.in
+expect "particle.charge = 0 is an error" "except 0" zeroq.in
+{ cat flat.in; echo "witness.species = electron"; echo "units.n0_cm3 = 1e17"; echo "witness.decay_products = on"; } > e_prod.in
+expect "decay products of a stable particle are an error" "only pi" e_prod.in
 
 # ---- (6) laser names; two names of one quantity
 cat > laser_old.in <<'IN'
