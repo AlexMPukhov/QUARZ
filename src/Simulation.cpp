@@ -24,7 +24,8 @@ const char* const kDecayHeader =
     "# beam step t  n_made q_made  n_slow q_slow  n_box q_box  n_gone q_gone\n"
     "#   made: decayed macro-particles that became a product in the daughter beam (number, charge in the units of beams.txt)\n"
     "#   slow: products removed at birth because v_z < time.vz_min (backward or too slow for the window)\n"
-    "#   box:  products that left the box in the step of their birth;  gone: products that decayed in that step themselves\n";
+    "#   box:  products that left the box in the step of their birth;  gone: products that decayed in that step themselves\n"
+    "#   (chain: these decays and their products are counted in the row of the daughter beam, made / slow / box)\n";
 const char* const ION_LOG_NOTE =
     "\n# born_weight: sum of the weights of the electrons created in the sweep (n0 (c/omega_p)^2 per c/omega_p)"
     "\n# born_per_m: the same as electrons per metre of plasma; born_p2: mean p_perp^2 at birth (m_e c)^2"
@@ -199,6 +200,11 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
         decay_beam_[i] = static_cast<int>(beams_.size()) - 1;
     }
     decay_beam_.resize(beams_.size(), -1);
+    // chain pi -> mu -> e: a muon that decays in the rest of the step of its birth leaves its electron
+    for (size_t i = 0; i < beams_.size(); ++i) {
+        const int d = decay_beam_[i];
+        if (d >= 0 && decay_beam_[d] >= 0 && beams_[d]->decay_model() == 2) beams_[i]->set_granddaughter(beams_[d]->product_u());
+    }
     outbox_.resize(beams_.size());
 
     const int M = grid_->N + 1;
@@ -1519,12 +1525,26 @@ void Simulation::run() {
         if (!last || chk) {
             const Real dkick = Real(0.5) * (dt_prev_ + cur_dt_), ddrift = cur_dt_;
             std::vector<std::vector<double>> born(beams_.size());   // decay products of this step, per daughter beam
+            std::vector<std::array<double, 6>> sec(beams_.size(), std::array<double, 6>{});   // decays of daughters in their birth step
             for (size_t b = 0; b < beams_.size(); ++b) {
                 beams_[b]->push(fld, dkick, ddrift, laser_ ? laser_->ponderomotive() : View3D(), diag, n);
                 if (decay_beam_[b] >= 0) {
-                    born[decay_beam_[b]] = beams_[b]->take_converted();
+                    const int db = decay_beam_[b];
+                    {
+                        const auto nb = beams_[b]->take_converted();
+                        born[db].insert(born[db].end(), nb.begin(), nb.end());
+                    }
+                    if (decay_beam_[db] >= 0) {   // products of daughters that decayed in the step of their birth
+                        const auto ng = beams_[b]->take_secondary();
+                        born[decay_beam_[db]].insert(born[decay_beam_[db]].end(), ng.begin(), ng.end());
+                        const auto& S2 = beams_[b]->secondary_stats();
+                        for (int c = 0; c < 6; ++c) sec[db][c] += S2[c];
+                    }
                     // decays.txt: products of this step (the plane / time reached by the push), see the header
-                    const auto& S = beams_[b]->decay_stats();
+                    // (the row of a daughter beam includes the decays of its particles in the step of their birth,
+                    //  which happened in the push of the parent beam and are its n_gone)
+                    auto S = beams_[b]->decay_stats();
+                    for (int c = 0; c < 6; ++c) S[c] += sec[b][c];
                     const double q = beams_[b]->charge();
                     decaylog_ << beams_[b]->name() << " " << n << " " << std::setprecision(17) << t_ + cur_dt_;
                     for (int c = 0; c < 8; c += 2) decaylog_ << " " << S[c] << " " << q * S[c + 1] + 0.0;   // (+ 0.0: no "-0")

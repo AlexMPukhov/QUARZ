@@ -99,6 +99,14 @@ public:
     // decay of the daughter in the rest of its birth step: decay model (0, 1 remove, 2 weight) and proper lifetime
     // of the daughter beam
     void set_daughter_decay(int model, Real tau) { ddecay_ = model; ditau_ = model != 0 ? Real(1) / tau : Real(0); }
+    // the daughter beam has decay products of its own (mu -> e nu nu, Michel): a daughter that decays in the rest
+    // of its birth step leaves its product in this beam's slot; us_max = largest u* of that product
+    void set_granddaughter(Real us_max) { gprod_ = true; gdu_ = us_max; }
+    Real product_u() const { return du_; }
+    // products of daughters that decayed in the step of their birth (last push): number and weight made [0, 1],
+    // removed below time.vz_min [2, 3], born outside the box [4, 5]; and the made ones (7 doubles each)
+    const std::array<double, 6>& secondary_stats() const { return dstat2_; }
+    std::vector<double> take_secondary() { std::vector<double> o; o.swap(born2_); return o; }
     // adaptive time step: min over live particles of max(gamma, gthr) * m / |q|
     // (omega_beta^2 = (|q|/m) n / (2 gamma)); +inf for rigid beams or with <beam>.adaptive_dt = 0
     double min_gamma_eff(double gthr) const;
@@ -203,6 +211,11 @@ private:
     IView1D conv_;                  // 1: this slot holds a daughter made in the last push
     int pmodel_ = 0;                // 1: two-body decay, 2: Michel spectrum (du_ = largest u*)
     std::array<double, 8> dstat_{};
+    std::array<double, 6> dstat2_{};
+    std::vector<double> born2_;
+    bool gprod_ = false;           // the daughter's own decay makes a product (set_granddaughter)
+    Real gdu_ = 0;
+    std::vector<double> gather_flag(int flag);
     int ddecay_ = 0;               // decay model of the daughter beam
     Real ditau_ = 0;                // 1 / proper lifetime of the daughter, omega_p
     Real rr_ = 0;   // (2/3) r_e k_p q^2/m, 0 = no radiation reaction

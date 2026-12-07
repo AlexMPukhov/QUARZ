@@ -156,22 +156,39 @@ if mode == "bateman":
     gg = np.linspace(gm.min(), gm.max(), 25)
     ff = np.array([lab_reference(g, vzmin, 400, 400)[2] for g in gg])
     f_slow = np.sum(per_c * np.interp(gm, gg, ff)) / exp_dec
+    # row of the muon beam: all muon decays by outcome, including those in the step of the muon's birth (these happen
+    # in the push of the pion beam, whose row counts them as n_gone)
     made, slow, box = [cum_before(dm, k, P["step"]) for k in ("n_made", "n_slow", "n_box")]
-    gone = cum_before(dp, "n_gone", P["step"])              # muons that decayed in the step of their birth
+    birth = cum_before(dp, "n_gone", P["step"])
     lostp = cum_before(dp, "n_slow", P["step"]) + cum_before(dp, "n_box", P["step"])
-    ndec = made + slow + box + gone
+    ndec = made + slow + box
+    # decayed muons from the beam log alone: pions that became muons minus the muons still there
+    dec_log = N0 - P["alive"] - lostp - D["alive"]
     bal = P["alive"] + D["alive"] + ndec + lostp
+    # charge: pions + muons + electrons made + removed products = initial charge, at every step
+    qsum = P["charge"] + D["charge"] + sum(cum_before(dm, k, P["step"]) for k in ("q_made", "q_slow", "q_box")) \
+        + cum_before(dp, "q_slow", P["step"]) + cum_before(dp, "q_box", P["step"])
+    qd = np.abs(qsum - P["charge"][0]).max() / abs(P["charge"][0])
+    # the electrons made up to the end, minus those still in the beam, have left the box later (never more than made)
     npi = N0 * np.exp(-te / T)
     nmu = N0 - npi - exp_dec
     fs = slow[-1] / ndec[-1]
     sf = np.sqrt(f_slow * (1 - f_slow) / ndec[-1])
+    pall = -np.expm1(-t / T)
+    mm = (pall > 0) & (pall < 1)
+    zpi = (np.abs(N0 - P["alive"][mm] - N0 * pall[mm]) / np.sqrt(N0 * pall[mm] * (1 - pall[mm]))).max()
+    exact = np.all(made + slow + box == dec_log)
     ok = abs(P["alive"][-1] - npi) < 4 * np.sqrt(npi * (1 - npi / N0)) and abs(ndec[-1] - exp_dec) < 4 * np.sqrt(exp_dec) \
-        and np.all(bal == N0) and abs(fs - f_slow) < 4 * sf and np.all(El["alive"] <= made)
-    print(f"  populations at {TN} = {te:.0f} (run / expected): pions {int(P['alive'][-1])} / {npi:.1f}, muons {int(D['alive'][-1])} / "
-          f"{nmu:.1f}, muon decays {int(ndec[-1])} / {exp_dec:.1f}; of these decays: electrons made {int(made[-1])}, removed below "
-          f"v_z = {vzmin:g}: {int(slow[-1])} = {fs:.4f} (expected {f_slow:.4f} +- {sf:.4f}), left the box at birth {int(box[-1])}, "
-          f"muons decayed in the step of their birth {int(gone[-1])}; electrons still in the box {int(El['alive'][-1])}; "
-          f"pions + muons + decays = {int(bal.min())} ... {int(bal.max())}  {'OK' if ok else 'FAIL'} [verdict]")
+        and np.all(bal == N0) and abs(fs - f_slow) < 4 * sf and np.all(El["alive"] <= made) and exact and qd < 2e-9 \
+        and zpi < 4 and birth[-1] > 0
+    print(f"  populations at {TN} = {te:.0f} (run / expected): pions {int(P['alive'][-1])} / {npi:.1f} (survival curve: largest "
+          f"deviation on the way {zpi:.2f} sigma), muons {int(D['alive'][-1])} / {nmu:.1f}, muon decays {int(ndec[-1])} / {exp_dec:.1f}"
+          f"  {'OK' if ok else 'FAIL'} [verdict]")
+    print(f"  every decayed muon gives its electron: decayed muons (pions gone - muons left, from beams.txt) {int(dec_log[-1])} = "
+          f"electrons made {int(made[-1])} + removed below v_z = {vzmin:g}: {int(slow[-1])} + born outside the box {int(box[-1])}, "
+          f"at every step: {'yes' if exact else 'NO'}; {int(birth[-1])} of these muons decayed in the step of their birth; "
+          f"removed fraction {fs:.4f} (expected {f_slow:.4f} +- {sf:.4f}); electrons still in the box {int(El['alive'][-1])}; "
+          f"charge of pions + muons + electrons made + removed constant to {qd:.0e}  {'OK' if ok else 'FAIL'} [verdict]")
 
 if mode == "off":
     on, off = sys.argv[2], sys.argv[3]

@@ -959,6 +959,9 @@ sec32() {
     python3 muon_decay_check.py bateman out_pidec pip pip_mu pip_mu_e 5 1e9 400 1e-3
     $QS pion_decay.in pim.nparticles=$N pip.nparticles=$N pim.decay_products=off pip.decay_products=off output.dir=out_pidec_off > /dev/null
     python3 muon_decay_check.py off out_pidec out_pidec_off pim pip
+    $QS pion_decay.in pim.nparticles=$N pip.nparticles=$N time.dt=10 time.steps=30 output.beam_every=30 output.dir=out_pidec_c > /dev/null
+    echo " (b2) the chain with 5 times larger steps (dt = 10: more muons decay in the step of their birth):"
+    python3 muon_decay_check.py bateman out_pidec_c pip pip_mu pip_mu_e 5 1e9 400 1e-3
     export QUARZ_ZSTEP=1
     $QS pion_decay.in time.variable=z pim.nparticles=$N pip.nparticles=$N output.dir=out_pidec_z > /dev/null
     echo " (c) the same with steps along z (time.variable = z):"
@@ -975,6 +978,9 @@ sec32() {
     python3 muon_decay_check.py michel out_mudec mu mu_e 5 4 1e-3
     $QS muon_decay.in mu.nparticles=$NM mu.decay_products=off output.dir=out_mudec_off > /dev/null
     python3 muon_decay_check.py off out_mudec out_mudec_off mu
+    $QS muon_decay.in mu.nparticles=$NM time.dt=2 time.steps=10 output.beam_every=10 output.dir=out_mudec_c > /dev/null
+    echo " (e2) survival curve with 8 times larger steps (dt = 2 = 0.1 gamma tau; a linearised probability would be off by 5 %):"
+    python3 muon_decay_check.py michel out_mudec_c mu mu_e 5 4 1e-3
     export QUARZ_ZSTEP=1
     $QS muon_decay.in mu.nparticles=$NM time.variable=z time.vz_min=0.8 output.dir=out_mudec_z > /dev/null
     echo " (f) steps along z, time.vz_min = 0.8:"
@@ -1000,7 +1006,7 @@ sec32() {
         python3 cmp_runs.py out_pid_zA out_pid_zP 1e-10 --exact axis,dumps --roundoff fields || true
     fi
     unset OMP_NUM_THREADS
-    rm -rf out_pidec out_pidec_z out_pidec_off out_mudec out_mudec_all out_mudec_off out_mudec_z out_pid_*
+    rm -rf out_pidec out_pidec_z out_pidec_off out_pidec_c out_mudec out_mudec_c out_mudec_all out_mudec_off out_mudec_z out_pid_*
 }
 
 MODE=$(q full quick); TMP=$(mktemp -d); T0=$(date +%s)

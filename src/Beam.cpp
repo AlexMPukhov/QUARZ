@@ -1087,6 +1087,8 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
     const int pmodel = pmodel_;
     const int ddec = ddecay_;
     const Real ditau = ditau_;
+    const bool gprod = gprod_ && ddecay_ == 1;
+    const Real gust = gdu_;
     if (prod && static_cast<int>(conv_.extent(0)) != Np_) conv_ = IView1D(name_ + ".conv", Np_);
     auto conv = conv_;
     Kokkos::parallel_for("beam.push", Range(i0, Np_), KOKKOS_LAMBDA(int i) {
@@ -1312,24 +1314,60 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
                         const Real gd = gam * gs + un * us;
                         const push::V3 ud = us * n + (un * us / (gam + Real(1)) + gs) * u;
                         const Real t1 = f * dtd;
-                        Real t2 = (Real(1) - f) * dt;
+                        const Real s2 = (Real(1) - f) * dt;      // rest of the step (time, or distance along z)
+                        Real t2 = s2;
                         // a product slower than time.vz_min (backward in the lab, or nearly at rest) cannot be
                         // followed by the window: removed and counted (flag 2)
                         int flag = 1;
                         if (!(ud.z > vzmin * gd)) { flag = 2; t2 = Real(0); }
                         else if (zstep) t2 *= gd / ud.z;
-                        // the daughter decays in turn: its survival over its own part of the step (flag 4: gone)
+                        // the daughter decays in turn within its own part of the step, with the same law
+                        // P = 1 - exp(-t2 / (gamma_d tau_d)). If its beam makes decay products (mu -> e nu nu), the
+                        // slot receives that product (flag 4; 5: below vz_min, 6: born outside the box); otherwise
+                        // the daughter is only removed (flag 7).
+                        push::V3 uo = ud;
+                        Real go = gd, t3 = Real(0);
                         if (flag == 1 && ddec != 0) {
                             const Real ad = t2 * ditau / gd;
+                            const Real Pd = -Kokkos::expm1(-ad);
                             if (ddec == 2) w(i) *= Kokkos::exp(-ad);
-                            else if (ion_rand(dkey, id, 4) < -Kokkos::expm1(-ad)) flag = 4;
+                            else if (ion_rand(dkey, id, 4) < Pd) {
+                                flag = 7;
+                                if (gprod) {
+                                    // decay point of the daughter from the exponential law within t2
+                                    const Real r6 = ion_rand(dkey, id, 6);
+                                    const Real f2 = ad > Real(1e-6) ? -Kokkos::log1p(-r6 * Pd) / ad : r6;
+                                    const Real c2 = Real(1) - Real(2) * ion_rand(dkey, id, 7);
+                                    const Real q2 = Kokkos::sqrt(Kokkos::fmax(Real(0), Real(1) - c2 * c2));
+                                    const Real p2h = Real(6.283185307179586) * ion_rand(dkey, id, 8);
+                                    const push::V3 n2{q2 * Kokkos::cos(p2h), q2 * Kokkos::sin(p2h), c2};
+                                    const Real r9 = ion_rand(dkey, id, 9);
+                                    Real xa = Real(0), xb = Real(1);
+                                    for (int it = 0; it < 50; ++it) {
+                                        const Real xm = Real(0.5) * (xa + xb);
+                                        if (xm * xm * xm * (Real(2) - xm) < r9) xa = xm; else xb = xm;
+                                    }
+                                    const Real ue = gust * Real(0.5) * (xa + xb), ge = Kokkos::sqrt(Real(1) + ue * ue);
+                                    const Real un2 = push::dot(ud, n2);
+                                    go = gd * ge + un2 * ue;
+                                    uo = ue * n2 + (un2 * ue / (gd + Real(1)) + ge) * ud;
+                                    t3 = (Real(1) - f2) * s2;
+                                    t2 *= f2;
+                                    flag = 4;
+                                    if (!(uo.z > vzmin * go)) { flag = 5; t3 = Real(0); }
+                                    else if (zstep) t3 *= go / uo.z;
+                                }
+                            }
                         }
                         const Real omvzd = (Real(1) + ud.x * ud.x + ud.y * ud.y) / (gd * (gd + ud.z));
-                        const Real xd = X + u.x / gam * t1 + ud.x / gd * t2, yd = Y + u.y / gam * t1 + ud.y / gd * t2;
+                        const Real omvzo = (Real(1) + uo.x * uo.x + uo.y * uo.y) / (go * (go + uo.z));
+                        const Real xd = X + u.x / gam * t1 + ud.x / gd * t2 + uo.x / go * t3;
+                        const Real yd = Y + u.y / gam * t1 + ud.y / gd * t2 + uo.y / go * t3;
                         x(i) = xd; y(i) = yd;
-                        px(i) = ud.x; py(i) = ud.y; pz(i) = ud.z;
-                        xi(i) += omvz * t1 + omvzd * t2;
-                        if (flag == 1 && (xd * xd + yd * yd >= R * R || xi(i) < xmin || xi(i) > xmax)) flag = 3;   // left the box
+                        px(i) = uo.x; py(i) = uo.y; pz(i) = uo.z;
+                        xi(i) += omvz * t1 + omvzd * t2 + omvzo * t3;
+                        if ((flag == 1 || flag == 4) && (xd * xd + yd * yd >= R * R || xi(i) < xmin || xi(i) > xmax))
+                            flag = flag == 1 ? 3 : 6;                                            // born outside the box
                         conv(i) = flag;                  // the weight stays until take_converted has counted it
                         return;
                     }
@@ -1348,10 +1386,13 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
 // macro-particles of parent + daughter beam does not change
 std::vector<double> Beam::take_converted() {
     dstat_.fill(0.0);
+    dstat2_.fill(0.0);
+    born2_.clear();
     if (!products_ || Np_ == 0 || static_cast<int>(conv_.extent(0)) != Np_) return {};
     auto conv = conv_;
+    auto wv = w_;
     {
-        auto wv = w_;
+        // flags 1 made, 2 below vz_min, 3 outside the box; 4 ... 7: the daughter decayed in the step of its birth
         double s[8] = {0, 0, 0, 0, 0, 0, 0, 0};
         Kokkos::parallel_reduce("beam.conv_count", Range(0, Np_),
             KOKKOS_LAMBDA(int i, double& n1, double& w1, double& n2, double& w2, double& n3, double& w3, double& n4, double& w4) {
@@ -1359,27 +1400,48 @@ std::vector<double> Beam::take_converted() {
                 if (c == 1) { n1 += 1; w1 += wv(i); }
                 else if (c == 2) { n2 += 1; w2 += wv(i); }
                 else if (c == 3) { n3 += 1; w3 += wv(i); }
-                else if (c == 4) { n4 += 1; w4 += wv(i); }
+                else if (c >= 4) { n4 += 1; w4 += wv(i); }
             }, s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]);
         for (int c = 0; c < 8; ++c) dstat_[c] = s[c];
         if (s[0] + s[2] + s[4] + s[6] == 0) return {};
+        if (s[6] > 0 && gprod_) {
+            // the products of those daughters: 4 made, 5 below vz_min, 6 outside the box
+            double g[6] = {0, 0, 0, 0, 0, 0};
+            Kokkos::parallel_reduce("beam.conv_count2", Range(0, Np_),
+                KOKKOS_LAMBDA(int i, double& n1, double& w1, double& n2, double& w2, double& n3, double& w3) {
+                    const int c = conv(i);
+                    if (c == 4) { n1 += 1; w1 += wv(i); }
+                    else if (c == 5) { n2 += 1; w2 += wv(i); }
+                    else if (c == 6) { n3 += 1; w3 += wv(i); }
+                }, g[0], g[1], g[2], g[3], g[4], g[5]);
+            for (int c = 0; c < 6; ++c) dstat2_[c] = g[c];
+            if (g[0] > 0) born2_ = gather_flag(4);
+        }
     }
+    std::vector<double> out = gather_flag(1);
+    Kokkos::parallel_for("beam.conv_clear", Range(0, Np_), KOKKOS_LAMBDA(int i) {
+        if (conv(i) != 0) { wv(i) = Real(0); conv(i) = 0; }
+    });
+    return out;
+}
+
+// state of the slots with the given flag (7 doubles each: x y p_x p_y p_z xi w), in the order of the slots
+std::vector<double> Beam::gather_flag(int flag) {
+    auto conv = conv_;
     IView1D pos(Kokkos::view_alloc(Kokkos::WithoutInitializing, name_ + ".convpos"), Np_);
     int n = 0;
     Kokkos::parallel_scan("beam.conv_scan", Range(0, Np_), KOKKOS_LAMBDA(int i, int& a, bool fin) {
         if (fin) pos(i) = a;
-        a += conv(i) == 1 ? 1 : 0;
+        a += conv(i) == flag ? 1 : 0;
     }, n);
+    if (n == 0) return {};
     Kokkos::View<double**, Kokkos::LayoutRight, MemSpace> buf(name_ + ".convbuf", n, 7);
     auto x = x_; auto y = y_; auto px = px_; auto py = py_; auto pz = pz_; auto xi = xi_; auto w = w_;
     Kokkos::parallel_for("beam.conv_take", Range(0, Np_), KOKKOS_LAMBDA(int i) {
-        if (conv(i) == 0) return;
-        if (conv(i) != 1) { w(i) = Real(0); conv(i) = 0; return; }
+        if (conv(i) != flag) return;
         const int k = pos(i);
         buf(k, 0) = x(i); buf(k, 1) = y(i); buf(k, 2) = px(i); buf(k, 3) = py(i); buf(k, 4) = pz(i);
         buf(k, 5) = xi(i); buf(k, 6) = w(i);
-        w(i) = Real(0);
-        conv(i) = 0;
     });
     auto h = Kokkos::create_mirror_view_and_copy(HostSpace(), buf);
     std::vector<double> out(7 * static_cast<size_t>(n));
