@@ -458,6 +458,70 @@ born with helicity ∓1 in the pion rest frame, which correlates the direction o
 its spin; a muon beam with `spin` starts with the direction given in the deck), radiative
 corrections to the Michel spectrum, and the rare branches (π → e ν: 1.2·10⁻⁴).
 
+**Beam transport outside the plasma: magnetic elements and transport lines.** Three tools bring
+a beam from where it is made to where it meets the plasma. They act on beam particles only; the
+plasma does not see the magnets.
+
+*1. Elements on the axis of the run* (blocks `quadrupole`, `plasma_lens`, `solenoid` with
+`z_start`, as in GEM-PIC-RZ). A static magnetic field between `z_start` and `z_start + length` is
+added to the fields a beam particle feels:
+quadrupole B = −g (y, x, 0) (g > 0 focuses electrons in x and defocuses them in y; positive
+particles the other way round), plasma lens (B_x, B_y) = g (y, −x), an azimuthal field of strength g r (focuses electrons in
+both planes; outside `radius` the field falls as 1/r), solenoid B_z with linear fringes of
+length `ramp` inside its length and
+the radial field −(r/2) dB_z/dz that belongs to them. The kick of a step uses the field averaged
+over the path of that step, so a hard edge inside a step is taken with its true length; the
+focusing inside the element is resolved by `time.dt` (there is no sub-stepping: choose Δz well
+below the focal length). These elements share the axis with the plasma and with all beams.
+
+*2. `<beam>.z_start`.* The beam is given at the plane z = `z_start` and joins the run there:
+until then it is neither pushed nor deposited. Its particles move on straight lines from `z_start`
+to the first step plane at or behind it (exact for a field-free gap), with the delay
+Δξ = −(1/β_z − 1) Δz of each particle. No decay is applied over this short drift (less than one
+step).
+
+*3. Transport lines* (blocks `line`, `dipole`, `drift`, `slit`, `aperture`, and `quadrupole`,
+`plasma_lens`, `solenoid` without `z_start`; `<beam>.line = <name>`). A line may bend, so it cannot
+lie on the axis of the box. It is a transport of the beam in the frame of its own reference orbit,
+done once, before the beam is loaded: the particles as generated or read from a file are taken at
+the entrance of the line and arrive at its end, where the beam enters the run (at `<beam>.z_start`,
+default 0). Each particle is followed singly:
+
+- `drift`: straight line. `dipole`: hard-edge field B_y, exact circular arc in the bend plane
+  (x, s), free motion in y. The reference particle (the `species` and `momentum` of the line)
+  defines the orbit; `angle > 0` turns it towards +x. `shape = sector` has faces normal to the
+  orbit, `rectangular` has parallel faces (pole-face angles of half the bend); `e1`, `e2` set any
+  other pole-face angles. A tilted face is crossed where the particle really meets it, and gives
+  the thin vertical edge kick Δp_y = ∓ q B tan(e) y (edge focusing).
+- `quadrupole`, `plasma_lens`, `solenoid`: the fields of 1., integrated with `substeps` Boris
+  steps per element (default 64).
+- `slit` (`x_min`, `x_max`, `y_min`, `y_max`) and `aperture` (`radius`) remove the particles
+  outside; a slit behind a dipole selects the momentum.
+- Decay in flight with the survival probability exp(−t/(γτ)) over the time of flight of each
+  particle, with the same keys as in the plasma (`decay`, `decay_products`): a pion that decays in
+  the line is followed as a muon from the decay point to the end and arrives in the daughter beam.
+  A muon that decays in the line is removed (no second generation inside a line).
+
+At the end the particle has the transverse position and momentum relative to the reference orbit
+and the delay
+
+Δξ = −(t_flight − `axis_length`),
+
+where `axis_length` is the distance along the axis of the run that the line stands for (default:
+the straight distance between entrance and end of the reference orbit). The delay contains the
+longer path of the bent orbit and the velocity of the particle: for a dogleg of two bends by θ
+the reference pion of the test (5.58 GeV/c, two bends by 0.1 rad, offset 0.25 m) arrives
+12.9 mm late: 11.7 mm by the longer path and 1.25 mm by its velocity; kaons of the same momentum
+arrive 22 to 35 mm late, and the geometric part changes with the momentum as p⁻² (section 33 of
+the validation). Beams of different species and momentum that
+pass the same magnets get their own `line` blocks with the same elements and each its own
+reference (the pole-face angles keep the geometry common). The report of each line
+(particles in, lost at each element, decayed, arrived) is printed at the start.
+
+Not included: fringe fields beyond the thin edge kick, space charge and wakes in the line (single
+particles), the spin (a beam with `spin` cannot have a `line`), scattering in matter (windows,
+converters: give the particles behind them), and synchrotron radiation in the magnets.
+
 **Steps in time or along z (`time.variable`).** By default a step is a snapshot of the box at the
 time t: all beam particles advance by Δt, and the plasma of the whole box has the density at the
 lab position of the box head, z = t + ξ_max. A slice a distance L behind the head is then given
@@ -1066,6 +1130,7 @@ both names of one quantity is an error.
 | `<bunch>.species = electron \| positron \| proton \| antiproton \| muon- \| muon+ \| pion- \| pion+` | `<beam>.charge`, `<beam>.mass`, and `<beam>.lifetime` for muons and pions | short forms `e- e+ p pbar mu- mu+ pi- pi+`; any other particle: `particle.mass` and `particle.charge` (and `lifetime` if it decays), see §1 |
 | `<bunch>.particle.mass` (number in m_e, or `m_e m_mu m_pi m_p u MeV/c^2 GeV/c^2 kg`), `<bunch>.particle.charge` (in e, not 0) | `<beam>.mass`, `<beam>.charge` (numbers) | mass and charge of ONE particle, instead of `species` (both together: error) |
 | `<bunch>.decay = on \| off`, `<bunch>.decay_products = on \| off`, `<bunch>.lifetime`, `<bunch>.product_lifetime` | the same keys (`1`, `0`, `remove`, `weight` also accepted for `decay`); `<beam>_mu.lifetime` | decay in flight and its charged products, §1; daughter beams `<name>_mu`, `<name>_e`, `<name>_mu_e` |
+| `quadrupole { … }`, `plasma_lens { … }`, `solenoid { … }` with `z_start`, `length`, `gradient` / `field` | the same blocks, optionally named | magnetic elements on the axis; `line`, `dipole`, `drift`, `slit`, `aperture`, `<beam>.line`, `<beam>.z_start`: §1, names for the whole VLPL family |
 | `<bunch>.charge` **with a unit** (`fC pC nC`) | `<beam>.n0` | total charge of a `gaussian` or `flattop` bunch (inside its cut); needs the reference density. A plain number stays the charge number of the particles |
 | `<bunch>.energy` (`eV … TeV`) | `<beam>.gamma` | kinetic energy: γ = 1 + E/(m c²) |
 | `<bunch>.energy_spread` | `<beam>.espread` | |
@@ -1288,7 +1353,7 @@ separate species.
 
 | key | default | meaning |
 |---|---|---|
-| `<beam>.species` | `electron` | named particle: `electron positron proton antiproton muon- muon+ pion- pion+` (short `e- e+ p pbar mu- mu+ pi- pi+`): charge, mass and, for muons and pions, the lifetime |
+| `<beam>.species` | `electron` | named particle: `electron positron proton antiproton muon- muon+ pion- pion+ kaon- kaon+` (short `e- e+ p pbar mu- mu+ pi- pi+ K- K+`): charge, mass and, for muons, pions and kaons, the lifetime (kaons: 1.2380·10⁻⁸ s; they are removed when they decay, without products) |
 | `<beam>.particle.mass`, `<beam>.particle.charge` | —, 1 | instead of `species` (both together: error): mass of one particle, a number in m_e or with a unit (`m_e m_mu m_pi m_p u MeV/c^2 GeV/c^2 kg`), and charge of one particle in e, any value except 0 (C⁶⁺: `12 u`, 6). Key names of the VLPL family. The older `<beam>.mass`, `<beam>.charge` (numbers in m_e and e) still work; `<beam>.charge` with a unit (`100 pC`) is the total charge of the beam |
 | `<beam>.lifetime` | — (muons, pions: PDG) | proper lifetime τ of the particles: a time with its unit (`2.2e-6 s`, needs `units.n0`) or a number in 1/ω_p. Set by `<beam>.species` for `muon±` (2.1969811·10⁻⁶ s) and `pion±` (2.6033·10⁻⁸ s) |
 | `<beam>.decay` | `on` if a lifetime is known (accepted on 2026-12-06, see §1) | decay in flight with the survival probability exp(−Δt/(γτ)) per step: `on` (also `1`, `remove`) = macro-particles removed at random (pions and muons: converted into their daughters, see `decay_products`); `weight` = the weights fall (no random numbers, no daughters); `off` (`0`). Rigid beams do not decay |
@@ -1333,6 +1398,29 @@ in the file (constant records or uniform per-particle ones) unless the deck sets
 a deck value that differs from the file's is used with a warning. With a different mass the velocities are kept:
 p/(m c) = γβ is computed with the file's mass, so the physical momenta scale with the mass. A `spin` record is read for a beam with `<beam>.spin`. Every rank reads the
 species block by block and keeps its slices. As with native dumps, the momenta of a QUARZ file are half a step behind.
+
+**Beam transport outside the plasma** (§1; block syntax `kind name { key = value; … }`, the name
+may be omitted for an element on the axis; lengths with a unit or in c/ω_p)
+
+| key | default | meaning |
+|---|---|---|
+| `<beam>.z_start` | 0 | plane at which the beam is given and enters the run: before it the beam is neither pushed nor deposited; straight lines from `z_start` to the first step plane at or behind it |
+| `<beam>.line` | — | name of a `line` block: the particles as generated or read are taken at its entrance and loaded as they arrive at its end (at `<beam>.z_start`). Not with `<beam>.spin` |
+| `quadrupole <name> { z_start; length; gradient }` | | on the axis of the run: B = −g (y, x, 0) between `z_start` and `z_start + length`; `gradient` in `T/m`, `T/cm`, `T/mm`, `kT/m` (needs `units.n0`) or normalized (e B/(m_e ω_p) per c/ω_p). g > 0 focuses electrons in x |
+| `plasma_lens <name> { z_start; length; gradient; radius }` | `radius`: none | azimuthal field g r, focusing electrons in both planes for g > 0; beyond `radius` it falls as 1/r |
+| `solenoid <name> { z_start; length; field; ramp }` | `ramp = 0` | B_z = `field` (`T`, `mT`, `kG`, `G` or normalized) with linear fringes of length `ramp` at both ends (inside `length`) and their radial field |
+| `line <name> { species; momentum; elements; substeps; axis_length }` | `species`: that of the beam; `substeps = 64`; `axis_length`: straight distance from entrance to end | transport line. `momentum` of the reference particle (`eV/c` … `TeV/c`, or p/(m c)); `species` (or `charge`, `mass`) of the reference particle; `elements`: names of element blocks in their order (an element may be used by several lines and several times); `substeps`: Boris steps per quadrupole, lens or solenoid; `axis_length`: distance along the axis of the run that the line stands for, the delay of a particle is its time of flight minus this |
+| `drift <name> { length }` | | field-free section |
+| `dipole <name> { length; angle \| field; shape; e1; e2 }` | `shape = sector`, `e1 = e2 = 0` | hard-edge bending magnet. `length`: arc length of the reference orbit (`sector`) or distance between the parallel faces (`rectangular`); `angle` > 0 bends the reference particle towards +x; `field`: B_y instead of the angle; `shape = rectangular`: parallel faces; `e1`, `e2`: pole-face angles at entrance and exit (rad, below 1.5) |
+| `slit <name> { x_min; x_max; y_min; y_max }` | open | particles outside are removed (x in the bend plane) |
+| `aperture <name> { radius }` | | particles with r > `radius` are removed |
+| `quadrupole`, `plasma_lens`, `solenoid` in a line | | the same keys without `z_start`: an element named in the `elements` of a line belongs to the line and is placed by its order |
+
+Decks of GEM-PIC-RZ with `quadrupole { … }`, `plasma_lens { … }`, `solenoid { … }` on the axis
+use the same block and key names. Differences, with their reasons: QUARZ has no sub-stepping of the beam push
+inside an element (the step along z must resolve the focusing; a line integrates with `substeps`);
+the thin `chicane` of GEM-PIC-RZ (a delay R₅₆ δ applied at one plane) is not taken over, a line
+of dipoles and drifts gives the delay of every particle from its orbit instead.
 
 **Parsed beams** (`<beam>.profile = parsed`)
 
@@ -1629,7 +1717,7 @@ All results can be reproduced with `validation/run_validation.sh`:
 
 ```bash
 cd validation
-./run_validation.sh -j 4 -c          # full suite (sections 1-32), compared with reference_full.txt
+./run_validation.sh -j 4 -c          # full suite (sections 1-33), compared with reference_full.txt
 ./run_validation.sh -q -j 4 -c       # quick regression test after code changes (~2 min on 2 cores)
 ./run_validation.sh -c 9 10          # selected sections only
 ```
@@ -1949,6 +2037,30 @@ the PDG, γτ_π = 232.2 ω_p⁻¹; muon lifetime shortened to 400 ω_p⁻¹ in 
 | restart; 2 and 3 MPI ranks vs serial (pions, muons and electrons cross the rank boundary); 2 ranks with steps along z | restart bit-identical; particles and axis files bit-identical (the same parents decay into the same daughters), fields round-off |
 | the decks on an RTX 5090 (CUDA 13) | muon deck: the same numbers as on the CPU in all three variants (126 733 decays; 1251 and 10 698 removed). Pion deck: the same muons (72 473 and 73 570, the same energy limits and angles); the later decays of these muons hit other macro-particles than on the CPU (6213 and 6379 instead of 6232 and 6370; expected 6142.7 and 6357.6; on the GPU too every decayed muon gives its electron: 6213 = 6157 + 56, 6379 = 6310 + 54 + 15), since the hash uses the bits of the muon state, which the boost rounds differently on the GPU; populations and charge balance pass the same checks |
 
+**Beam transport outside the plasma** (section 33; `transport_axis.in`, `transport_line.in`,
+`transport_check.py`). No plasma; passive beams. The references are independent of the code: linear
+optics x″ = −K(z) x integrated in Python, the Lorentz force integrated in the laboratory frame
+(no reference orbit, no edge kicks: the dipole field is a region of space bounded by the face
+planes), thick-lens matrices, closed formulas.
+
+| case | result |
+|---|---|
+| quadrupole 100 T/m, 5 cm on the axis, cold electrons γ = 1000, rms sizes at 0.25 m | x/x₀ = 0.38374, y/y₀ = 1.64531; linear optics 0.38374, 1.64531 |
+| plasma lens 100 T/m, 5 cm | 0.38374 in both planes; linear optics 0.38374 |
+| solenoid 5 T, 10 cm, fringes 1 cm | r/r₀ = 0.96466; linear optics 0.96466 |
+| `<beam>.z_start` = 120 and 130.5 (between two step planes), positions at z = 400 against straight lines from `z_start` | 6·10⁻¹⁴ c/ω_p in both cases |
+| the quadrupole 5 cm further on a beam with `z_start` = 5 cm | 0.38374, 1.64531 as above |
+| line with a dogleg (two dipoles of 0.1 rad and radius 5 m, faces normal to z, leg 2 m): π⁻, π⁺ (mirror line) and K⁻ of 5.58 GeV/c ± 5 % with angles, 400 particles each, against the laboratory-frame integration | positions and delays to 5.4·10⁻¹⁰ c/ω_p (of 53 µm), momenta to 5·10⁻¹⁴; delays 9.8 to 17.1 mm (pions), 21.9 to 34.8 mm (kaons) |
+| delay of the reference pion | 12.908569 mm, analytic 12.908569 mm (path 11.657503 mm, velocity 1.251066 mm) |
+| delay against momentum (± 5 %) | closed formula to 2.4·10⁻¹⁵ m; geometric part ∝ p^−2.014 (p⁻² for small bends) |
+| slit of ± 6 mm behind the dogleg, 20 000 pions with ± 5 % momentum | 9384 pass, laboratory-frame integration 9384 (the same particles); dispersion −0.2522 m, band ± 2.38 % |
+| quadrupole triplet (60 T/m, 1 GeV/c ± 2 %, `substeps = 2000`), electrons and positrons | positions and angles against the thick-lens matrices to 1.1·10⁻⁶ and 1.5·10⁻⁶ (relative to the largest); the planes exchange with the charge |
+| rectangular dipole (5 m, 0.2 rad): motion across the bend plane against edge lens, drift, edge lens | y to 7·10⁻⁹, y′ to 7·10⁻⁸; in the bend plane the reference leaves on the axis to 5·10⁻¹² c/ω_p |
+| decay in a line: 200 000 pions of 5.58 GeV/c over a drift of 30 m | 181 983 arrive (0.90992; exp(−L/(u c τ)) = 0.90833, 3 σ = 0.0019; two other seeds 0.9075, 0.9076), 18 017 muons arrive in the daughter beam (sum 200 000); muon energy / pion energy: mean 0.7855 (two-body 0.7865), range 0.5732 … 0.9999 (0.5731 … 1) |
+| delay of the pions by their velocity over 30 m | 176.567973 c/ω_p; L (1/β − 1) = 176.568141 |
+| restart before the late beam has entered, and inside the quadrupole | bit-identical (13 output files) |
+| `z_start` and quadrupole, 2 and 3 ranks vs serial; lines, 3 ranks vs serial | particles and axis bit-identical, fields to round-off |
+
 **MPI vs serial** (`validation/cmp_runs.py` compares every output file; serial runs with
 `beams.xi_shape = ngp`, one OpenMP thread per rank, 2 cores; P = 3, 4 oversubscribed):
 
@@ -2123,6 +2235,7 @@ comparison, the blowout on the stretched grid, and the SMI run.
 | `src/Ionization.*` | element tables, ADK and cycle-averaged laser rates, Bethe impact cross-section; the ionization kernel is in `PlasmaSpecies.cpp` |
 | `src/Beam.*` | beam loading, 2D deposit, push, decay in flight (with the muon of the pion decay), diagnostics |
 | `src/Particles.hpp` | named beam particles: charge, mass, proper lifetime (PDG) |
+| `src/BeamLine.*` | magnetic elements on the axis (field of an element averaged over a step, device code), transport lines: reference orbit, dipoles with pole-face angles, slits, decay in the line |
 | `src/Pushers.hpp` | Boris, Vay, Higuera–Cary and the two schemes of the IMP note (+ radiation reaction) |
 | `src/Radiation.hpp` | stochastic radiation reaction: photon statistics, zero-inflated Gamma sampler of the step energy loss |
 | `src/Simulation.*` | slice sweep, pipelined time loop, MPI messages, output |
