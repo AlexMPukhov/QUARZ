@@ -43,12 +43,12 @@ def rk4(f, y, h, n):
     return y
 
 
-def axis(out, kind):
+def axis(out, kind, dz=0.25e-3, shift=0.0):
     # rms sizes from the particle dumps (the sizes of beams.txt are those of the rings with modes = 0)
     a = read_beam(os.path.join(out, "beam_b_000000.bin"))
     fb, n = last_dump(out, "b")
     e = read_beam(fb)
-    zend = n * 0.25e-3
+    zend = n * dz - shift          # (shift: the bunch enters at z_start = shift, the element is moved with it)
     b = {"sigma_x": [a["x"].std(), e["x"].std()], "sigma_y": [a["y"].std(), e["y"].std()]}
     Br = brho(ME * np.sqrt(1000.0**2 - 1))
 
@@ -321,7 +321,7 @@ def decay(out, d):
 
 if __name__ == "__main__":
     a = sys.argv
-    if a[1] == "axis": axis(a[2], a[3])
+    if a[1] == "axis": axis(a[2], a[3], *(float(v) for v in a[4:]))
     elif a[1] == "zstart": zstart(a[2], a[3], float(a[4]), float(a[5]), int(a[6]))
     elif a[1] == "make": make(a[2])
     elif a[1] == "dogleg": dogleg(a[2], a[3], a[4])

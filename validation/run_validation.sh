@@ -2,7 +2,7 @@
 # Validation suite of QUARZ (results quoted in README §7).
 #
 # usage: cd validation && ./run_validation.sh [options] [sections]
-#   sections   numbers 1..30 (default: all)
+#   sections   numbers 1..33 (default: all)
 #   -q         quick mode: reduced sizes, ~2-3 min on 2 cores (regression test after code changes)
 #   -j N       run N sections in parallel (OpenMP threads are split between them)
 #   -c         compare with the stored reference (reference_full.txt / reference_quick.txt):
@@ -15,7 +15,7 @@ cd "$(dirname "$0")"
 QS=../build/quarz; QUICK=0; JOBS=1; CMP=0; UPD=0
 while getopts "qj:cx:u" o; do case $o in q) QUICK=1;; j) JOBS=$OPTARG;; c) CMP=1;; x) QS=$OPTARG;; u) UPD=1;; *) exit 2;; esac; done
 shift $((OPTIND-1))
-SECTIONS=${*:-$(seq 1 32)}
+SECTIONS=${*:-$(seq 1 33)}
 export OMP_PROC_BIND=${OMP_PROC_BIND:-false}
 NCORES=$(nproc); export OMP_NUM_THREADS=${OMP_NUM_THREADS:-$(( NCORES / JOBS > 0 ? NCORES / JOBS : 1 ))}
 MPIRUN=""; if command -v mpirun > /dev/null 2>&1; then MPIRUN="mpirun --oversubscribe -np"; [ "$(id -u)" = "0" ] && MPIRUN="mpirun --allow-run-as-root --oversubscribe -np"; fi
@@ -1010,6 +1010,69 @@ sec32() {
 }
 
 MODE=$(q full quick); TMP=$(mktemp -d); T0=$(date +%s)
+sec33() {
+    echo "== 33. beam transport outside the plasma: magnetic elements on the axis, z_start, transport lines =="
+    local DZ=$(q 0.25 0.5) NS=$(q 1000 500)
+    local A="transport_axis.in time.dt=${DZ}mm time.steps=$((NS + 1)) output.beam_every=$NS"
+    # (a) one element and a drift to 0.25 m (the cases of GEM-PIC-RZ tests/transport.sh)
+    echo " (a) cold bunch (gamma = 1000) through one element on the axis, rms sizes at 0.25 m against x'' = -K(z) x:"
+    $QS $A elements=quadrupole quadrupole.element=quadrupole quadrupole.z_start=1cm quadrupole.length=5cm "quadrupole.gradient=100 T/m" output.dir=out_tr_q > /dev/null
+    python3 transport_check.py axis out_tr_q quad ${DZ}e-3
+    $QS $A elements=plasma_lens plasma_lens.element=plasma_lens plasma_lens.z_start=1cm plasma_lens.length=5cm "plasma_lens.gradient=100 T/m" output.dir=out_tr_l > /dev/null
+    python3 transport_check.py axis out_tr_l lens ${DZ}e-3
+    $QS $A elements=solenoid solenoid.element=solenoid solenoid.z_start=1cm solenoid.length=10cm "solenoid.field=5 T" solenoid.ramp=1cm output.dir=out_tr_s > /dev/null
+    python3 transport_check.py axis out_tr_s sol ${DZ}e-3
+    # (b) a beam that enters later
+    echo " (b) <beam>.z_start: the beam joins the run at the first step plane at or behind z_start"
+    local B="transport_axis.in time.dt=4 b.emit_n=0.5"
+    $QS $B time.steps=1 output.beam_every=1 output.dir=out_tr_z0 > /dev/null
+    for Z1 in 120 130.5; do
+        $QS $B time.steps=101 output.beam_every=100 b.z_start=$Z1 output.dir=out_tr_z1 > /dev/null
+        python3 transport_check.py zstart out_tr_z0 out_tr_z1 $Z1 4 101
+    done
+    echo "  the quadrupole of (a), 5 cm further, on a beam with z_start = 5 cm (sizes at 0.30 m):"
+    $QS transport_axis.in time.dt=${DZ}mm time.steps=$((NS * 6 / 5 + 1)) output.beam_every=$((NS * 6 / 5)) b.z_start=5cm elements=quadrupole \
+        quadrupole.element=quadrupole quadrupole.z_start=6cm quadrupole.length=5cm "quadrupole.gradient=100 T/m" output.dir=out_tr_zq > /dev/null
+    python3 transport_check.py axis out_tr_zq quad ${DZ}e-3 0.05
+    # (c) transport lines: the beams pass their line before they are loaded (dump of step 0)
+    python3 transport_check.py make out_tr_src
+    $QS transport_line.in > /dev/null
+    echo " (c) line with a dogleg (two dipoles, faces normal to z) against the Lorentz force integrated in the laboratory frame:"
+    for n in pim pip kam; do python3 transport_check.py dogleg out_tr_line out_tr_src $n; done
+    python3 transport_check.py mono out_tr_line out_tr_src
+    python3 transport_check.py slit out_tr_line out_tr_src
+    echo " (d) quadrupole triplet and rectangular dipole in a line:"
+    python3 transport_check.py triplet out_tr_line out_tr_src e
+    python3 transport_check.py triplet out_tr_line out_tr_src p
+    python3 transport_check.py bend out_tr_line out_tr_src
+    echo " (e) decay in flight in a line, the muons arrive in the daughter beam:"
+    python3 transport_check.py decay out_tr_line out_tr_src
+    # (f) restart and MPI
+    export OMP_NUM_THREADS=1
+    local M="transport_axis.in time.dt=0.5mm time.steps=40 output.beam_every=10 output.every=10 beams.xi_shape=ngp b.emit_n=0.5 b.z_start=5.2mm elements=quadrupole quadrupole.element=quadrupole quadrupole.z_start=8mm quadrupole.length=6mm quadrupole.gradient=400T/m"
+    $QS $M checkpoint.every=4 checkpoint.keep=0 checkpoint.dir=out_tr_chk output.dir=out_tr_A > /dev/null
+    $QS $M restart.from=out_tr_chk/chk_000004 output.dir=out_tr_B > /dev/null
+    echo " (f) restart before the beam has entered (expected: bit-identical):"
+    python3 restart_check.py out_tr_A out_tr_B 0 || true
+    $QS $M restart.from=out_tr_chk/chk_000016 output.dir=out_tr_B > /dev/null
+    echo "   restart inside the quadrupole (expected: bit-identical):"
+    python3 restart_check.py out_tr_A out_tr_B 0 || true
+    if [ -n "$MPIRUN" ]; then
+        $QS $M output.dir=out_tr_S > /dev/null
+        for P in 2 3; do
+            $MPIRUN $P $QS $M output.dir=out_tr_P$P > /dev/null
+            echo "   z_start and quadrupole, $P ranks vs serial (expected: particles bit-identical):"
+            python3 cmp_runs.py out_tr_S out_tr_P$P 1e-10 --exact axis,dumps --roundoff fields || true
+        done
+        $QS transport_line.in beams.xi_shape=ngp xi.min=-400 xi.max=400 xi.step=2 output.dir=out_tr_LS > /dev/null
+        $MPIRUN 3 $QS transport_line.in beams.xi_shape=ngp xi.min=-400 xi.max=400 xi.step=2 output.dir=out_tr_LP > /dev/null
+        echo "   lines, 3 ranks vs serial (expected: particles bit-identical):"
+        python3 cmp_runs.py out_tr_LS out_tr_LP 1e-10 --exact axis,dumps --roundoff fields || true
+    fi
+    unset OMP_NUM_THREADS
+    rm -rf out_tr_*
+}
+
 run_section() {   # runs one section in its own subshell (environment changes stay local)
     local n=$1 t=$(date +%s)
     # results = stdout; stderr (Kokkos/MPI warnings, error messages) is kept apart and shown on failure
