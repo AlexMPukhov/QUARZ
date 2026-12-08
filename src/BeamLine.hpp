@@ -126,6 +126,7 @@ private:
         double ae = 0;         // dipole: direction angle of the reference orbit at the exit (entrance: 0)
         double Px = 0, Ps = 0; // dipole: exit point of the reference orbit in the entrance frame
         double bin = 0, bout = 0;   // dipole: direction angles of the normals of the entrance and exit faces
+        double e1 = 0, e2 = 0;      // dipole: pole-face angles
         double R2 = 0, ramp = 0;
         double xlo = -1e300, xhi = 1e300, ylo = -1e300, yhi = 1e300, rad2 = 1e300;   // slit / aperture
         int nsub = 1;

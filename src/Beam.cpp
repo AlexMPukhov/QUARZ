@@ -1831,8 +1831,7 @@ std::string Beam::transport_description() const {
         o << "  enters the box at " << (zstep_ ? "z" : "t") << " = " << zstart_;
         if (zact_ > -1e299 && zact_ != zstart_) o << " (joins the run at the step plane " << zact_ << ", moved there on straight lines)";
         if (zact_ <= -1e299) o << " (before the start of the run: it is in the box from the start)";
-        o << "
-";
+        o << "\n";
     }
     if (line_) o << "  " << line_->describe();
     return o.str();

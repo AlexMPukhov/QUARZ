@@ -1,0 +1,32 @@
+xi.convention = z-t
+# Static magnetic elements on the axis of the run (section 33 a, b): a cold test bunch (electrons, gamma = 1000,
+# B rho = 1.70451 T m, sigma = 100 um) from z = 0 to 0.25 m without plasma. The element is added on the command line
+# (the cases of GEM-PIC-RZ tests/transport.sh): the rms sizes at the end follow x'' = -K(z) x.
+units.n0 = 1e16 cm^-3
+time.variable = z
+grid.type = uniform
+grid.rmax = 40
+grid.dr = 0.5
+xi.min = -4
+xi.max = 0
+xi.step = 0.25
+time.dt = 0.25 mm
+time.steps = 1001
+plasma.species = electrons
+electrons.ppc = 1
+plasma.z_table = 0:0 1e9:0
+
+beams = b
+b.species = electron
+b.gamma = 1000
+b.n0 = 1e-8
+b.sigma_r = 100 um
+b.sigma_xi = 0.3
+b.xi0 = -2
+b.emit_n = 0
+b.nparticles = 20000
+b.passive = 1
+b.scattering = 0
+
+output.dir = out_tr_axis
+output.every = 0

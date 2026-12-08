@@ -193,8 +193,20 @@ BeamLine::BeamLine(const Config& cfg, const std::string& name, double q, double 
             e.L = std::abs(e.rho0 * e.ae);                 // arc of the reference orbit
             e.Px = e.rho0 * (std::cos(e.ae) - 1);
             e.Ps = -e.rho0 * std::sin(e.ae);
-            e.bin = e.rect ? 0.5 * e.ae : 0.0;
-            e.bout = e.rect ? 0.5 * e.ae : e.ae;
+            // pole faces: e1, e2 = angles between the reference orbit and the normals of the entrance and exit faces
+            // (positive: focusing across the bend plane; sector 0, 0; rectangular magnet half the bend angle each;
+            // a magnet with faces normal to the incoming axis, as in a chicane: 0 and the bend angle)
+            double e1 = cfg.get_double(n + ".e1", 0.0), e2 = cfg.get_double(n + ".e2", 0.0);
+            if (e.rect) {
+                if (cfg.has(n + ".e1") || cfg.has(n + ".e2"))
+                    throw std::runtime_error("dipole '" + n + "': shape = rectangular sets the pole-face angles (e1 = e2 = half the bend)");
+                e1 = e2 = 0.5 * std::abs(e.ae);
+            }
+            if (!(std::abs(e1) < 1.5) || !(std::abs(e2) < 1.5)) throw std::runtime_error("dipole '" + n + "': pole-face angles e1, e2 must be below 1.5 rad");
+            const double sg0 = e.rho0 >= 0 ? 1.0 : -1.0;
+            e.bin = -sg0 * e1;
+            e.bout = e.ae + sg0 * e2;
+            e.e1 = e1; e.e2 = e2;
         } else if (kind == "quadrupole" || kind == "plasma_lens" || kind == "solenoid") {
             e.kind = kind == "quadrupole" ? Quad : (kind == "plasma_lens" ? Lens : Solenoid);
             if (cfg.has(n + ".z_start"))
@@ -442,7 +454,7 @@ std::string BeamLine::describe() const {
         o << "    " << std::setw(11) << kn[e.kind] << " '" << e.name << "': length " << e.L;
         if (e.kind == Dipole)
             o << " (arc), field " << e.B << ", radius " << e.rho0 << ", bend " << e.ae << " rad"
-              << (e.rect ? ", rectangular" : ", sector");
+              << ", pole-face angles " << e.e1 << ", " << e.e2 << " rad";
         if (e.kind == Quad || e.kind == Lens) o << ", gradient " << e.B;
         if (e.kind == Solenoid) o << ", field " << e.B;
         o << "\n";

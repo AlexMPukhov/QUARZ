@@ -271,8 +271,7 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
             if (s->declustering()) std::cout << s->decl_description(box_.dxi) << "\n";
         {
             const auto el = read_box_elements(cfg);
-            if (!el.empty()) std::cout << "Static magnetic elements on the axis (they act on the beams only):
-" << describe_box_elements(el);
+            if (!el.empty()) std::cout << "Static magnetic elements on the axis (they act on the beams only):\n" << describe_box_elements(el);
         }
         std::cout << "Neutralising immobile background: " << (neutralize_ ? "yes" : "no") << "\n";
         if (smooth_a_ > 0) {

@@ -1,0 +1,55 @@
+xi.convention = z-t
+# Transport lines (section 33 c-g): beams given at the source plane of a line (text files written by
+# transport_check.py make out_tr_src) pass it before they are loaded; the dump of step 0 holds them at its end.
+# Dogleg: two dipoles of radius 5 m and 0.1 rad with faces normal to z (pole-face angles 0 and 0.1 rad), a leg of 2 m.
+units.n0 = 1e16 cm^-3
+time.variable = z
+grid.type = uniform
+grid.rmax = 40
+grid.dr = 1
+xi.min = -6
+xi.max = 0
+xi.step = 0.5
+time.dt = 1
+time.steps = 1
+plasma.species = electrons
+electrons.ppc = 1
+plasma.z_table = 0:0 1e9:0
+
+dipole D1 { length = 0.5 m; angle = 0.1;  e1 = 0;   e2 = 0.1 }
+dipole D2 { length = 0.5 m; angle = -0.1; e1 = 0.1; e2 = 0 }
+drift leg { length = 2 m }
+drift d3  { length = 1 m }
+slit S1   { x = -6 mm 6 mm }
+line dog  { species = pion-; momentum = 5.58 GeV/c; elements = D1 leg D2 d3;    axis_length = 3.988342497024333 m }
+line dogp { species = pion+; momentum = 5.58 GeV/c; elements = D1 leg D2 d3;    axis_length = 3.988342497024333 m }
+line dogs { species = pion-; momentum = 5.58 GeV/c; elements = D1 leg D2 S1 d3; axis_length = 3.988342497024333 m }
+
+drift t0 { length = 0.3 m }
+drift t1 { length = 0.05 m }
+drift t2 { length = 0.05 m }
+drift t3 { length = 0.5 m }
+quadrupole Q1 { length = 0.1 m; gradient = 60 T/m }
+quadrupole Q2 { length = 0.2 m; gradient = -60 T/m }
+quadrupole Q3 { length = 0.1 m; gradient = 60 T/m }
+line tri  { species = electron; momentum = 1 GeV/c; elements = t0 Q1 t1 Q2 t2 Q3 t3; substeps = 2000 }
+
+dipole BR { length = 0.9983341664682815 m; angle = 0.2; shape = rectangular }
+line bl   { momentum = 5.58 GeV/c; elements = BR }
+
+drift dd  { length = 30 m }
+line dl   { momentum = 5.58 GeV/c; elements = dd }
+
+beam pim { species = pion-; profile = file; file = out_tr_src/pim.txt; line = dog;  decay = 0; passive = 1; scattering = 0 }
+beam pip { species = pion+; profile = file; file = out_tr_src/pip.txt; line = dogp; decay = 0; passive = 1; scattering = 0 }
+beam kam { species = kaon-; profile = file; file = out_tr_src/kam.txt; line = dog;  decay = 0; passive = 1; scattering = 0 }
+beam sl  { species = pion-; profile = file; file = out_tr_src/slit.txt; line = dogs; decay = 0; passive = 1; scattering = 0 }
+beam e   { species = electron; profile = file; file = out_tr_src/tri_e.txt; line = tri; passive = 1; scattering = 0 }
+beam p   { species = positron; profile = file; file = out_tr_src/tri_p.txt; line = tri; passive = 1; scattering = 0 }
+beam bd  { species = pion-; profile = file; file = out_tr_src/bd.txt; line = bl; decay = 0; passive = 1; scattering = 0 }
+beam pd  { species = pion-; profile = file; file = out_tr_src/dec.txt; line = dl; passive = 1; scattering = 0 }
+pd_mu.decay = 0
+
+output.dir = out_tr_line
+output.every = 0
+output.beam_every = 1
