@@ -315,7 +315,7 @@ bool BeamLine::through(LineParticle& s, Element& e, double f0, double f1) const 
         const bool straight = qB == 0;
         const double rho = straight ? 0.0 : up * s.m / qB;
         const double sg = rho >= 0 ? 1.0 : -1.0;
-        const double vp = up / g;                                  // speed in the plane
+        double gd = g, vp = up / gd;                                 // speed in the plane
         if (f0 == 0) {
             // to the entrance face (rectangular magnet: the face is inclined against the entrance plane)
             s.sl = 0;
@@ -324,10 +324,11 @@ bool BeamLine::through(LineParticle& s, Element& e, double f0, double f1) const 
                 if (!(c > 0)) return false;
                 const double l = -s.x * std::sin(e.bin) / c;
                 s.x += l * std::sin(al); s.sl += l * std::cos(al);
-                s.t += l / vp; s.y += s.uy / g * l / vp;
+                s.t += l / vp; s.y += s.uy / gd * l / vp;
             }
             // edge focusing across the field (thin kick of the fringe field): angle psi between orbit and face normal
             if (!straight) s.uy -= up * std::tan((al - e.bin) * sg) / std::abs(rho) * s.y;
+            gd = std::sqrt(1 + up * up + s.uy * s.uy); vp = up / gd;   // (the kick changes the energy slightly)
         }
         if (f1 < 1) {
             // inside the field over the path (f1 - f0) L
@@ -339,7 +340,7 @@ bool BeamLine::through(LineParticle& s, Element& e, double f0, double f1) const 
                 s.sl += rho * (std::sin(al) - std::sin(a1));
                 al = a1;
             }
-            s.t += d / vp; s.y += s.uy / g * d / vp;
+            s.t += d / vp; s.y += s.uy / gd * d / vp;
             s.ux = up * std::sin(al); s.us = up * std::cos(al);
             return true;
         }
@@ -359,8 +360,9 @@ bool BeamLine::through(LineParticle& s, Element& e, double f0, double f1) const 
             xf = Cx + rho * std::cos(a1); sf = Cs - rho * std::sin(a1);
             tt = rho * (al - a1) / vp;
         }
-        s.t += tt; s.y += s.uy / g * tt;
+        s.t += tt; s.y += s.uy / gd * tt;
         if (!straight) s.uy -= up * std::tan((e.bout - a1) * sg) / std::abs(rho) * s.y;
+        gd = std::sqrt(1 + up * up + s.uy * s.uy); vp = up / gd;
         // into the frame of the reference orbit at the exit, and along a straight line to its plane
         const double rx = xf - e.Px, rs = sf - e.Ps;
         const double ca = std::cos(e.ae), sa = std::sin(e.ae);
@@ -370,7 +372,7 @@ bool BeamLine::through(LineParticle& s, Element& e, double f0, double f1) const 
         if (!(c2 > 0)) return false;
         const double l = -s1 / c2;
         x1 += l * std::sin(a2);
-        s.t += l / vp; s.y += s.uy / g * l / vp;
+        s.t += l / vp; s.y += s.uy / gd * l / vp;
         s.x = x1; s.sl = 0;
         s.ux = up * std::sin(a2); s.us = up * c2;
         return true;

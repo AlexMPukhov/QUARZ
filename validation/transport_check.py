@@ -209,11 +209,25 @@ def dogleg(out, d, name):
         geo = 2 * RHO * (TH - np.sin(TH)) + LD * (1 - np.cos(TH))
         print("  reference pion: delay %.9f m, analytic %.9f m (geometry %.9f m = offset %.5f m x angle x %.5f, velocity %.9f m)"
               % (delay[0], ana, geo, xref / KP, geo / (xref / KP * TH), ana - geo))
-        # delay against momentum: the geometric part goes as 1/p^2 for small angles
-        pp = np.hypot(np.hypot(src[:, 2], src[:, 3]), src[:, 4]) / src[0, 4]
-        s = np.abs(src[:, 2]) + np.abs(src[:, 3]) < 1e9
-        fit = np.polyfit(np.log(pp[s]), np.log(delay[s] - (ana - geo) / pp[s]**0), 1)
-        print("  delay ~ p^%.2f over +-10 %% of momentum (1/p^2 for small bends; offsets and angles of the source included)" % fit[0])
+
+
+def mono(out, d):
+    """on-axis pions of 5.58 GeV/c +- 5 % through the dogleg: delay against the closed formula of the slab geometry"""
+    src = np.loadtxt(os.path.join(d, "slit.txt"))
+    q, m = SPEC["pim"]
+    b = read_beam(os.path.join(out, "beam_mo_000000.bin"))
+    u = src[:, 4]; r = u / (P0 / (m * ME))
+    rho = RHO * r                                    # radius of each particle
+    thp = np.arcsin(RHO * np.sin(TH) / rho)          # its angle behind the first slab
+    path = 2 * rho * thp + LD * np.cos(TH) / np.cos(thp) + L3
+    zend = 2 * RHO * np.sin(TH) + LD * np.cos(TH) + L3
+    geo = path - zend
+    ana = path * np.hypot(1, u) / u - zend
+    delay = (src[:, 5] - b["xi"]) / KP
+    s = np.argsort(r)
+    ex = np.polyfit(np.log(r), np.log(geo), 1)[0]
+    print("  delay against momentum (+-5 %%): max error against the closed formula %.1e m; geometric part %.5f m at -5 %%, %.5f m at "
+          "+5 %% of momentum: ~ p^%.3f (1/p^2 for small bends)" % (np.abs(delay - ana).max(), geo[s[0]], geo[s[-1]], ex))
 
 
 def slit(out, d):
@@ -312,6 +326,7 @@ if __name__ == "__main__":
     elif a[1] == "make": make(a[2])
     elif a[1] == "dogleg": dogleg(a[2], a[3], a[4])
     elif a[1] == "slit": slit(a[2], a[3])
+    elif a[1] == "mono": mono(a[2], a[3])
     elif a[1] == "triplet": triplet(a[2], a[3], a[4])
     elif a[1] == "bend": bend(a[2], a[3])
     elif a[1] == "decay": decay(a[2], a[3])

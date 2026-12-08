@@ -44,6 +44,7 @@ beam pim { species = pion-; profile = file; file = out_tr_src/pim.txt; line = do
 beam pip { species = pion+; profile = file; file = out_tr_src/pip.txt; line = dogp; decay = 0; passive = 1; scattering = 0 }
 beam kam { species = kaon-; profile = file; file = out_tr_src/kam.txt; line = dog;  decay = 0; passive = 1; scattering = 0 }
 beam sl  { species = pion-; profile = file; file = out_tr_src/slit.txt; line = dogs; decay = 0; passive = 1; scattering = 0 }
+beam mo  { species = pion-; profile = file; file = out_tr_src/slit.txt; line = dog;  decay = 0; passive = 1; scattering = 0 }
 beam e   { species = electron; profile = file; file = out_tr_src/tri_e.txt; line = tri; passive = 1; scattering = 0 }
 beam p   { species = positron; profile = file; file = out_tr_src/tri_p.txt; line = tri; passive = 1; scattering = 0 }
 beam bd  { species = pion-; profile = file; file = out_tr_src/bd.txt; line = bl; decay = 0; passive = 1; scattering = 0 }
