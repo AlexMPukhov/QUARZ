@@ -507,3 +507,39 @@ out_opmd_nat vs out_opmd_p2n: iterations [0, 2, 4], max rel diff 0.00e+00
   bit-identical (axis dumps): OK;  round-off, within 1e-12 of the maximum (fields): OK;  within 1e-10 (beamlog): OK
  2 ranks vs serial, steps along z:
   bit-identical (axis dumps): OK;  round-off, within 1e-12 of the maximum (fields): OK;  within 1e-10 (beamlog): OK
+== 33. beam transport outside the plasma: magnetic elements on the axis, z_start, transport lines ==
+ (a) cold bunch (gamma = 1000) through one element on the axis, rms sizes at 0.25 m against x'' = -K(z) x:
+  quadrupole 100 T/m, 5 cm: x(end) / x(0) = 0.38374, y = 1.64531; linear optics 0.38374, 1.64531
+  plasma lens 100 T/m, 5 cm: x(end) / x(0) = 0.38374, y = 0.38374; linear optics 0.38374, 0.38374
+  solenoid 5 T, 10 cm, 1 cm fringes: r(end) / r(0) = 0.96466, linear optics 0.96466
+ (b) <beam>.z_start: the beam joins the run at the first step plane at or behind z_start
+  beam with z_start = 120 (step 4): at z = 400 against straight lines from z_start: max error 6.2e-14 c/omega_p (path 280)
+  beam with z_start = 130.5 (step 4): at z = 400 against straight lines from z_start: max error 6.0e-14 c/omega_p (path 269.5)
+  the quadrupole of (a), 5 cm further, on a beam with z_start = 5 cm (sizes at 0.30 m):
+  quadrupole 100 T/m, 5 cm: x(end) / x(0) = 0.38374, y = 1.64531; linear optics 0.38374, 1.64531
+ (c) line with a dogleg (two dipoles, faces normal to z) against the Lorentz force integrated in the laboratory frame:
+  pim through the dogleg (radius 5 m, 0.1 rad, leg 2 m): 400 particles, positions and delays against the lab-frame integration: max error 5.4e-10 c/omega_p, momenta 4.6e-14 (relative); delays 0.00984 ... 0.01712 m
+  reference pion: delay 0.012908569 m, analytic 0.012908569 m (geometry 0.011657503 m = offset 0.24963 m x angle x 0.46700, velocity 0.001251066 m)
+  pip through the dogleg (radius 5 m, 0.1 rad, leg 2 m): 400 particles, positions and delays against the lab-frame integration: max error 4.7e-10 c/omega_p, momenta 3.8e-14 (relative); delays 0.00968 ... 0.01688 m
+  kam through the dogleg (radius 5 m, 0.1 rad, leg 2 m): 400 particles, positions and delays against the lab-frame integration: max error 3.8e-10 c/omega_p, momenta 3.0e-14 (relative); delays 0.02187 ... 0.03477 m
+  delay against momentum (+-5 %): max error against the closed formula 2.4e-15 m; geometric part 0.01293 m at -5 %, 0.01057 m at +5 % of momentum: ~ p^-2.014 (1/p^2 for small bends)
+  slit of +-6 mm behind the dogleg: 9384 of 20000 pass, lab-frame integration 9384; dispersion there -0.2522 m (momentum band passed +-2.379 %)
+ (d) quadrupole triplet and rectangular dipole in a line:
+  triplet (60 T/m, 1 GeV/c +- 2 %), electrons: positions against the thick-lens matrices 1.1e-06, angles 1.1e-06 (relative to the largest)
+  triplet (60 T/m, 1 GeV/c +- 2 %), positrons (planes exchanged): positions against the thick-lens matrices 1.0e-06, angles 1.5e-06 (relative to the largest)
+  rectangular dipole (5 m, 0.2 rad) across the bend plane against edge lens - drift - edge lens: y 6.6e-09, y' 7.1e-08 (relative; the drift taken along the arc, error of order y'^2)
+    in the bend plane: x of the on-axis reference 5.5e-12 c/omega_p, x' 2.8e-17
+ (e) decay in flight in a line, the muons arrive in the daughter beam:
+  pions of 5.58 GeV/c over a drift of 30 m: 181983 of 200000 arrive (0.90992, exp(-L / (u c tau)) = 0.90833, 3 sigma = 0.00194), 18017 muons arrive (sum 200000)
+  muon energy / pion energy: mean 0.7855 (two-body: 0.7865), range 0.5732 ... 0.9999 (0.5731 ... 1)
+  delay of the pions by their velocity: 176.567973 c/omega_p, L (1/beta - 1) = 176.568141
+ (f) restart before the beam has entered (expected: bit-identical):
+  13 output files of the restarted run vs the uninterrupted run: max rel. difference 0.00e+00  OK
+   restart inside the quadrupole (expected: bit-identical):
+  13 output files of the restarted run vs the uninterrupted run: max rel. difference 0.00e+00  OK
+   z_start and quadrupole, 2 ranks vs serial (expected: particles bit-identical):
+  bit-identical (axis dumps): OK;  round-off, within 1e-12 of the maximum (fields): OK;  within 1e-06 (beamlog): OK
+   z_start and quadrupole, 3 ranks vs serial (expected: particles bit-identical):
+  bit-identical (axis dumps): OK;  round-off, within 1e-12 of the maximum (fields): OK;  within 1e-06 (beamlog): OK
+   lines, 3 ranks vs serial (expected: particles bit-identical):
+  bit-identical (dumps): OK;  within 1e-06 (beamlog): OK

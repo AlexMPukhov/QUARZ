@@ -2060,6 +2060,7 @@ planes), thick-lens matrices, closed formulas.
 | delay of the pions by their velocity over 30 m | 176.567973 c/ω_p; L (1/β − 1) = 176.568141 |
 | restart before the late beam has entered, and inside the quadrupole | bit-identical (13 output files) |
 | `z_start` and quadrupole, 2 and 3 ranks vs serial; lines, 3 ranks vs serial | particles and axis bit-identical, fields to round-off |
+| elements on the axis and `z_start` on an RTX 5090 (CUDA build) | the same numbers: 0.38374, 1.64531; 0.38374; 0.96466; 6.0·10⁻¹⁴ |
 
 **MPI vs serial** (`validation/cmp_runs.py` compares every output file; serial runs with
 `beams.xi_shape = ngp`, one OpenMP thread per rank, 2 cores; P = 3, 4 oversubscribed):
