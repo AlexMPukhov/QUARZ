@@ -44,9 +44,12 @@ def rk4(f, y, h, n):
 
 
 def axis(out, kind):
-    b = read_beamlog(os.path.join(out, "beams.txt"))["b"]
-    z = b["t"] / KP
-    zend = z[-1]
+    # rms sizes from the particle dumps (the sizes of beams.txt are those of the rings with modes = 0)
+    a = read_beam(os.path.join(out, "beam_b_000000.bin"))
+    fb, n = last_dump(out, "b")
+    e = read_beam(fb)
+    zend = n * 0.25e-3
+    b = {"sigma_x": [a["x"].std(), e["x"].std()], "sigma_y": [a["y"].std(), e["y"].std()]}
     Br = brho(ME * np.sqrt(1000.0**2 - 1))
 
     def K(zz, plane):

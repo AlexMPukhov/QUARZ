@@ -222,16 +222,10 @@ BeamLine::BeamLine(const Config& cfg, const std::string& name, double q, double 
             }
         } else if (kind == "slit") {
             e.kind = Slit;
-            const auto xs = cfg.get_list(n + ".x"), ys = cfg.get_list(n + ".y");
-            if (xs.empty() && ys.empty()) throw std::runtime_error("slit '" + n + "': give " + n + ".x = lo hi and / or " + n + ".y = lo hi");
-            if (!xs.empty()) {
-                if (xs.size() != 2) throw std::runtime_error(n + ".x: give the two edges, lo hi");
-                e.xlo = cfg.number(xs[0], n + ".x"); e.xhi = cfg.number(xs[1], n + ".x");
-            }
-            if (!ys.empty()) {
-                if (ys.size() != 2) throw std::runtime_error(n + ".y: give the two edges, lo hi");
-                e.ylo = cfg.number(ys[0], n + ".y"); e.yhi = cfg.number(ys[1], n + ".y");
-            }
+            const bool hx = cfg.has(n + ".x_min") || cfg.has(n + ".x_max"), hy = cfg.has(n + ".y_min") || cfg.has(n + ".y_max");
+            if (!hx && !hy) throw std::runtime_error("slit '" + n + "': give " + n + ".x_min, .x_max and / or .y_min, .y_max");
+            e.xlo = cfg.get_double(n + ".x_min", -1e300); e.xhi = cfg.get_double(n + ".x_max", 1e300);
+            e.ylo = cfg.get_double(n + ".y_min", -1e300); e.yhi = cfg.get_double(n + ".y_max", 1e300);
             if (!(e.xlo < e.xhi) || !(e.ylo < e.yhi)) throw std::runtime_error("slit '" + n + "': need lo < hi");
         } else {   // aperture
             e.kind = Aperture;

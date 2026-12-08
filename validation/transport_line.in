@@ -20,7 +20,7 @@ dipole D1 { length = 0.5 m; angle = 0.1;  e1 = 0;   e2 = 0.1 }
 dipole D2 { length = 0.5 m; angle = -0.1; e1 = 0.1; e2 = 0 }
 drift leg { length = 2 m }
 drift d3  { length = 1 m }
-slit S1   { x = -6 mm 6 mm }
+slit S1   { x_min = -6 mm; x_max = 6 mm }
 line dog  { species = pion-; momentum = 5.58 GeV/c; elements = D1 leg D2 d3;    axis_length = 3.988342497024333 m }
 line dogp { species = pion+; momentum = 5.58 GeV/c; elements = D1 leg D2 d3;    axis_length = 3.988342497024333 m }
 line dogs { species = pion-; momentum = 5.58 GeV/c; elements = D1 leg D2 S1 d3; axis_length = 3.988342497024333 m }
