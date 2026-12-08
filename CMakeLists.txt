@@ -52,6 +52,7 @@ add_library(quarz_core
   src/Parser.cpp
   src/PlasmaSpecies.cpp
   src/Beam.cpp
+  src/BeamLine.cpp
   src/Simulation.cpp
   src/SimulationIO.cpp
   src/Parallel.cpp

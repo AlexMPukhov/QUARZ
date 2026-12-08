@@ -205,6 +205,14 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
         const int d = decay_beam_[i];
         if (d >= 0 && decay_beam_[d] >= 0 && beams_[d]->decay_model() == 2) beams_[i]->set_granddaughter(beams_[d]->product_u());
     }
+    // a beam that enters later (z_start) or through a line: its products wait with it; the products born in the line
+    // join the daughter beam
+    for (size_t i = 0; i < beams_.size(); ++i) {
+        const int d = decay_beam_[i];
+        if (d < 0) continue;
+        beams_[d]->set_z_active(beams_[i]->z_active());
+        beams_[d]->adopt(beams_[i]->take_line_born());
+    }
     outbox_.resize(beams_.size());
 
     const int M = grid_->N + 1;
@@ -261,6 +269,11 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
         for (int i : ion_sp_) std::cout << "Species '" << species_[i]->name() << "'" << species_[i]->ion_info().description() << "\n";
         for (const auto& s : species_)
             if (s->declustering()) std::cout << s->decl_description(box_.dxi) << "\n";
+        {
+            const auto el = read_box_elements(cfg);
+            if (!el.empty()) std::cout << "Static magnetic elements on the axis (they act on the beams only):
+" << describe_box_elements(el);
+        }
         std::cout << "Neutralising immobile background: " << (neutralize_ ? "yes" : "no") << "\n";
         if (smooth_a_ > 0) {
             std::cout << "Radial smoothing of the plasma sources: a = " << smooth_a_ << "\n";
@@ -269,6 +282,8 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
             std::cout << "Beam '" << beams_[b]->name() << "': " << nglobal[b] << " macro-particles"
                       << (beams_[b]->rigid() ? " (rigid)" : "") << "\n";
             if (!beams_[b]->analytic()) std::cout << "  " << beams_[b]->particle_description() << "\n";
+            std::cout << beams_[b]->transport_description();
+            { const std::string lr = beams_[b]->line_report(); if (!lr.empty()) std::cout << "  " << lr; }
             if (beams_[b]->scattering()) std::cout << "  " << beams_[b]->scattering_description() << "\n";
         }
         std::filesystem::create_directories(outdir_);
@@ -688,7 +703,7 @@ void Simulation::step_fields(const std::vector<double>& msg, size_t& off) {
     if (laser_) laser_->begin_step();
     // ---- beams -> (local xi, r) arrays
     Kokkos::deep_copy(bsrc, 0.0);
-    for (const auto& b : beams_) b->deposit(bsrc);
+    for (const auto& b : beams_) { b->set_now(t_); b->deposit(bsrc); }
     if (imp_.extent(0) > 0) {
         Kokkos::deep_copy(imp_, 0.0);
         for (const auto& b : beams_) b->deposit_impact(imp_);
@@ -1527,6 +1542,7 @@ void Simulation::run() {
             std::vector<std::vector<double>> born(beams_.size());   // decay products of this step, per daughter beam
             std::vector<std::array<double, 6>> sec(beams_.size(), std::array<double, 6>{});   // decays of daughters in their birth step
             for (size_t b = 0; b < beams_.size(); ++b) {
+                beams_[b]->set_now(t_);
                 beams_[b]->push(fld, dkick, ddrift, laser_ ? laser_->ponderomotive() : View3D(), diag, n);
                 if (decay_beam_[b] >= 0) {
                     const int db = decay_beam_[b];

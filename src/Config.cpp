@@ -55,6 +55,7 @@ Config::Config(const std::string& filename) {
     std::vector<int> opened;                               // their lines
     std::map<std::string, int> where;                      // key -> line
     std::vector<std::pair<std::string, std::string>> named;   // (list key, name) of the named blocks, in order
+    std::map<std::string, int> nelem;                      // unnamed beam-line element blocks per kind
     const auto err = [&](const std::string& m) {
         throw std::runtime_error("Config: " + filename + ":" + std::to_string(lineno) + ": " + m);
     };
@@ -78,6 +79,28 @@ Config::Config(const std::string& filename) {
                     std::vector<std::string> w;
                     for (std::string t; hs >> t;) w.push_back(t);
                     const std::string outer = prefix.empty() ? std::string() : prefix.back();
+                    // beam-line elements and lines (BeamLine.hpp): "quadrupole {" (several blocks of a kind are
+                    // allowed, as in GEM-PIC-RZ: the 2nd is named quadrupole#2, ...) or "quadrupole <name> {"
+                    static const char* const kinds[] = {"quadrupole", "plasma_lens", "solenoid", "dipole", "drift",
+                                                        "slit", "aperture"};
+                    bool element = false;
+                    if (outer.empty() && !w.empty())
+                        for (const char* k : kinds) element = element || w[0] == k;
+                    if (element && w.size() <= 2) {
+                        std::string nm;
+                        if (w.size() == 2) nm = w[1];
+                        else {
+                            const int c = ++nelem[w[0]];
+                            nm = c == 1 ? w[0] : w[0] + "#" + std::to_string(c);
+                        }
+                        if (kv_.count(nm + ".element")) err("the element name '" + nm + "' is used twice");
+                        named.emplace_back("elements", nm);
+                        kv_[nm + ".element"] = w[0];
+                        prefix.push_back(nm + ".");
+                    } else if (w.size() == 2 && outer.empty() && w[0] == "line") {
+                        named.emplace_back("lines", w[1]);
+                        prefix.push_back(w[1] + ".");
+                    } else
                     if (w.size() == 1) prefix.push_back(outer + w[0] + ".");
                     else if (w.size() == 2 && outer.empty() && (w[0] == "bunch" || w[0] == "beam")) {
                         named.emplace_back("beams", w[1]);
@@ -90,7 +113,8 @@ Config::Config(const std::string& filename) {
                         prefix.push_back("diag." + w[1] + ".");
                     } else
                         err("block header '" + trim(s.substr(0, br)) + " {': expected '<name> {' or, at the top level, "
-                            "'bunch <name> {', 'species <name> {', 'diag <name> {'");
+                            "'bunch <name> {', 'species <name> {', 'diag <name> {', 'line <name> {', or a beam-line "
+                            "element 'quadrupole|plasma_lens|solenoid|dipole|drift|slit|aperture [<name>] {'");
                     opened.push_back(lineno);
                     s = trim(s.substr(br + 1));
                     continue;

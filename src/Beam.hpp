@@ -4,11 +4,14 @@
 // (xi, r) grid.  They deposit rho - J_z, J_z, J+ and rho in azimuthal modes.
 #pragma once
 
+#include "BeamLine.hpp"
 #include "FieldStore.hpp"
 #include "Parser.hpp"
 #include "RadialGrid.hpp"
 
 #include <array>
+#include <cmath>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -147,6 +150,20 @@ public:
     const std::string& name() const { return name_; }
     bool rigid() const { return rigid_; }
     bool analytic() const { return analytic_; }
+    // ---- transport outside the plasma (BeamLine.hpp)
+    // slow variable of the step (time, or the plane z = s): set before deposit and push
+    void set_now(Real s) { now_ = s; }
+    // <beam>.z_start: the beam enters the box when the run reaches that plane (time); before, it is not deposited
+    // and not pushed
+    bool active() const { return now_ >= zact_ - 1e-9 * (std::abs(zact_) > 1 ? std::abs(zact_) : 1.0); }
+    double z_active() const { return zact_; }
+    void set_z_active(double z) { zact_ = z; }
+    // decay products born in the line of this beam (7 doubles each, momenta in units of the daughter mass), local
+    std::vector<double> take_line_born() { std::vector<double> o; o.swap(line_born_); return o; }
+    // particles given at the start (7 doubles each) join an initially empty beam
+    void adopt(const std::vector<double>& p7);
+    std::string transport_description() const;
+    std::string line_report() const { return line_ ? line_->report(name_) : std::string(); }
     int  num_particles() const { return Np_; }
     int  ncomp() const { return nc_; }              // packed doubles per particle (7, 10 with spin)
     bool spin() const { return spin_; }
@@ -230,6 +247,18 @@ private:
     Real anom_ = 0;                 // anomalous magnetic moment a = (g - 2)/2
     double s0_[3] = {0, 0, 1};      // initial spin direction
     int nc_ = 7;                    // doubles per packed particle: 7, or 10 with spin
+    // transport: line of the beam, entry plane, static elements on the axis
+    std::unique_ptr<BeamLine> line_;
+    double zstart_ = -1e300, zact_ = -1e300, zdrift_ = 0;   // entry plane, the step plane at or behind it, their distance
+    Real now_ = 0;
+    std::vector<double> line_born_;
+    View2D ext_;                    // elements on the axis: (kind, z0, z1, strength, radius^2, ramp)
+    int next_ = 0;
+    std::string ext_text_;
+    // a particle as generated or read (x y p_x p_y p_z xi w, internal xi) passes its line and the drift to the entry
+    // step; false: it does not join the beam (lost in the line, or a decay product: kept in line_born_)
+    bool stage_in(double* p);
+    bool staged() const { return line_ || zdrift_ != 0; }
     std::vector<View1D*> comps();
     std::vector<const View1D*> comps() const;
 };

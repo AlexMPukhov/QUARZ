@@ -30,6 +30,8 @@ inline const NamedParticle* named_particles(int& n) {
         {"muon+", "mu+", "antimuon", +1, 105.6583755, 2.1969811e-6},
         {"pion-", "pi-", "", -1, 139.57039, 2.6033e-8},
         {"pion+", "pi+", "", +1, 139.57039, 2.6033e-8},
+        {"kaon-", "K-", "", -1, 493.677, 1.2380e-8},
+        {"kaon+", "K+", "", +1, 493.677, 1.2380e-8},
     };
     n = static_cast<int>(sizeof(table) / sizeof(table[0]));
     return table;

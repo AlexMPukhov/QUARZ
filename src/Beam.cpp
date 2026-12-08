@@ -234,12 +234,56 @@ Beam::Beam(const Config& cfg, const std::string& name, const RadialGrid& grid, c
     // ---- slow variable of the run: the time t (snapshots of the box) or z (planes z = s; see Simulation)
     zstep_ = time_variable_is_z(cfg);
     vz_min_ = cfg.get_double("time.vz_min", 1e-3);
+    // ---- static magnetic elements on the axis of the run (quadrupole, plasma_lens, solenoid; BeamLine.hpp)
+    {
+        const auto el = read_box_elements(cfg);
+        next_ = static_cast<int>(el.size());
+        if (next_ > 0) {
+            ext_ = View2D(name + ".ext", next_, 6);
+            auto h = Kokkos::create_mirror_view(ext_);
+            for (int i = 0; i < next_; ++i) {
+                h(i, 0) = el[i].kind; h(i, 1) = el[i].z0; h(i, 2) = el[i].z1;
+                h(i, 3) = el[i].g; h(i, 4) = el[i].R2; h(i, 5) = el[i].ramp;
+            }
+            Kokkos::deep_copy(ext_, h);
+            ext_text_ = describe_box_elements(el);
+        }
+    }
     if (qm) {   // empty beam, filled by add_new
         std::vector<double> none;
         set_particles(none);
         np_global_ = 0;
         gref_ = 0; xiref_ = 0;
         return;
+    }
+    // ---- <beam>.z_start: the plane (time) at which the beam enters the box. With a fixed step the particles are
+    // moved on straight lines from z_start to the first step plane at or behind it, where the beam joins the run.
+    if (cfg.has(name + ".z_start")) {
+        zstart_ = cfg.get_double(name + ".z_start");
+        const double t0 = cfg.get_double("time.start", 0.0), dt = cfg.get_double("time.dt", 0.0);
+        if (zstart_ > t0) {
+            zact_ = zstart_;
+            if (!cfg.get_bool("time.adaptive", false) && dt > 0) {
+                zact_ = t0 + std::ceil((zstart_ - t0) / dt - 1e-9) * dt;
+                zdrift_ = zact_ - zstart_;
+                if (zdrift_ < 1e-9 * dt) zdrift_ = 0;
+            }
+        }
+    }
+    // ---- <beam>.line: the beam is given at the source plane of a transport line and passes it before it is loaded
+    if (cfg.has(name + ".line")) {
+        if (spin_) throw std::runtime_error(name + ".line: the spin is not followed through a line (no " + name + ".spin)");
+        line_ = std::make_unique<BeamLine>(cfg, cfg.get_string(name + ".line"), q_, m_);
+        int dmodel = 0;
+        double dtau = 1;
+        const double n0 = cfg.get_double("units.n0_cm3", 0.0);
+        if (products_ && dtau_s_ > 0 && n0 > 0) {   // decay of the product on the rest of the line
+            std::string d = cfg.get_string(dname_ + ".decay", "1");
+            std::transform(d.begin(), d.end(), d.begin(), ::tolower);
+            dmodel = (d == "0" || d == "false" || d == "no" || d == "off") ? 0 : (d == "weight" ? 2 : 1);
+            dtau = dtau_s_ * 5.64146e4 * std::sqrt(n0);
+        }
+        line_->set_decay(decay_, tau_, decay_seed_, pmodel_, dm_, du_, dg_, dmodel, dtau);
     }
     const std::string prof = cfg.get_string(name + ".profile", "gaussian");
     analytic_ = cfg.get_bool(name + ".analytic", false);
@@ -636,11 +680,12 @@ void Beam::init_gaussian(const Config& cfg) {
             const int lr = l % nrot;
             const double sgn = (l >= nrot) ? -1.0 : 1.0;   // mirrored copies: y -> -y
             const double ph = 2 * PI * lr / nrot, cp = std::cos(ph), sp = std::sin(ph);
-            const double q[7] = {cp * x - sp * y + cx0 + cxs * (xi - xi0), sgn * (sp * x + cp * y) + cy0 + cys * (xi - xi0),
+            double q[7] = {cp * x - sp * y + cx0 + cxs * (xi - xi0), sgn * (sp * x + cp * y) + cy0 + cys * (xi - xi0),
                                  cp * tpx - sp * tpy + gam * xp0, sgn * (sp * tpx + cp * tpy) + gam * yp0,
                                  std::sqrt(pz2), xi, wmac};
+            if (staged() && !stage_in(q)) continue;
             accumulate(acc, q);
-            if (keep) local.insert(local.end(), q, q + 7);
+            if (staged() ? local_xi(q[5]) : keep) local.insert(local.end(), q, q + 7);
         }
     }
     finish_init(local, acc);
@@ -685,8 +730,11 @@ void Beam::adopt_local(const std::vector<double>& all) {
     RefAcc acc;
     std::vector<double> local;
     for (size_t i = 0; i < all.size(); i += 7) {
-        accumulate(acc, &all[i]);
-        if (local_xi(all[i + 5])) local.insert(local.end(), all.begin() + i, all.begin() + i + 7);
+        double q[7];
+        std::copy(all.begin() + i, all.begin() + i + 7, q);
+        if (staged() && !stage_in(q)) continue;
+        accumulate(acc, q);
+        if (local_xi(q[5])) local.insert(local.end(), q, q + 7);
     }
     finish_init(local, acc);
 }
@@ -712,6 +760,7 @@ void Beam::init_file(const std::string& filename, const std::string& format, siz
         double a[7];
         if (!(ss >> a[0] >> a[1] >> a[2] >> a[3] >> a[4] >> a[5] >> a[6])) continue;
         a[5] = xi_from_user(a[5]);
+        if (staged() && !stage_in(a)) continue;
         accumulate(acc, a);
         if (local_xi(a[5])) local.insert(local.end(), a, a + 7);
     }
@@ -764,6 +813,7 @@ void Beam::init_dump(const std::string& filename, size_t block) {
         for (size_t i = 0; i < m; ++i) {
             double* p = &buf[nf * i];
             p[5] = xi_from_user(p[5]);
+            if (staged() && !stage_in(p)) continue;
             accumulate(acc, p);
             if (local_xi(p[5])) local.insert(local.end(), p, p + (keep ? 10 : 7));
         }
@@ -788,6 +838,7 @@ void Beam::init_openpmd(const Config& cfg) {
         for (size_t i = 0; i < m; ++i) {
             double* q = rows + static_cast<size_t>(ncol) * i;
             q[5] = xi_from_user(q[5]);
+            if (staged() && !stage_in(q)) continue;
             accumulate(acc, q);
             if (local_xi(q[5])) local.insert(local.end(), q, q + ncol);
         }
@@ -800,7 +851,7 @@ void Beam::init_openpmd(const Config& cfg) {
 }
 
 void Beam::deposit(const View3D& src) const {
-    if (passive_) return;
+    if (passive_ || !active()) return;
     if (analytic_ && parsed_) { deposit_analytic_parsed(src); return; }
     if (analytic_) { deposit_analytic(src); return; }
     const GridD g = grid_.d;
@@ -880,7 +931,7 @@ KOKKOS_INLINE_FUNCTION void delta_kin(Real M, Real qs, Real gam, Real u2, Real& 
 } // namespace
 
 void Beam::deposit_impact(const View3D& imp) const {
-    if (passive_) return;
+    if (passive_ || !active()) return;
     const GridD g = grid_.d;
     const Real z2 = q_ * q_;
     const bool dl = imp.extent(2) > 3;   // delta-electron sums
@@ -985,7 +1036,7 @@ void Beam::deposit_impact(const View3D& imp) const {
 }
 
 void Beam::push(const View3D& fld, Real dt_kick, Real dt_drift, const View3D& pond, const View3D& diag, int step) {
-    if (rigid_) return;
+    if (rigid_ || !active()) return;
     // leapfrog start-up: momenta are given at t, the scheme needs them at t - dt_kick/2
     if (!started_) { advance(fld, -0.5 * dt_kick, -0.5 * dt_kick, false, pond); started_ = true; }
     advance(fld, dt_kick, dt_drift, true, pond, diag, step);
@@ -1024,7 +1075,7 @@ std::string Beam::particle_description() const {
 }
 
 double Beam::min_gamma_eff(double gthr) const {
-    if (!adaptive_dt()) return std::numeric_limits<double>::infinity();
+    if (!adaptive_dt() || !active()) return std::numeric_limits<double>::infinity();
     auto px = px_; auto py = py_; auto pz = pz_; auto w = w_;
     const Real thr = gthr;
     Real g = std::numeric_limits<Real>::max();
@@ -1076,6 +1127,9 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
     const int decay = move ? decay_ : 0;
     const bool zstep = zstep_;
     const Real vzmin = vz_min_;
+    const int next = next_;
+    auto ext = ext_;
+    const Real now = now_;
     const Real itau = decay_ ? Real(1) / tau_ : Real(0);
     const uint64_t dkey = ion_mix(decay_seed_ ^ ion_mix(static_cast<uint64_t>(step) + 0x3c6ef372ULL));
     const bool spin = spin_;
@@ -1129,6 +1183,20 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
             eval_vector(Real(0), Real(0), bil(F_BP1R), bil(F_BP1I), Real(0), Real(0), c, sn, false, Bx, By);
             Ez = bil(F_EZ0);
             Bz = bil(F_BZ0);
+        }
+        if (next > 0) {
+            // static elements on the axis: their field averaged over the z-interval of this kick (BeamLine.hpp).
+            // The momenta go from the plane (time) of the last kick to that of the next one, half a step ahead.
+            const Real ux0 = px(i), uy0 = py(i), uz0 = pz(i);
+            const Real bz0 = zstep ? Real(1) : uz0 / Kokkos::sqrt(Real(1) + ux0 * ux0 + uy0 * uy0 + uz0 * uz0);
+            const Real zc = zstep ? now : now - xi(i);
+            Real za, zb;
+            if (move) { zb = zc + Real(0.5) * dt * bz0; za = zb - dt_kick * bz0; }
+            else { za = zc + dt_kick * bz0; zb = zc; }
+            if (za > zb) { const Real sw = za; za = zb; zb = sw; }
+            for (int e = 0; e < next; ++e)
+                ext_field(static_cast<int>(ext(e, 0)), ext(e, 1), ext(e, 2), ext(e, 3), ext(e, 4), ext(e, 5), za, zb, X, Y,
+                          Bx, By, Bz);
         }
         const push::V3 E{Ex, Ey, Ez}, B{Bx, By, Bz};
         push::V3 u{px(i), py(i), pz(i)};
@@ -1716,6 +1784,58 @@ std::vector<double> Beam::extract_outgoing() {
     }
     set_particles(keep);
     return out;
+}
+
+// a particle as generated or read passes the line of the beam and the straight drift from z_start to the step plane
+// at which the beam joins the run (constructor). false: it does not join this beam.
+bool Beam::stage_in(double* p) {
+    int r = 1;
+    if (line_) {
+        r = line_->transport(p);
+        if (r == 0) return false;
+    }
+    if (zdrift_ != 0) {
+        const double g = std::sqrt(1 + p[2] * p[2] + p[3] * p[3] + p[4] * p[4]);
+        if (zstep_) {
+            if (!(p[4] > vz_min_ * g)) return false;
+            p[0] += p[2] / p[4] * zdrift_; p[1] += p[3] / p[4] * zdrift_;
+            p[5] += (g / p[4] - 1) * zdrift_;
+        } else {
+            p[0] += p[2] / g * zdrift_; p[1] += p[3] / g * zdrift_;
+            p[5] += (1 - p[4] / g) * zdrift_;
+        }
+    }
+    if (r == 2) {   // a decay product of the line: it joins the daughter beam (Simulation)
+        if (local_xi(p[5])) line_born_.insert(line_born_.end(), p, p + 7);
+        return false;
+    }
+    return true;
+}
+
+void Beam::adopt(const std::vector<double>& p7) {
+    const size_t n = p7.size() / 7;
+    if (n == 0) return;
+    if (!spin_) { append(p7.data(), n); return; }
+    std::vector<double> e(10 * n);
+    for (size_t i = 0; i < n; ++i) {
+        std::copy(p7.begin() + 7 * i, p7.begin() + 7 * i + 7, e.begin() + 10 * i);
+        e[10 * i + 7] = s0_[0]; e[10 * i + 8] = s0_[1]; e[10 * i + 9] = s0_[2];
+    }
+    append(e.data(), n);
+}
+
+std::string Beam::transport_description() const {
+    std::ostringstream o;
+    o << std::setprecision(10);
+    if (zstart_ > -1e299) {
+        o << "  enters the box at " << (zstep_ ? "z" : "t") << " = " << zstart_;
+        if (zact_ > -1e299 && zact_ != zstart_) o << " (joins the run at the step plane " << zact_ << ", moved there on straight lines)";
+        if (zact_ <= -1e299) o << " (before the start of the run: it is in the box from the start)";
+        o << "
+";
+    }
+    if (line_) o << "  " << line_->describe();
+    return o.str();
 }
 
 void Beam::append(const double* p, size_t n) {
