@@ -2205,6 +2205,9 @@ comparison, the blowout on the stretched grid, and the SMI run.
   smoothing of the plasma sources exist (§1).
 - Adaptive Δξ.
 - Beam macro-particle splitting.
+- Beam transport (§1): fringe fields of the magnets beyond the thin edge kick, collective forces and scattering in
+  matter inside a transport line, the spin in a line, decay products of kaons, and a second generation of decay
+  products inside a line. A dipole on the axis of the run (inside the box) is not axisymmetric and not available.
 - Transverse (r) decomposition: MPI splits only the ξ box. For a single
   time step (no pipelining possible) MPI therefore gives no speed-up.
 - Dynamic load balancing between MPI ranks (the slice blocks are equal and fixed).
