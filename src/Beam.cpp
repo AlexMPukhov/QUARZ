@@ -883,6 +883,7 @@ void Beam::deposit(const View3D& src) const {
         Real C[MAX_MODES + 2], S[MAX_MODES + 2];
         if (nm >= 1) harmonics(c, s, nm + 1, C, S);
         for (int a = 0; a < (ngp ? 1 : 2); ++a) {
+            const int kk = k + a - k0;          // local slice
             if (kk < 0 || kk >= nloc) continue;
             for (int b = 0; b < 2; ++b) {
                 const int jj = j + b;

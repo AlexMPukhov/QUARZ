@@ -1,13 +1,15 @@
 """Readers for QUARZ output files (optional helper; formats are documented in README.md).
 
 fields_NNNNNN.bin (version 3):
-    int32 version(=3), int32 M (radial nodes), int32 K (xi slices), int32 mode1, float64 t,
+    int32 version(=3), int32 M (radial nodes), int32 K (xi slices), int32 m_max, float64 t,
     float64 r[M], float64 xi[K], int32 ncomp, then ncomp x { char name[16], float64 data[K][M] }
     (xi = z - t, increasing: the head of the box is the last slice)
     Version 2 (QUARZ v1: xi = t - z, the head of the box first) is converted on reading: the slices are
     reversed and xi negated, so that both versions give the same arrays.
     mode 0 names: psi ez er eth br bth bz ne ni rhob
-    mode 1 names: <name>_c, <name>_s with  f(r, theta) = f0 + f_c cos(theta) + f_s sin(theta)
+    mode m >= 1: <name>_c, <name>_s (m = 1), <name>_c<m>, <name>_s<m> (m >= 2) with
+        f(r, theta) = f0 + sum_m [ f_cm cos(m theta) + f_sm sin(m theta) ]
+    (vectors: er, eth, br, bth are polar components; m_max = 0 or 1 is the flag mode1 of QUARZ <= 2.0)
 beam_<name>_NNNNNN.bin:
     header: char magic[8] = "QUARZDMP", int32 version (=1), int32 columns (7, or 10 with spin), int64 n;
     then n records of float64: x, y, p_x, p_y, p_z, xi, w (with spin: + s_x, s_y, s_z)
@@ -30,7 +32,7 @@ def read_fields(fn):
         r = np.fromfile(f, dtype=np.float64, count=M)
         xi = np.fromfile(f, dtype=np.float64, count=K)
         nc = np.fromfile(f, dtype=np.int32, count=1)[0]
-        out = {"t": t, "r": r, "xi": xi, "mode1": bool(m1)}
+        out = {"t": t, "r": r, "xi": xi, "mode1": bool(m1), "m_max": int(m1)}
         for _ in range(nc):
             name = f.read(16).split(b"\0")[0].decode()
             out[name] = np.fromfile(f, dtype=np.float64, count=M * K).reshape(K, M)
@@ -42,14 +44,36 @@ def read_fields(fn):
     return out
 
 
-def xz_plane(d, name):
-    """Field in the (xi, x) plane through the axis (theta = 0 for x > 0, theta = pi for x < 0).
-    Returns x (2M-1 points, -R..R) and array [K, 2M-1]."""
-    r = d["r"]
+def mode_name(name, m, sine=False):
+    """name of the cos (sine = False) or sin amplitude of mode m >= 1"""
+    return name + ("_s" if sine else "_c") + ("" if m == 1 else str(m))
+
+
+def mode_amplitudes(d, name):
+    """list of (cos, sin) amplitudes [K, M] for m = 0 .. m_max (m = 0: (f0, zeros))"""
     f0 = d[name]
-    fc = d.get(name + "_c", np.zeros_like(f0))
-    right = f0 + fc
-    left = f0 - fc
+    out = [(f0, np.zeros_like(f0))]
+    for m in range(1, d.get("m_max", 0) + 1):
+        out.append((d.get(mode_name(name, m), np.zeros_like(f0)), d.get(mode_name(name, m, True), np.zeros_like(f0))))
+    return out
+
+
+def at_angle(d, name, theta):
+    """f(xi, r, theta) = f0 + sum_m [f_cm cos(m theta) + f_sm sin(m theta)]  (array [K, M])"""
+    f = d[name].copy()
+    for m, (c, s) in enumerate(mode_amplitudes(d, name)):
+        if m > 0:
+            f += c * np.cos(m * theta) + s * np.sin(m * theta)
+    return f
+
+
+def xz_plane(d, name):
+    """Field in the (xi, x) plane through the axis (theta = 0 for x > 0, theta = pi for x < 0), all modes.
+    Returns x (2M-1 points, -R..R) and array [K, 2M-1].  Polar vector components (er, eth, ...) are taken as the
+    component along r of each half plane (e.g. er at theta = pi points to -x)."""
+    r = d["r"]
+    right = at_angle(d, name, 0.0)
+    left = at_angle(d, name, np.pi)
     x = np.concatenate([-r[:0:-1], r])
     return x, np.concatenate([left[:, :0:-1], right], axis=1)
 
