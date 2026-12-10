@@ -629,8 +629,7 @@ void Beam::init_gaussian(const Config& cfg) {
     // nsym copies cancel the sampling noise of the modes m that are not multiples of nsym: m = nsym keeps it
     if (nrot > 1 && nrot <= nm_ && bg_.k0 == 0)
         std::cout << "  WARNING (" << p << "): nsym = " << nrot << " <= m_max = " << nm_ << ": the mode m = " << nrot
-                  << " keeps the full sampling noise of the beam; use nsym > m_max
-";
+                  << " keeps the full sampling noise of the beam; use nsym > m_max\n";
     const unsigned long long seed = cfg.get_int(p + ".seed", 12345);
     // xi_cut_head: drop the particles ahead of it (xi_user > value, i.e. internal xi < -value)
     const double xcut = cfg.has(p + ".xi_cut_head") ? xi_from_user(cfg.get_double(p + ".xi_cut_head")) : -1e300;
