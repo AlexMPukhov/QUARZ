@@ -1109,6 +1109,16 @@ void Beam::add_new(const std::vector<double>& p7, const View3D& fld, Real dt_pre
     if (started_) advance(fld, -0.5 * dt_prev, -0.5 * dt_prev, false, pond, View3D(), 0, Np_ - static_cast<int>(n));
 }
 
+namespace {
+// planar: periodic wrap, mirror at the symmetry plane x = 0; true if the particle left the box (walls)
+KOKKOS_INLINE_FUNCTION bool planar_wrap(Real& xx, Real& ux, bool planar, bool xper, bool xsym, Real xlo, Real xhi) {
+    if (!planar) return false;
+    if (xper) { const Real L = xhi - xlo; if (xx >= xhi) xx -= L; else if (xx < xlo) xx += L; return false; }
+    if (xsym && xx < Real(0)) { xx = -xx; ux = -ux; }
+    return xx >= xhi || xx < xlo;
+}
+} // namespace
+
 void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const View3D& pond, const View3D& diag, int step, int i0) {
     const bool scat = sc_.on && move && diag.extent(0) > 0;
     const Scatter sc = sc_;
@@ -1149,12 +1159,6 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
     // planar: periodic wrap, mirror at the symmetry plane x = 0; true if the particle left the box (walls)
     const bool planar = g.planar, xper = g.periodic, xsym = g.planar && !g.periodic && g.R0 == Real(0);
     const Real xlo = g.R0, xhi = g.R;
-    auto planar_x = [=](Real& xx, Real& ux) -> bool {
-        if (!planar) return false;
-        if (xper) { const Real L = xhi - xlo; if (xx >= xhi) xx -= L; else if (xx < xlo) xx += L; return false; }
-        if (xsym && xx < Real(0)) { xx = -xx; ux = -ux; }
-        return xx >= xhi || xx < xlo;
-    };
     Kokkos::parallel_for("beam.push", Range(i0, Np_), KOKKOS_LAMBDA(int i) {
         if (w(i) == Real(0)) return;
         const Real X = x(i), Y = y(i);
@@ -1428,7 +1432,7 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
                         const Real omvzo = (Real(1) + uo.x * uo.x + uo.y * uo.y) / (go * (go + uo.z));
                         Real xd = X + u.x / gam * t1 + ud.x / gd * t2 + uo.x / go * t3;
                         const Real yd = Y + u.y / gam * t1 + ud.y / gd * t2 + uo.y / go * t3;
-                        const bool outd = planar_x(xd, uo.x);
+                        const bool outd = planar_wrap(xd, uo.x, planar, xper, xsym, xlo, xhi);
                         x(i) = xd; y(i) = yd;
                         px(i) = uo.x; py(i) = uo.y; pz(i) = uo.z;
                         xi(i) += omvz * t1 + omvzd * t2 + omvzo * t3;
@@ -1442,7 +1446,7 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
         }
         Real xn = X + u.x / gam * dtd;
         const Real yn = Y + u.y / gam * dtd;
-        const bool outp = planar_x(xn, u.x);
+        const bool outp = planar_wrap(xn, u.x, planar, xper, xsym, xlo, xhi);
         x(i) = xn; y(i) = yn;
         px(i) = u.x; py(i) = u.y; pz(i) = u.z;
         xi(i) += omvz * dtd;

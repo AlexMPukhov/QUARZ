@@ -65,7 +65,6 @@ public:
     // the same for L_n, any n >= 0 (n >= 1: finite volume, rows 0 and N Dirichlet; laser envelope with e^{i n theta})
     void ln_coefficients(int n, View1D& a, View1D& b, View1D& c) const;
 
-private:
     // boundary rows: lo / hi = 0 natural (the row of the operator; RZ axis, planar symmetry plane of an even field),
     // 1 Dirichlet (identity row, f = 0), 2 flux condition (wall value g); cyclic: periodic (aT, cT without the
     // corners a(0), c(N-1); aP, cP: the same with row 0 pinned for the singular problems)
@@ -77,12 +76,15 @@ private:
         View1D aT, cT, cP;
         Real a0 = 0, cN1 = 0;
     };
+    // the periodic solve of rows 0..N-1 (bw, dw prepared, row N an identity row); x(N) = x(0). Public: it holds
+    // KOKKOS_LAMBDAs (CUDA extended lambdas cannot live in private member functions)
+    void cyclic_solve(const Op& o, const View1D& bw, const View1D& dw, const View1D& x, bool singular) const;
+
+private:
     const Op& op(OpKind k) const;
     void build_planar();
     void finish_op(Op& o, const std::vector<Real>& a, const std::vector<Real>& b, const std::vector<Real>& c,
                    const std::string& tag) const;
-    // the periodic solve of rows 0..N-1 (bw, dw prepared, row N an identity row); x(N) = x(0)
-    void cyclic_solve(const Op& o, const View1D& bw, const View1D& dw, const View1D& x, bool singular) const;
 
     const RadialGrid& grid_;
     TridiagSolver tri_;
