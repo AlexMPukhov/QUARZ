@@ -625,9 +625,13 @@ void Simulation::solve_bplus(int /*k*/) {
     // right-hand sides in f.bprev
     MVector rb = f.bprev;
     const int niter = nm >= 1 ? picard_ : 1;
+    // device loops over the V+ modes run over a counter from 0: nvcc 13.0 dropped the bound of
+    // "for (int k = 1 - nm; k <= 1 + nm; ++k)" in device code (the loop ran past k = 1 + nm)
+    const int nk = 2 * nm + 1;
     for (int it = 0; it < niter; ++it) {
         Kokkos::parallel_for("bplus_rhs", Range(0, M), KOKKOS_LAMBDA(int j) {
-            for (int k = 1 - nm; k <= 1 + nm; ++k) {
+            for (int ik = 0; ik < nk; ++ik) {
+                const int k = 1 - nm + ik;
                 const int kr = vrow_re(k, Ms), ki = vrow_im(k, Ms);
                 // i G = (-G_i, G_r)
                 Real r = -g.c(ki, j), i = g.c(kr, j);
@@ -673,8 +677,10 @@ void Simulation::store_slice(int kl) {
     SliceSources s = src_;
     auto F = fld;
     auto D = diag;
+    const int nk = 2 * nm + 1;   // V+ modes q = 1 - nm .. 1 + nm (counter from 0: see solve_bplus)
     Kokkos::parallel_for("store", Range(0, M), KOKKOS_LAMBDA(int j) {
-        for (int q = 1 - nm; q <= 1 + nm; ++q) {
+        for (int iq = 0; iq < nk; ++iq) {
+            const int q = 1 - nm + iq;
             const int vr = vrow_re(q, Ms), vi = vrow_im(q, Ms);
             F(k, j, f_ep(q, 0)) = f.wp.c(vr, j) + f.bp.c(vi, j);
             F(k, j, f_ep(q, 1)) = f.wp.c(vi, j) - f.bp.c(vr, j);
