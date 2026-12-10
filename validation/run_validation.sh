@@ -1021,6 +1021,19 @@ sec33() {
         $QS modes.in output.dir=out_modes_u5 grid.m_max=5 > /dev/null
         python3 check_modes.py out_modes_u5 "uniform, analytic, M = 5" 0.5 37
     fi
+    # M = 3 with plasma particles: 3 MPI ranks vs serial, restart (serial and on 3 ranks) vs the uninterrupted run
+    if [ -n "$MPIRUN" ]; then
+        export OMP_NUM_THREADS=1
+        local H="../examples/hosing.in grid.m_max=3 electrons.ntheta=16 time.steps=6 output.every=3 output.beam_every=3 driver.nparticles=$(q 40000 10000) xi.min=-6 beams.xi_shape=ngp"
+        $QS $H checkpoint.every=3 checkpoint.keep=0 checkpoint.dir=out_modes_chk output.dir=out_modes_A > /dev/null
+        $MPIRUN 3 $QS $H output.dir=out_modes_p3 > /dev/null
+        echo " hosing deck, M = 3, 3 ranks vs serial (expected: fields and particles 0, reduced diagnostics round-off):"
+        python3 cmp_runs.py out_modes_A out_modes_p3 1e-6 || true
+        $QS $H restart.from=out_modes_chk/chk_000003 output.dir=out_modes_B > /dev/null
+        python3 restart_check.py out_modes_A out_modes_B 0 || true
+        $MPIRUN 3 $QS $H restart.from=out_modes_chk/chk_000003 output.dir=out_modes_B3 > /dev/null
+        python3 restart_check.py out_modes_A out_modes_B3 1e-10 || true
+    fi
     rm -rf out_modes_*
 }
 
