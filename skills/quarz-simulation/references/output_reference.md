@@ -4,13 +4,14 @@
 Section numbers (§) refer to the README.md of https://github.com/AlexMPukhov/QUARZ.
 
 - **`fields_NNNNNN.bin`** (format version 3). Header: int32 version = 3,
-  int32 M, int32 K, int32 mode1, float64 t, r[M], ξ[K], int32 ncomp. Then
+  int32 M, int32 K, int32 m_max (0 or 1 in QUARZ ≤ 2.0), float64 t, r[M], ξ[K], int32 ncomp. Then
   ncomp blocks of {char name[16], float64 [K][M]}. ξ = z − t increases with the slice index:
   the head of the box is the last slice. Version 2 = QUARZ v1.0.0 (ξ = t − z, head first):
   `tools/quarz_read.py` and the GUI read both and convert version 2 (slices reversed, ξ negated).
   - m = 0 components: `psi ez er eth br bth bz ne ni rhob`.
-  - m = 1 components (when present): the same names with `_c` / `_s`, the
-    cos / sin amplitudes in f = f₀ + f_c cos θ + f_s sin θ.
+  - modes m = 1 … M (when present): the same names with `_c` / `_s` (m = 1) and `_c<m>` / `_s<m>` (m ≥ 2,
+    e.g. `ez_c2`, `psi_s3`), the cos / sin amplitudes in f = f₀ + Σ_m (f_cm cos mθ + f_sm sin mθ).
+    The m = 0 and m = 1 blocks are in the order of QUARZ ≤ 2.0; the blocks of m ≥ 2 follow per mode.
 - **`axis_NNNNNN.txt`**: ξ (increasing, head last), E_z(0), ψ(0), n_e(0), ρ_b(0), and the focusing
   slope (E_r − B_θ)/r at the first node. With m = 1 it adds W_x(0) and W_y(0),
   the transverse force on the axis. Fixed-width columns (11 significant digits).
@@ -67,8 +68,8 @@ Section numbers (§) refer to the README.md of https://github.com/AlexMPukhov/QU
   [openPMD standard 1.1](https://github.com/openPMD/openPMD-standard).
   - Field meshes `E`, `B` (components `r`, `t`, `z`), `psi`, `n_e`, `n_i`,
     `rho_beam`, in geometry `thetaMode`, axes (r, z), shape [modes][r][z].
-    The modes are (f₀) or (f₀, f_c, f_s) with f = f₀ + f_c cos θ + f_s sin θ
-    (geometryParameters `m=2;imag=+`), the convention of openPMD-viewer, FBPIC and WarpX.
+    The modes are (f₀, f_c1, f_s1, f_c2, f_s2, …) with f = f₀ + Σ_m (f_cm cos mθ + f_sm sin mθ)
+    (geometryParameters `m=<M+1>;imag=+`), the convention of openPMD-viewer, FBPIC and WarpX.
   - **Longitudinal axis:** co-moving, as in other quasi-static codes: the mesh axis `z` is ξ = z_lab − ct (the
     same values and order as the native files; `gridGlobalOffset` = ξ_min). The lab position is z_lab = ξ + ct
     with the iteration time t (series attribute `quarz_coordinates`). QUARZ v1.0.0 files are in the lab frame
@@ -155,7 +156,8 @@ Section numbers (§) refer to the README.md of https://github.com/AlexMPukhov/QU
   steps ≥ N are overwritten. Diagnostics with a single-file openPMD series (pattern without
   `%T`) are refused on restart, because the file would be overwritten.
 - **Python helpers.** `tools/quarz_read.py` reads all of these;
-  `xz_plane()` builds the field in the (ξ, x) plane from the modes.
+  `xz_plane()` builds the field in the (ξ, x) plane from all modes; `at_angle(d, name, θ)` gives the
+  field at any azimuth and `mode_amplitudes(d, name)` the (cos, sin) pairs of m = 0 … M.
   `tools/plot_fields.py` makes a quick-look PNG.
 - **GUI** (optional, `tools/quarz_gui.py`): an input-deck editor with run control and live
   plots in the web browser, for runs on a desktop or notebook. Needs only Python 3 and numpy
@@ -178,8 +180,8 @@ Section numbers (§) refer to the README.md of https://github.com/AlexMPukhov/QU
   - *Plots*: 2D map of a field in (ξ, r) (optionally mirrored to ±r, head on the right, colour
     scale clipped to 99.5 % of the values so that a closure spike does not hide the rest), a cut
     along ξ at any r and a radial cut at any ξ (click on the map to set both), a frame slider with
-    playback, and the beam evolution from `beams.txt` (⟨γ⟩, σ_γ, r_rms, ε_n, …). With `modes = 1`
-    the fields are shown in the plane θ = 0. *Browse output* shows a finished run.
+    playback, and the beam evolution from `beams.txt` (⟨γ⟩, σ_γ, r_rms, ε_n, …). With M ≥ 1
+    the fields are shown in the plane θ = 0 (all modes summed). *Browse output* shows a finished run.
   - *Machines*: the run can also go to a cluster or another computer. The usual setup: the GUI
     runs on the head (login) node, the browser on the desktop via an ssh tunnel
     (`ssh -L 9000:127.0.0.1:9000 headnode`, then `python3 tools/quarz_gui.py run.in --no-browser

@@ -4,7 +4,7 @@ xi.convention = z-t
 # Electron hosing of a long, slightly offset driver in the blowout regime
 # (needs azimuthal mode 1).  Normalised units, xi = t - z.
 # ---------------------------------------------------------------------------
-modes = 1                 # m = 0 and m = 1
+grid.m_max = 1            # azimuthal modes m = 0 and 1 (raise it for nonlinear hosing: converge in M)
 solver.picard = 3         # iterations for the chi_1 coupling of B_perp
 
 grid.type      = regions

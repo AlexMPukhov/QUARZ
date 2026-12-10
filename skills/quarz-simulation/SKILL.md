@@ -1,6 +1,6 @@
 ---
 name: quarz-simulation
-description: Write, check, run and debug input files for the plasma wakefield code QUARZ (quasi-static particle-in-cell, RZ geometry, non-uniform radial grid, azimuthal modes m = 0 and 1). Use for beam-driven plasma wakefields (PWFA) with electron, positron or proton drivers, long proton bunches and self-modulation (AWAKE-like runs), witness bunches and beam loading, ion motion, hosing, laser wakefields in the envelope model, ionization, plasma density profiles and ramps over metres of plasma, and for choosing the grid and time step, reading the output (beams.txt, axis files, field files, openPMD) or finding out why a run gives wrong or noisy results. Not for full-PIC codes or for GEM-PIC-RZ. If quarz is not built yet, use the skill quarz-setup first.
+description: Write, check, run and debug input files for the plasma wakefield code QUARZ (quasi-static particle-in-cell, RZ geometry, non-uniform radial grid, azimuthal modes m = 0 .. M). Use for beam-driven plasma wakefields (PWFA) with electron, positron or proton drivers, long proton bunches and self-modulation (AWAKE-like runs), witness bunches and beam loading, ion motion, hosing, laser wakefields in the envelope model, ionization, plasma density profiles and ramps over metres of plasma, and for choosing the grid and time step, reading the output (beams.txt, axis files, field files, openPMD) or finding out why a run gives wrong or noisy results. Not for full-PIC codes or for GEM-PIC-RZ. If quarz is not built yet, use the skill quarz-setup first.
 license: BSD-3-Clause
 compatibility: Needs a built quarz executable (skill quarz-setup) and a POSIX shell; python3 for the helper scripts (numpy for quick_look.py, matplotlib only for its figure).
 metadata:
@@ -81,7 +81,7 @@ More: `references/physics_rules.md` (model, resolution, time step, box, cost), `
 | `examples/pwfa_ion_motion.in` | driver and a strongly pinched, low-emittance witness, mobile hydrogen ions, 5e-4 cells on the axis | 100 steps, minutes |
 | `examples/lwfa_laser.in` | laser wake in the envelope model (0.8 um, a0 = 4, matched spot) with a witness in the first bucket | 100 steps, about 1 min |
 
-Further inputs in the repository's `examples/`: hosing (`modes = 1`), profiles from formulas, ionization, Trojan
+Further inputs in the repository's `examples/`: hosing (`grid.m_max = 1`), profiles from formulas, ionization, Trojan
 horse.
 
 ## The input in one page
@@ -182,8 +182,10 @@ front: `<beam>.xi_cut_head`. Plasma profile along z: `plasma.z_table` (z:n pairs
    on-axis E_z that overstates the damage. Tell the user where the box stops being reliable. `plasma.smooth_length`
    also removes the noise of the first step, but it filters all plasma sources, also the fine radial structure
    around a self-modulating beam: not without a convergence check in the smoothing length.
-10. **m = 1 costs about ten times m = 0** and covers small offsets and tilts only; keep `modes = 0` unless the
-   question is hosing or misalignment.
+10. **m = 1 costs about ten times m = 0**, every further mode roughly doubles the cost again (M = 3: about four
+   times M = 1); keep `grid.m_max = 0` unless the question is hosing or misalignment. M = 1 covers small offsets
+   and tilts; for offsets comparable with the beam size (nonlinear hosing) raise `grid.m_max` until the result
+   (e.g. the tail centroid) no longer changes.
 
 ## Verify before delivering
 
