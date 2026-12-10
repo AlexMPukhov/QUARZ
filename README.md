@@ -1980,6 +1980,23 @@ the PDG, γτ_π = 232.2 ω_p⁻¹; muon lifetime shortened to 400 ω_p⁻¹ in 
 | restart; 2 and 3 MPI ranks vs serial (pions, muons and electrons cross the rank boundary); 2 ranks with steps along z | restart bit-identical; particles and axis files bit-identical (the same parents decay into the same daughters), fields round-off |
 | the decks on an RTX 5090 (CUDA 13) | muon deck: the same numbers as on the CPU in all three variants (126 733 decays; 1251 and 10 698 removed). Pion deck: the same muons (72 473 and 73 570, the same energy limits and angles); the later decays of these muons hit other macro-particles than on the CPU (6213 and 6379 instead of 6232 and 6370; expected 6142.7 and 6357.6; on the GPU too every decayed muon gives its electron: 6213 = 6157 + 56, 6379 = 6310 + 54 + 15), since the hash uses the bits of the muon state, which the boost rounds differently on the GPU; populations and charge balance pass the same checks |
 
+**Planar geometry** (section 33; `planar_check.py`, references coded independently in Python: Green's functions
+of ∂²/∂x² − 1 for walls (sinh; cosh for B_y, whose wall condition is ∂_xB_y = J_z) and for a periodic box (cosh), the local
+linear laser wake, a scipy ODE for the 1D wake, finite-difference eigenvalues of the lattice):
+
+| test | result |
+|---|---|
+| Linear wake of a Gaussian sheet beam (σ_x = 0.5, σ_ξ = 1, n_b = 10⁻⁴, analytic driver), Δx = Δξ = 0.01: symmetric box [0, 8], walls at ±8, periodic with period 16 | E_z 2.5·10⁻⁴, ψ 2.6·10⁻⁴, E_x − B_y 6.5·10⁻⁴, B_y 7.7·10⁻⁵ (all three boxes; the k_x = 0 part of the periodic wake comes from ⟨E_z⟩); B_y against (∂²_x − 1)B_y = ∂_xρ_b of linear theory; at n_b = 10⁻³ the errors are 10× larger (nonlinearity) |
+| Same, stretched grid 0.004 → 0.05 | E_z 3.2·10⁻⁴, ψ 4.0·10⁻⁴, E_x − B_y 1.8·10⁻⁴, B_y 8.9·10⁻⁵ |
+| Odd driver: electron sheet at x = 1, positron sheet at x = −1 (walls) | E_z 3.3·10⁻⁴, ψ 3.3·10⁻⁴, B_y 5.5·10⁻⁵; E_z on the mid-plane 1.1·10⁻⁴ of its maximum (the nonlinear asymmetry of electron and positron drivers) |
+| Laser sheet: comb HG₀ (ω₀) + HG₁ (ω₀ − ω_p), a = 0.01, w = 2: the odd beat drives antiphase lobes; (∂²_ξ + 1)ψ = ⟨a²⟩/2 at every x | E_z at x = 0, ±1, 2 within 1.1·10⁻⁴ … 4.9·10⁻⁴ (Δx = 0.01; 1.5·10⁻³ at Δx = 0.02: transverse discretization, O(Δx²)) |
+| Periodic box, uniform laser a₀ = 1.5 (1D limit) vs ψ'' = [(1 + ⟨a²⟩)/(1 + ψ)² − 1]/2 | mean E_z 6.9·10⁻⁵ (max E_z 0.571); E_z uniform in x to 3·10⁻¹² |
+| Comb lines in HG₀, HG₁, HG₂ (matched slab) | envelope vs the analytic sum 1.5·10⁻¹⁴; power of each line = that of an HG₀ line of amplitude a_q to 10⁻⁶ |
+| Two weak lines HG₀ (ω₀ − ω_p), HG₂ (ω₀ + ω_p) in the slab n = 1 + x²/64 (w = 4, Δx = 0.1): phase rates and beat slip vs the discrete dispersion relation with K = 1 + 2(2n + 1)/w² | slip −1.054·10⁻² vs −1.055·10⁻² ω_p, difference 4·10⁻⁶ (trapezoid and BDF2; 1·10⁻⁶ at Δx = 0.05: the transverse eigenvalue error) |
+| The same two lines in a periodic box of one lattice period, n = 1 + sin²(πx/40), mode projections on the lattice eigenmodes (lines separated by their ξ wavenumbers) | slip −3.968·10⁻³ vs −3.970·10⁻³ ω_p (trapezoid), −3.927·10⁻³ vs −3.929·10⁻³ (BDF2): difference 1.6·10⁻⁶ |
+| Periodic box with a laser (a₀ = 1), 3 MPI ranks vs serial; restart (laser + particle witness) | bit-identical |
+| RZ path: quick suite with the planar code vs main | identical output (sections 12 and 26 differ from their stored references on main already) |
+
 **MPI vs serial** (`validation/cmp_runs.py` compares every output file; serial runs with
 `beams.xi_shape = ngp`, one OpenMP thread per rank, 2 cores; P = 3, 4 oversubscribed):
 

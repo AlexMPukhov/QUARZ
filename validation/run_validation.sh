@@ -1029,7 +1029,7 @@ sec33() {
     python3 planar_check.py laser out_pl_las 0 1 -1 2
     $QS laser_linear.in grid.geometry=planar grid.x_boundary=periodic grid.rmax=1 grid.dr=0.1 laser.w0=1e6 laser.a0=1.5 output.dir=out_pl_1d > /dev/null
     echo " periodic box, uniform laser (1D limit) vs the nonlinear 1D wake equation:"; python3 planar_check.py onedim out_pl_1d 1.5 1.414
-    $QS planar_hg.in > out_pl_hg.log
+    $QS planar_hg.in output.dir=out_pl_hg > out_pl_hg.log
     echo " comb lines in HG_0, HG_1, HG_2 (matched slab):"; python3 planar_check.py hginit out_pl_hg
     local W="laser.comb_a=1e-4 1e-4" D="laser.comb_dw=-1 1" P="laser.comb_p=0 2" T="time.steps=$(q 40 20) output.every=$(q 4 2)"
     echo " two weak lines HG_0 (omega0 - omega_p), HG_2 (omega0 + omega_p): phase rates and beat slip vs the discrete dispersion relation:"
