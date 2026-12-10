@@ -824,7 +824,7 @@ an initially empty species). Three channels:
   ~25 solves (3 Picard iterations); every further mode adds about 4 + 2·(Picard iterations) solves.
   The plasma work grows with `ntheta` (default 4M + 4): in the linear hosing test one step costs
   1.7 s (M = 1), 3.4 s (M = 2) and 6.6 s (M = 3) on 6 cores; the blowout hosing example
-  (`examples/hosing.in`) about 2, 8, 13, 19 and 36 s per step for M = 1, 2, 3, 4 and 6 on 4 cores. With
+  (`examples/hosing.in`) about 4, 8, 13, 19 and 36 s per step for M = 1, 2, 3, 4 and 6 on 4 cores. With
   M = 0 and 1 the general mode loops cost 3–4 % over QUARZ 2.0 (one thread, same results bit for bit). In
   2D the per-slice work is small (a few 10⁴ rings), so on a GPU the sweep is
   latency-bound. The big gains come from the beams (10⁶–10⁷ particles) and
