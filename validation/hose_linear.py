@@ -40,7 +40,8 @@ def bins_of(xi, w, x, lo, hi, y=None):
 
 def gen(fn, nb=0.02, sr=0.5, sx=4.0, xi0=-12.0, ximin=-24.0, slope=0.002, gamma=1000.0, emit=0.5, n=400000, seed=7):
     rng = np.random.default_rng(seed)
-    q = n // 4
+    NR = 8                                       # rotated copies (quiet start in the modes m = 1 .. 7)
+    q = n // NR
     # xi: Gaussian truncated to [ximin, 0]
     xi = np.empty(0)
     while xi.size < q:
@@ -51,19 +52,22 @@ def gen(fn, nb=0.02, sr=0.5, sx=4.0, xi0=-12.0, ximin=-24.0, slope=0.002, gamma=
     su = emit / sr                               # rms of p_perp (normalized emittance = sigma_r * sigma_p)
     ux, uy = rng.normal(0, su, q), rng.normal(0, su, q)
     xc = slope * (xi - xi0)                      # centroid tilt (seed); xi = z - t, head at xi = 0
-    # 4-fold mirror about the slice centroid: the centroid of every slice is exactly x_c, no m = 1 noise
-    X = np.concatenate([xc + dx, xc - dx, xc + dx, xc - dx])
-    Y = np.concatenate([dy, -dy, -dy, dy])
-    PX = np.concatenate([ux, -ux, ux, -ux])
-    PY = np.concatenate([uy, -uy, -uy, uy])
-    XI = np.tile(xi, 4)
-    PZ = np.full(4 * q, np.sqrt(gamma ** 2 - 1.0))
+    # NR copies rotated about the slice centroid (positions and momenta by 2 pi k / NR): no sampling noise in the
+    # modes m = 1 .. NR - 1 (a mirror alone would leave the full m = 2 noise, seen by QUARZ with M >= 2 only)
+    a = 2 * np.pi * np.arange(NR)[:, None] / NR
+    c, s = np.cos(a), np.sin(a)
+    X = (xc + c * dx - s * dy).ravel()
+    Y = (s * dx + c * dy).ravel()
+    PX = (c * ux - s * uy).ravel()
+    PY = (s * ux + c * uy).ravel()
+    XI = np.tile(xi, NR)
+    PZ = np.full(NR * q, np.sqrt(gamma ** 2 - 1.0))
     # weight in n0 (c/omega_p)^3: total number = n_b (2 pi sr^2) Int f(xi) dxi over the box
     from math import erf
     tot = nb * 2 * np.pi * sr ** 2 * sx * np.sqrt(np.pi / 2) * (erf(-xi0 / (np.sqrt(2) * sx)) - erf((ximin - xi0) / (np.sqrt(2) * sx)))
-    W = np.full(4 * q, tot / (4 * q))
+    W = np.full(NR * q, tot / (NR * q))
     write_dump(fn, np.column_stack([X, Y, PX, PY, PZ, XI, W]))
-    print(f"wrote {fn}: {4 * q} particles, total weight {tot:.4e}")
+    print(f"wrote {fn}: {NR * q} particles, total weight {tot:.4e}")
 
 
 def run(fn, out, dt, steps, every, dx=0.05, L=6.0, dxi=0.05):
