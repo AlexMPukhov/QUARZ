@@ -55,24 +55,24 @@ def kfunc(nb, sx, xi0, ximin, dxi=0.0025):
 
 def gen(fn, nb=0.02, a=0.03, sx=4.0, xi0=-12.0, ximin=-24.0, slope=0.002, gamma=1000.0, n=1600000, seed=7):
     from quarz_read import write_dump
-    rng = np.random.default_rng(seed)
-    NR = 8                                       # rotated copies (quiet start in the modes m = 1 .. 7)
-    q = n // NR
-    xi = np.empty(0)
-    while xi.size < q:
-        t = rng.normal(xi0, sx, 2 * q)
-        xi = np.concatenate([xi, t[(t > ximin) & (t < 0)]])
-    xi = xi[:q]
+    from scipy.stats import qmc, truncnorm
+    NR = 8                                       # rotated copies (quiet start in the modes m = 1 .. 7 about the axis)
+    # quasi-random (scrambled Sobol) sampling of xi and of the KV sphere: the sampling noise of the radial and
+    # longitudinal structure falls ~ 1/N instead of 1/sqrt(N). Needed: for an offset beam the rotated copies are
+    # about the slice centre, so the radial noise of the disk enters the mode m = 1 about the axis.
+    q = 1 << int(np.ceil(np.log2(max(n // NR, 2))))
+    u = qmc.Sobol(d=4, scramble=True, seed=seed).random(q)
+    xi = truncnorm.ppf(u[:, 0], (ximin - xi0) / sx, -xi0 / sx, loc=xi0, scale=sx)
     xg, Kg = kfunc(nb, sx, xi0, ximin)
     K = np.interp(xi, xg, Kg)
     if (Kg[xg > ximin + 0.5] < 0).any():
         print("WARNING: K(xi) < 0 somewhere: those slices are not focused (cold there)")
     kb = np.sqrt(np.maximum(K, 0.0) / gamma)     # betatron wavenumber of the slice
     # KV: uniform on the 3-sphere in (x/a, y/a, p_x/(gamma k_b a), p_y/(gamma k_b a)) -> uniform disk of radius a
-    g4 = rng.normal(size=(q, 4))
-    g4 /= np.linalg.norm(g4, axis=1)[:, None]
-    dx, dy = a * g4[:, 0], a * g4[:, 1]
-    ux, uy = gamma * kb * a * g4[:, 2], gamma * kb * a * g4[:, 3]
+    # uniform on S^3:  (x + i y)/a = sqrt(v) e^{i phi1},  (p_x + i p_y)/(gamma k_b a) = sqrt(1 - v) e^{i phi2}, v uniform
+    v, f1, f2 = u[:, 1], 2 * np.pi * u[:, 2], 2 * np.pi * u[:, 3]
+    dx, dy = a * np.sqrt(v) * np.cos(f1), a * np.sqrt(v) * np.sin(f1)
+    ux, uy = gamma * kb * a * np.sqrt(1 - v) * np.cos(f2), gamma * kb * a * np.sqrt(1 - v) * np.sin(f2)
     xc = slope * (xi - xi0)
     ang = 2 * np.pi * np.arange(NR)[:, None] / NR
     c, s = np.cos(ang), np.sin(ang)
