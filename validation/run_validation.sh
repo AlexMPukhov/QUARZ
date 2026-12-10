@@ -1011,13 +1011,15 @@ sec32() {
 
 sec33() {
     echo "== 33. azimuthal modes m = 0 .. M: linear wake of a displaced driver vs the Green's function of every mode =="
-    $QS modes.in output.dir=out_modes_u > /dev/null
+    # quick mode: the first 8 plasma periods of the box (the head of the wake), no macro-particle run
+    local X="xi.min=-$(q 16 8)"
+    $QS modes.in $X output.dir=out_modes_u > /dev/null
     python3 check_modes.py out_modes_u "uniform dr = 0.01, analytic driver, M = 3" 0.5 37
-    $QS modes.in output.dir=out_modes_s grid.type=regions "grid.regions=0.3:0.002 2:0.02 8:0.05" grid.max_ratio=1.05 > /dev/null
+    $QS modes.in $X output.dir=out_modes_s grid.type=regions "grid.regions=0.3:0.002 2:0.02 8:0.05" grid.max_ratio=1.05 > /dev/null
     python3 check_modes.py out_modes_s "stretched 0.002 -> 0.05, analytic, M = 3" 0.5 37
-    $QS modes.in output.dir=out_modes_p driver.analytic=0 driver.rigid=1 driver.nparticles=$(q 4000000 1000000) driver.cut=6 > /dev/null
-    python3 check_modes.py out_modes_p "uniform, macro-particles, M = 3 (sampling noise)" 0.5 37
     if [ "$QUICK" = 0 ]; then
+        $QS modes.in output.dir=out_modes_p driver.analytic=0 driver.rigid=1 driver.nparticles=4000000 driver.cut=6 > /dev/null
+        python3 check_modes.py out_modes_p "uniform, macro-particles, M = 3 (sampling noise)" 0.5 37
         $QS modes.in output.dir=out_modes_u5 grid.m_max=5 > /dev/null
         python3 check_modes.py out_modes_u5 "uniform, analytic, M = 5" 0.5 37
     fi
