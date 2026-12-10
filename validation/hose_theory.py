@@ -15,7 +15,7 @@ xi grid, time by DOP853); hose_theory.py checks its own convergence in the xi gr
 
 usage:
    python hose_theory.py gen  beam.bin  [n_b a sigma_xi xi0 xi_min slope gamma npart seed]
-          (defaults 0.02 0.03 4 -12 -24 0.002 1000 1600000 7) -> matched KV beam, native QUARZ dump
+          (defaults 0.02 0.03 4 -12 -24 2e-4 1000 1600000 7) -> matched KV beam, quasi-random (Sobol), native QUARZ dump
    python hose_theory.py run  out.npz  t_every n_out  [n_b a sigma_xi xi0 xi_min slope gamma dxi]
           -> centroid x_c(xi bins) at t = 0, t_every, ... (same format as hose_linear.py run; compare with
              python hose_linear.py cmp out.npz quarz_dir label)
@@ -27,7 +27,6 @@ from math import erf
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
 
 NBIN = 48
-DEF = dict(nb=0.02, a=0.03, sx=4.0, xi0=-12.0, ximin=-24.0, slope=0.002, gamma=1000.0)
 
 
 def profile(xi, nb, sx, xi0, ximin):
@@ -53,7 +52,7 @@ def kfunc(nb, sx, xi0, ximin, dxi=0.0025):
     return xi, back_integral(xi, profile(xi, nb, sx, xi0, ximin))
 
 
-def gen(fn, nb=0.02, a=0.03, sx=4.0, xi0=-12.0, ximin=-24.0, slope=0.002, gamma=1000.0, n=1600000, seed=7):
+def gen(fn, nb=0.02, a=0.03, sx=4.0, xi0=-12.0, ximin=-24.0, slope=2e-4, gamma=1000.0, n=1600000, seed=7):
     from quarz_read import write_dump
     from scipy.stats import qmc, truncnorm
     NR = 8                                       # rotated copies (quiet start in the modes m = 1 .. 7 about the axis)
@@ -115,7 +114,7 @@ def binned(xi, nbx, X, ximin):
     return xc, sw
 
 
-def run(out, t_every, n_out, nb=0.02, a=0.03, sx=4.0, xi0=-12.0, ximin=-24.0, slope=0.002, gamma=1000.0, dxi=0.0025):
+def run(out, t_every, n_out, nb=0.02, a=0.03, sx=4.0, xi0=-12.0, ximin=-24.0, slope=2e-4, gamma=1000.0, dxi=0.0025):
     args = (nb, a, sx, xi0, ximin, slope, gamma)
     xi, nbx, ts, X = solve(t_every, n_out, *args, dxi)
     xc, sw = binned(xi, nbx, X, ximin)

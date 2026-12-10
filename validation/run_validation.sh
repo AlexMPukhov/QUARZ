@@ -2,7 +2,7 @@
 # Validation suite of QUARZ (results quoted in README §7).
 #
 # usage: cd validation && ./run_validation.sh [options] [sections]
-#   sections   numbers 1..34 (default: all)
+#   sections   numbers 1..35 (default: all)
 #   -q         quick mode: reduced sizes, ~2-3 min on 2 cores (regression test after code changes)
 #   -j N       run N sections in parallel (OpenMP threads are split between them)
 #   -c         compare with the stored reference (reference_full.txt / reference_quick.txt):
@@ -15,7 +15,7 @@ cd "$(dirname "$0")"
 QS=../build/quarz; QUICK=0; JOBS=1; CMP=0; UPD=0
 while getopts "qj:cx:u" o; do case $o in q) QUICK=1;; j) JOBS=$OPTARG;; c) CMP=1;; x) QS=$OPTARG;; u) UPD=1;; *) exit 2;; esac; done
 shift $((OPTIND-1))
-SECTIONS=${*:-$(seq 1 34)}
+SECTIONS=${*:-$(seq 1 35)}
 export OMP_PROC_BIND=${OMP_PROC_BIND:-false}
 NCORES=$(nproc); export OMP_NUM_THREADS=${OMP_NUM_THREADS:-$(( NCORES / JOBS > 0 ? NCORES / JOBS : 1 ))}
 MPIRUN=""; if command -v mpirun > /dev/null 2>&1; then MPIRUN="mpirun --oversubscribe -np"; [ "$(id -u)" = "0" ] && MPIRUN="mpirun --allow-run-as-root --oversubscribe -np"; fi
@@ -1050,6 +1050,18 @@ sec34() {
     python3 hose_linear.py run out_hose_beam.bin out_hose_ref.npz 10 $ST 40 > /dev/null
     for m in 1 2; do python3 hose_linear.py cmp out_hose_ref.npz out_hose_q$m "QUARZ M = $m"; done
     rm -rf out_hose_*
+}
+
+sec35() {
+    echo "== 35. hosing of a thin matched top-hat (KV) beam (linear regime): QUARZ vs the closed analytic centroid equations =="
+    # quiet (Sobol) beam, radius a = 0.03, tilt 2e-4; full: 8.4e6 particles, dt = 5 to t = 2000; quick: 2.1e6, dt = 10 to t = 1200
+    local P="0.02 0.03 4 -12 -24 2e-4 1000"
+    python3 hose_theory.py gen out_hth_beam.bin $P $(q 6400000 1600000) > /dev/null
+    $QS hose_theory.in driver.file=out_hth_beam.bin time.dt=$(q 5 10) time.steps=$(q 400 120) \
+        output.beam_every=$(q 80 40) output.dir=out_hth_q > /dev/null
+    python3 hose_theory.py run out_hth_ref.npz 400 $(q 5 3) $P > /dev/null
+    python3 hose_linear.py cmp out_hth_ref.npz out_hth_q "QUARZ M = 1 (dt = $(q 5 10))"
+    rm -rf out_hth_*
 }
 
 MODE=$(q full quick); TMP=$(mktemp -d); T0=$(date +%s)
