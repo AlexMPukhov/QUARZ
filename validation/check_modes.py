@@ -35,8 +35,9 @@ S, C = conv(np.sin), conv(np.cos)          # dn ~ rho * S,  d dn / ds ~ rho * C
 
 def green(m, ra, rb):
     rl, rg = np.minimum(ra, rb), np.maximum(ra, rb)
-    t1 = ive(m, rl) * kve(m, rg) * np.exp(rl - rg)
-    t2 = ive(m, rl) * ive(m, rg) * kve(m, R) / ive(m, R) * np.exp(rl + rg - 2 * R)
+    with np.errstate(invalid="ignore", over="ignore"):   # r = 0: I_m(0) K_m(0) -> 0 * inf, set to 0 below
+        t1 = ive(m, rl) * kve(m, rg) * np.exp(rl - rg)
+        t2 = ive(m, rl) * ive(m, rg) * kve(m, R) / ive(m, R) * np.exp(rl + rg - 2 * R)
     return np.nan_to_num(t1 - t2, nan=0.0, posinf=0.0)
 
 
