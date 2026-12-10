@@ -542,7 +542,7 @@ frequency shift (depletion).
   du/dt = −q̂² ∇⟨a²⟩/(2γ̄), with γ̄² = 1 + u² + q̂²⟨a²⟩ and ∂_z = −∂_ξ, is
   applied as two half kicks around the Lorentz push.
 - **MPI:** a rank passes â^n of its last two slices and the ξ-integration
-  carry (X, G) of its last slice to the next rank (8 M numbers per step).
+  carry (X, G) of its last slice to the next rank (8 M numbers per step; 8(2L + 1) M with the modes below).
 - **Vortex lasers** (`laser.l = ℓ ≥ 1`): a Laguerre–Gaussian LG₀ℓ pulse with helical phase,
   a = Re[â(r, ξ, t) e^{iℓθ} e^{−ik₀ξ}]. |â|², hence the ponderomotive force and χ, stay
   axisymmetric (ring-shaped), so the plasma needs only m = 0. The envelope obeys the same
@@ -582,11 +582,34 @@ frequency shift (depletion).
     resolved paraxial beam: 1.4e-4 at the focus, 9.4e-4 one Rayleigh length before it, LG₀₁ 2.2e-3, a cartesian file with
     circular polarization 1.8e-3, electric-field and vector-potential files alike) and validation section 11 (the vacuum
     pulse of `laser_vacuum.in` from a file: through the focus as the built-in pulse, spot size 8.7e-4, peak 1.1e-3).
+- **Azimuthal modes of the laser** (`laser.m_max = L`, 1 ≤ L ≤ `grid.m_max`; added 2026-12-10): the envelope is
+  â(r, θ, ξ, t) = Σ_{m=−L..L} â_m(r, ξ, t) e^{imθ}. Every â_m is complex and +m, −m are independent (â itself is
+  complex). This covers lasers offset from the axis (`laser.x0`, `laser.y0`), tilted (`laser.angle_x`, `laser.angle_y`),
+  their pointing and centroid oscillation in a channel, superpositions of vortices, and the laser hosing / filamentation
+  seeded by an asymmetric plasma:
+  - each mode obeys the envelope equation with ∇⊥² → L_|m| (â_m ~ r^|m|, â_m = 0 on the axis for m ≠ 0), discretized as
+    the m = 0 envelope (one complex tridiagonal solve per mode and slice);
+  - the modes couple through the azimuthal parts of χ: (χâ)_m = Σ_k χ_k â_{m−k}, χ_k = ⟨χ e^{−ikθ}⟩ for
+    |k| ≤ min(2L, M) (χ_{−k} = χ_k*), from the plasma modes of the slice. χ₀ is implicit, as for m = 0; the coupling
+    k ≠ 0 is iterated (`laser.picard` Jacobi sweeps over the modes, default 2, starting from the increment X of the
+    previous slice);
+  - ⟨a²⟩ = fac |â|² has the modes P_k = fac Σ_m â_m â*_{m−k}, k = 0 … min(2L, M); plasma and beam particles get its
+    radial and azimuthal gradient, −q̂²∇⊥⟨a²⟩/(2Δ) and −q̂²∇⟨a²⟩/(2γ̄) as above; the ionization rate uses ⟨a²⟩ at the
+    particle;
+  - the initial Gaussian / LG₀ℓ pulse is centred at (`laser.x0`, `laser.y0`) and multiplied by
+    exp(ik₀(θ_x X + θ_y Y)) (paraxial tilt: the centroid moves by θ_x t, θ_y t); it is sampled at max(64, 16(L + 1))
+    azimuths on every radial node and decomposed into the modes; the summary prints the part of ∫|â|² outside |m| ≤ L.
+    A vortex `laser.l = ℓ` (ℓ ≤ L) goes into the mode m = ℓ; a LASY file or a comb goes into m = 0;
+  - the ionization losses of the laser act as an absorbing χ on every mode with the azimuthal average of the loss;
+  - `laser.m_max = 0` (default) is the m = 0 code above, bit-identical to the results before.
+
+  Cost: the laser modes are cheap next to the plasma modes they need (vacuum test, M = L = 2: 18.4 s against 16.2 s
+  with the axisymmetric laser). The modes needed for an offset x₀ grow with x₀ r/w0²: â ∝ Σ_m I_m(2 r x₀/w0²) e^{imθ}
+  for a Gaussian, so a pulse displaced by a fraction of w0 needs L ≈ 4 – 8 (the summary line shows what is lost).
 - **Limitations:**
-  - only one azimuthal index per run: the m = 0 envelope, or one vortex e^{iℓθ}; no
-    superpositions (Hermite–Gaussian or offset/tilted lasers, which need an envelope coupled
-    to the plasma m ≥ 1 modes); with M ≥ 1 the laser stays axisymmetric (it drives m = 0 only, while
-    the plasma and the beams carry all modes);
+  - without `laser.m_max` the laser stays axisymmetric (one azimuthal index per run: the m = 0 envelope, or one vortex
+    e^{iℓθ}; it drives the plasma m = 0 only); with `laser.m_max` the modes |m| > L of â and |k| > min(2L, M) of χ
+    and ⟨a²⟩ are dropped;
   - no second time derivative, so no backward-propagating light;
   - the ξ discretization assumes the local wavenumber stays close to k₀,
     |k − k₀| Δξ ≪ 1. Strongly depleted, red-shifted pulses need a finer Δξ.
@@ -1219,6 +1242,10 @@ Errors name the position, e.g. `parser: unknown symbol 'q' … at position 2 in 
 | `laser.polarization` | `linear` | `linear` (⟨a²⟩ = \|â\|²/2) or `circular` (⟨a²⟩ = \|â\|²) |
 | `laser.l` | 0 | azimuthal index ℓ of a Laguerre–Gaussian vortex LG₀ℓ: â = a0 N_ℓ (√2 r/w0)^ℓ (1 + is)^{−(ℓ+1)} exp(−r²/(w0²(1 + is))) e^{iℓθ} × the ξ profile, s = −focus/Z_R; N_ℓ = (e/ℓ)^{ℓ/2}, so `laser.a0` is the peak of \|â\| (on the ring r = w0 (ℓ/2)^{1/2}). 0 = Gaussian |
 | `laser.p` | 0 | radial index of the LG mode; only 0 is implemented |
+| `laser.m_max` | 0 | azimuthal modes of the envelope, m = −L … L (L ≤ `grid.m_max`); 0 = axisymmetric envelope (section 1, "Azimuthal modes of the laser") |
+| `laser.x0`, `laser.y0` | 0 | transverse centre of the Gaussian / LG pulse (needs `laser.m_max` ≥ 1) |
+| `laser.angle_x`, `laser.angle_y` | 0 | propagation angles (rad) to the z axis: â × exp(ik₀(θ_x X + θ_y Y)), the centroid moves by θ_x t, θ_y t (paraxial; needs `laser.m_max` ≥ 1) |
+| `laser.picard` | 2 | Jacobi sweeps per slice for the coupling of the laser modes by χ_k, k ≠ 0 |
 | `laser.xi_scheme` | `bdf2` | ξ discretization of the envelope march: `bdf2` (second order, weakly dissipative, as in QuickPIC; default since 2026-11-10), `trapezoid` (neutral, second order; the earlier default), `euler` (first order) |
 | `laser.file` | — | LASY file (instead of `laser.a0`, `w0`, `L0`, `focus`, `polarization`); needs HDF5 ≥ 1.12 and `units.n0_cm3` |
 | `laser.file_z` | 0 | distance from the pulse centre at t = 0 to the file's plane (1/k_p; > 0: the pulse still travels to it) |
@@ -1466,11 +1493,14 @@ frequent small dumps and rare full dumps can be combined (§6):
   and ε_n,x, for hosing studies. Bins are `output.beam_slices` equal bins over
   `output.beam_slices_range` (empty bins are skipped).
 - **Laser runs** add `laser.txt`, one line per step: step, t, max |â|,
-  w_rms = (2⟨r²⟩)^{1/2}, ⟨ξ⟩, L_rms (all weighted with |â|²) and ∫|â|² dV.
+  w_rms = (2⟨r²⟩)^{1/2}, ⟨ξ⟩, L_rms (all weighted with |â|²) and ∫|â|² dV; with `laser.m_max` ≥ 1 also the centroid
+  ⟨x⟩, ⟨y⟩ (then w_rms² = w² + 2(⟨x⟩² + ⟨y⟩²), and max |â| is taken over 4L + 4 azimuths).
   ∫|â|² dV is not conserved in a plasma: during depletion the photon number is
   conserved and the frequency drops. The field files contain the envelope as
   `a_re`, `a_im`, with a = Re[(a_re + i a_im) e^{i k₀ ξ}] in the user ξ = z − t (openPMD: mesh
-  `laserEnvelope`, components `re`, `im`).
+  `laserEnvelope`, components `re`, `im`). With `laser.m_max` ≥ 1, Re â and Im â are written as real fields with the
+  cos / sin modes of the other scalars (`a_re_c`, `a_re_s`, …; m > L are zero): Re â has the amplitudes
+  Re(â_m + â_−m), Im(â_−m − â_m), Im â has Im(â_m + â_−m), Re(â_m − â_−m).
 - **Ionization runs** add `ionization.txt`, one line per step, with four columns per ionizable species:
   - the weight of the electrons born in the sweep, in units of n₀(c/ω_p)² per c/ω_p;
   - the same as electrons per metre of plasma;
@@ -1732,6 +1762,11 @@ written together with the native files (`output.format = both`) and compared wit
 | Relativistic self-focusing of a long pulse, w0 = 20, over one Z_R | vacuum 1 → 0.707 (exact); P/P_c = 0.5: diffraction compensated (1.00); P/P_c = 2: focusing, a → 1.58 a0 |
 | Ponderomotive kick on a γ = 5 beam inside an a0 = 1 pulse | dp_x/dt and dp_z/dt vs −∇⟨a²⟩/(2γ̄): 4·10⁻⁴, 1.2·10⁻³ |
 | MPI 2, 3 ranks vs serial (LWFA example, laser + witness) | bit-identical, incl. `laser.txt` |
+| Laser modes (`laser.m_max`, section 36, `laser_modes_check.py`): offset (0.5, −0.3) and tilted (0.01, 0.005 rad) Gaussian through the focus in vacuum, L = M = 8 | centroid vs x₀ + θ t: 3·10⁻⁴ w0 (x), 1.4·10⁻⁵ w0 (y); spot size about the centroid 7.7·10⁻⁴, peak 2.9·10⁻³ of the Gaussian beam; ∫\|â\|² 2·10⁻⁶; L = 5 the same (peak 4.4·10⁻³). A centred pulse with L = 2 equals the m = 0 envelope in every printed digit |
+| Laser modes: pulse offset by x₀ = w0/3 in the matched channel n = 1 + 4r²/w0⁴ (k₀ = 10, w0 = 3, L = 4 and 2, one oscillation period) | centroid vs the exact result of the envelope model (Ehrenfest: x₀ cos Ω_κt for every ξ-Fourier component κ, mass k₀ + κ, averaged over the pulse spectrum, Crank–Nicolson in t): 1.3·10⁻², 3.5·10⁻³, 1.5·10⁻³ of x₀ at Δt = 5, 2.5, 1.25 (second order); y stays 10⁻¹⁴; spot about the centroid within 0.8 % of w0. (x₀ cos(2t/(k₀w0²)) alone is off by 5 %: the ξ-spectrum dephases) |
+| Laser modes: linear wake of the pulse at (1, 0.5), a0 = 0.05, w0 = 3, L = 4, M = 8 | ψ vs the local linear theory (∂²_ξ + 1)ψ = ⟨a²⟩/2 at every (x, y), on the half lines θ = 0, π/2, π, 3π/2: 0.9 – 1.7·10⁻³ of ψ_max (centred m = 0 run: 1.6·10⁻³); this needs the azimuthal ponderomotive force on the plasma |
+| Laser modes: ponderomotive push of a beam (γ = 20, σ_r = 0.3, inside an a0 = 0.5 pulse, 20 steps): laser at x₀ = −0.5 (L = 4) with the beam on the axis vs a centred laser (m = 0 code) with the beam at +0.5 | beam displacement 2.2683·10⁻² vs 2.2682·10⁻² (10⁻⁵), γ 5·10⁻¹⁰, σ_x, σ_y 7·10⁻⁵ |
+| Laser modes: MPI and restart (reduced LWFA deck with the witness, a0 = 1.5, laser at x₀ = 0.5, L = M = 2, one OpenMP thread) | 3 ranks and a restart at step 2 bit-identical to the serial run (fields, particle dumps, `beams.txt`, `laser.txt`), as the same deck with the axisymmetric laser; GPU (RTX 5090) = CPU: `laser.txt` in every printed digit, fields 7·10⁻⁹, beam push 10⁻¹¹ |
 | Single solve vs Wake-T 0.9.1 (`validation/laser_vs_waket.py`; same laser, plasma, resolution) | a0 = 0.3, 1: E_z on axis agrees to 10⁻³ and 3·10⁻⁴. a0 = 2: up to 11 % near the bubble closure. a0 = 4: up to 27 % from the laser peak on (both codes converged in Δξ, Δr and ppc). QUARZ's fields satisfy Gauss's law in the laser region to the accuracy of the finite-difference check (e.g. div E = 0.371 vs ρ = 0.369 at the peak, r = 0.5). Wake-T's do not there (−0.014 vs 0.128), which points to the Wake-T side but has not been settled; a full PIC comparison is needed for a0 ≳ 2. |
 
 **LWFA example** (`examples/lwfa_laser.in`, a0 = 4, 100 steps = 10.6 mm, 77 s on 2 cores):

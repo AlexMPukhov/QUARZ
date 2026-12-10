@@ -1220,10 +1220,24 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
                 return (Real(1) - tk) * ((Real(1) - t) * pond(k, j, comp) + t * pond(k, j + 1, comp)) +
                        tk * ((Real(1) - t) * pond(k1, j, comp) + t * pond(k1, j + 1, comp));
             };
-            const Real A = bilp(0), dAr = bilp(1), dAxi = bilp(2);
+            Real A, dAr, dAxi, dAt = Real(0);
+            if (pond.extent(2) == 3) { A = bilp(0); dAr = bilp(1); dAxi = bilp(2); }
+            else {   // laser with azimuthal modes: 4 comps {P, dP/dr, dP/dxi, P/r} per scalar row
+                const int np = static_cast<int>(pond.extent(2) / 4 - 1) / 2;
+                Real C[MAX_MODES + 2], S[MAX_MODES + 2];
+                harmonics(c, sn, np, C, S);
+                A = bilp(0); dAr = bilp(1); dAxi = bilp(2);
+                for (int kk = 1; kk <= np; ++kk) {
+                    const int rr = 4 * (2 * kk - 1), ri = 4 * (2 * kk);
+                    A += Real(2) * (bilp(rr) * C[kk] - bilp(ri) * S[kk]);
+                    dAr += Real(2) * (bilp(rr + 1) * C[kk] - bilp(ri + 1) * S[kk]);
+                    dAxi += Real(2) * (bilp(rr + 2) * C[kk] - bilp(ri + 2) * S[kk]);
+                    dAt += Real(2 * kk) * (-bilp(rr + 3) * S[kk] - bilp(ri + 3) * C[kk]);
+                }
+            }
             const Real gb = Kokkos::sqrt(Real(1) + push::dot(u, u) + qm * qm * A);
             const Real f = -Real(0.5) * qm * qm / gb;
-            Fp = push::V3{f * dAr * c, f * dAr * sn, -f * dAxi};
+            Fp = push::V3{f * (dAr * c - dAt * sn), f * (dAr * sn + dAt * c), -f * dAxi};
         }
         // Thomas-BMT precession, ds/dt = (q/m) s x W,
         // W = (a + 1/g) B - a g/(g+1) (beta.B) beta - (a + 1/(g+1)) beta x E, at the mean momentum ub;

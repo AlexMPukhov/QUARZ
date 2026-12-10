@@ -35,11 +35,14 @@ Section numbers (§) refer to the README.md of https://github.com/AlexMPukhov/QU
   and ε_n,x, for hosing studies. Bins are `output.beam_slices` equal bins over
   `output.beam_slices_range` (empty bins are skipped).
 - **Laser runs** add `laser.txt`, one line per step: step, t, max |â|,
-  w_rms = (2⟨r²⟩)^{1/2}, ⟨ξ⟩, L_rms (all weighted with |â|²) and ∫|â|² dV.
+  w_rms = (2⟨r²⟩)^{1/2}, ⟨ξ⟩, L_rms (all weighted with |â|²) and ∫|â|² dV; with `laser.m_max` ≥ 1 also the centroid
+  ⟨x⟩, ⟨y⟩ (then w_rms² = w² + 2(⟨x⟩² + ⟨y⟩²), and max |â| is taken over 4L + 4 azimuths).
   ∫|â|² dV is not conserved in a plasma: during depletion the photon number is
   conserved and the frequency drops. The field files contain the envelope as
   `a_re`, `a_im`, with a = Re[(a_re + i a_im) e^{i k₀ ξ}] in the user ξ = z − t (openPMD: mesh
-  `laserEnvelope`, components `re`, `im`).
+  `laserEnvelope`, components `re`, `im`). With `laser.m_max` ≥ 1, Re â and Im â are written as real fields with the
+  cos / sin modes of the other scalars (`a_re_c`, `a_re_s`, …; m > L are zero): Re â has the amplitudes
+  Re(â_m + â_−m), Im(â_−m − â_m), Im â has Im(â_m + â_−m), Re(â_m − â_−m).
 - **Ionization runs** add `ionization.txt`, one line per step, with four columns per ionizable species:
   - the weight of the electrons born in the sweep, in units of n₀(c/ω_p)² per c/ω_p;
   - the same as electrons per metre of plasma;

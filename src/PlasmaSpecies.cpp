@@ -72,7 +72,20 @@ KOKKOS_INLINE_FUNCTION Real lin(const View1D& f, const PGeo& p) { return p.W[0] 
 KOKKOS_INLINE_FUNCTION Real linr(const View2D& f, int n, const PGeo& p) { return p.W[0] * f(n, p.j) + p.W[1] * f(n, p.j + 1); }
 
 // fields at a particle
-struct PFields { Real Wx, Wy, Bx, By, Bz, Ez, A, dA; };   // A = <a^2>, dA = d<a^2>/dr (laser)
+struct PFields { Real Wx, Wy, Bx, By, Bz, Ez, A, dA, dAt; };   // A = <a^2>, dA = d<a^2>/dr, dAt = (1/r) d<a^2>/dtheta
+// laser with azimuthal modes: <a^2>, d<a^2>/dr and (1/r) d<a^2>/dtheta at the particle from the mode rows
+KOKKOS_INLINE_FUNCTION void laser_gather(const SliceFields& f, const PGeo& p, Real& A, Real& dA, Real& dAt) {
+    Real C[MAX_MODES + 2], S[MAX_MODES + 2];
+    const int n = f.nlp;
+    harmonics(p.c, p.s, n, C, S);
+    A = linr(f.lp, 0, p); dA = linr(f.dlp, 0, p); dAt = Real(0);
+    for (int k = 1; k <= n; ++k) {
+        const int rr = 2 * k - 1, ri = 2 * k;
+        A += Real(2) * (linr(f.lp, rr, p) * C[k] - linr(f.lp, ri, p) * S[k]);
+        dA += Real(2) * (linr(f.dlp, rr, p) * C[k] - linr(f.dlp, ri, p) * S[k]);
+        dAt += Real(2 * k) * (-linr(f.lpr, rr, p) * S[k] - linr(f.lpr, ri, p) * C[k]);
+    }
+}
 KOKKOS_INLINE_FUNCTION PFields gather(const SliceFields& f, const PGeo& p, int nm, bool needB) {
     PFields o;
     if (nm <= 1) {
@@ -99,8 +112,11 @@ KOKKOS_INLINE_FUNCTION PFields gather(const SliceFields& f, const PGeo& p, int n
         else
             o.Bx = o.By = Real(0);
     }
-    if (f.laser) { o.A = lin(f.aa, p); o.dA = lin(f.daa, p); }
-    else o.A = o.dA = Real(0);
+    o.dAt = Real(0);
+    if (f.laser) {
+        if (f.nlp == 0) { o.A = lin(f.aa, p); o.dA = lin(f.daa, p); }
+        else laser_gather(f, p, o.A, o.dA, o.dAt);
+    } else o.A = o.dA = Real(0);
     return o;
 }
 } // namespace
@@ -443,7 +459,12 @@ void PlasmaSpecies::deposit(const SliceSources& s, const SliceFields& f) const {
         const Real q = q0 * zi, qm = qm0 * zi;
         const Real PX = px(i), PY = py(i), D = dl(i);
         const PGeo p = geometry(g, x(i), y(i));
-        const Real A = laser ? qm * qm * lin(aa, p) : Real(0);   // ponderomotive: qhat^2 <a^2>
+        Real A = laser ? qm * qm * lin(aa, p) : Real(0);   // ponderomotive: qhat^2 <a^2>
+        if (laser && f.nlp > 0) {
+            Real la, ld, lt;
+            laser_gather(f, p, la, ld, lt);
+            A = qm * qm * la;
+        }
         const Real gam = (Real(1) + PX * PX + PY * PY + A + D * D) / (Real(2) * D);
         const Real invd = Real(1) / D;
         const Real pz = gam - D;
@@ -554,8 +575,13 @@ void PlasmaSpecies::deposit_S(const SliceFields& f, const MVector& S) const {
         const Real ur = p.c * ux + p.s * uy, uth = p.c * uy - p.s * ux;
         const Real dD = qm * ((PX * F.Wx + PY * F.Wy) * invd - F.Ez);
         // du+/dxi without the B_perp part (that part is -i chi B+, treated implicitly)
-        const Real ax = (qm * (gam * F.Wx + PY * F.Bz) * invd + fp * p.c) * invd - PX * dD * invd * invd;
-        const Real ay = (qm * (gam * F.Wy - PX * F.Bz) * invd + fp * p.s) * invd - PY * dD * invd * invd;
+        Real ax = (qm * (gam * F.Wx + PY * F.Bz) * invd + fp * p.c) * invd - PX * dD * invd * invd;
+        Real ay = (qm * (gam * F.Wy - PX * F.Bz) * invd + fp * p.s) * invd - PY * dD * invd * invd;
+        if (f.nlp > 0) {   // azimuthal ponderomotive force of a laser with modes
+            const Real ft = -Real(0.5) * qm * qm * F.dAt * invd;
+            ax -= ft * p.s * invd;
+            ay += ft * p.c * invd;
+        }
         const Real wq = wi * q;
         // term_k = [a+ W + u+ u_r W' - i k u+ (u_th/r) W] e^{-i k th}
         auto add_mode = [&](int k, int rr, int ri, Real ck, Real sk) {
@@ -627,6 +653,7 @@ void PlasmaSpecies::push(const SliceFields& f, Real dxi) {
     const int nm = nm_;
     const bool trap = trap_;
     auto tw = tw_; auto txi = txi_; auto tpz = tpz_; auto ntrap = ntrap_;
+    const bool lmodes = f.laser && f.nlp > 0;
     Kokkos::parallel_for("plasma.push", Range(0, Np_), KOKKOS_LAMBDA(int i) {
         const Real wi = w(i);
         if (wi == Real(0)) return;
@@ -648,6 +675,11 @@ void PlasmaSpecies::push(const SliceFields& f, Real dxi) {
         fv[2] = qm * (gam * F.Wx * invd + F.By + PY * F.Bz * invd) + fp * p.c;
         fv[3] = qm * (gam * F.Wy * invd - F.Bx - PX * F.Bz * invd) + fp * p.s;
         fv[4] = qm * ((PX * F.Wx + PY * F.Wy) * invd - F.Ez);
+        if (lmodes) {   // azimuthal ponderomotive force of a laser with modes
+            const Real ft = -Real(0.5) * qm * qm * F.dAt * invd;
+            fv[2] -= ft * p.s;
+            fv[3] += ft * p.c;
+        }
         if (first || fresh(i)) {      // start (or restart after birth / ionization): first order
             for (int sl = 0; sl < ord; ++sl)
                 for (int v = 0; v < 5; ++v) hist(sl, v, i) = fv[v];
