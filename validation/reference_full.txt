@@ -573,3 +573,12 @@ QUARZ M = 2:  t   max|x_c| QUARZ / linear 3D   L2 rel. diff x_c(xi)   max rel. d
       1600   3.3360e-02 / 3.4401e-02   7.901e-02   1.744e-02       1.53
       2000   3.9503e-02 / 4.0667e-02   1.713e-01   8.382e-02       1.81
    worst L2 rel. diff (t > 0): 1.713e-01
+== 35. hosing of a thin matched top-hat (KV) beam (linear regime): QUARZ vs the closed analytic centroid equations ==
+QUARZ M = 1 (dt = 5):  t   max|x_c| QUARZ / linear 3D   L2 rel. diff x_c(xi)   max rel. diff sigma_y(xi)   growth
+         0   2.1472e-03 / 2.1475e-03   1.969e-04   1.767e-04       1.00
+       400   2.1507e-03 / 2.1483e-03   7.731e-03   5.220e-03       1.00
+       800   2.2191e-03 / 2.2935e-03   2.438e-02   2.678e-02       1.07
+      1200   3.7362e-03 / 3.8708e-03   5.156e-02   9.267e-02       1.80
+      1600   9.0727e-03 / 9.2999e-03   6.182e-02   1.860e-01       4.33
+      2000   2.0262e-02 / 2.0053e-02   1.001e-01   2.583e-01       9.34
+   worst L2 rel. diff (t > 0): 1.001e-01

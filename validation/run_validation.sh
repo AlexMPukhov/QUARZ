@@ -1054,9 +1054,9 @@ sec34() {
 
 sec35() {
     echo "== 35. hosing of a thin matched top-hat (KV) beam (linear regime): QUARZ vs the closed analytic centroid equations =="
-    # quiet (Sobol) beam, radius a = 0.03, tilt 2e-4; full: 8.4e6 particles, dt = 5 to t = 2000; quick: 2.1e6, dt = 10 to t = 1200
+    # quiet (Sobol) beam, radius a = 0.03, tilt 2e-4, 8.4e6 particles (fewer: sampling noise); full: dt = 5 to t = 2000; quick: dt = 10 to t = 1200
     local P="0.02 0.03 4 -12 -24 2e-4 1000"
-    python3 hose_theory.py gen out_hth_beam.bin $P $(q 6400000 1600000) > /dev/null
+    python3 hose_theory.py gen out_hth_beam.bin $P 6400000 > /dev/null
     $QS hose_theory.in driver.file=out_hth_beam.bin time.dt=$(q 5 10) time.steps=$(q 400 120) \
         output.beam_every=$(q 80 40) output.dir=out_hth_q > /dev/null
     python3 hose_theory.py run out_hth_ref.npz 400 $(q 5 3) $P > /dev/null
