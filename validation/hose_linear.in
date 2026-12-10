@@ -1,0 +1,21 @@
+xi.convention = z-t
+# Hosing of a long, weak, tilted electron beam in a uniform plasma (linear regime, n_b = 0.02 n0):
+# QUARZ against the independent Cartesian linear 3D model hose_linear.py (same particles, file hose_beam.bin
+# from "python3 hose_linear.py gen hose_beam.bin").
+grid.m_max  = 1
+grid.type   = uniform
+grid.rmax   = 6.0
+grid.dr     = 0.01
+xi.min  = -24
+xi.max  = 0
+xi.step = 0.05
+time.dt    = 20
+time.steps = 200
+plasma.species = electrons
+electrons.ppc  = 4
+beams = driver
+driver.profile = file
+driver.file    = hose_beam.bin
+output.dir        = out_hose_linear
+output.every      = 0
+output.beam_every = 20
