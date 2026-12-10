@@ -270,8 +270,10 @@ neutral.
 **Beams** are 3D macro-particles (x, y, p_x, p_y, p_z, ξ, w) pushed in lab
 time. The fields at a particle are the mode sums at its azimuth.
 - **Quiet start:** `nsym` places every sampled particle at `nsym` azimuths
-  around the centroid, which removes the m = 1 sampling noise of a symmetric
-  beam exactly.
+  around the centroid, which removes the sampling noise of a symmetric beam in every mode m that is not a
+  multiple of `nsym`. With modes up to M use `nsym` > M (a warning is printed otherwise): with
+  `nsym` = 4 and M = 4 the mode m = 4 gets the full noise of the beam and changes the hosing of the
+  `examples/hosing.in` driver by 30 % at the head.
 - **Offsets and tilts:** a beam can be given a transverse offset (`x0`,
   `y0`), a centroid tilt (`x_slope`, `y_slope`) and an angle (`xp0`, `yp0`).
 - **Analytic rigid beams** (`analytic = 1`) are deposited noise-free directly
@@ -2117,7 +2119,7 @@ comparison, the blowout on the stretched grid, and the SMI run.
 - With M = 1, keep beam offsets small compared with the beam and
   bubble sizes; the m ≥ 2 content is dropped. For offsets comparable with the beam size (nonlinear
   hosing) raise M until the quantity of interest converges (e.g. the centroid amplitude of the tail).
-  Use `nsym` (≥ 2) or `analytic = 1` beams so that sampling noise does not seed spurious m = 1.
+  Use `nsym` > M or `analytic = 1` beams so that sampling noise does not seed spurious modes.
 - The wall conditions of the modes m ≥ 1 are Dirichlet, so R should be large compared
   with the bubble.
 - The E_z spike at the closure of a strongly nonlinear bubble is
