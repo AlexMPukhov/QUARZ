@@ -133,10 +133,10 @@ acceleration by W⊥, B_z (and E_z through Δ) plus transport of the current.
 - **modes = 0:** each particle represents a ring, and the fields are
   axisymmetric.
 - **M ≥ 1:** every ring is split into `ntheta` particles at equidistant azimuths (default 4M + 4,
-  at least 2M + 2). Each particle moves in the full 3D field Σ_m and deposits into all modes. Proposal of
-  this version (2026-12-10): plasma particles, not rings carrying mode amplitudes, because in nonlinear hosing
+  at least 2M + 2). Each particle moves in the full 3D field Σ_m and deposits into all modes. Plasma
+  particles (Cartesian), not rings carrying mode amplitudes, because in nonlinear hosing
   the plasma electrons cross the axis and the bubble boundary is sharp in θ; a ring with mode amplitudes would
-  need its own nonlinear closure there.
+  need its own nonlinear closure there. Accepted by Alexander Pukhov on 2026-12-10 ("I'd prefer stay with cartesian particles").
 
 The equations of motion, with q̂ = q/m:
 
