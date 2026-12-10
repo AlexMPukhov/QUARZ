@@ -799,7 +799,8 @@ an initially empty species). Three channels:
   dominated the GPU time on grids with thousands of radial nodes. All three
   are selectable with `solver.tridiag`.
 - **Convergence.** Second order on uniform and smoothly stretched grids.
-  Measured orders are 1.9–2.0 for L₀, L₁ and L₂; see `tests/test_solvers.cpp`.
+  Measured orders are 1.9–2.0 for L₀, L₁ and L₂, and 2.0 for L_n − χ, n = 1 … 6, on uniform and stretched grids;
+  see `tests/test_solvers.cpp`.
 - **Grid ratio.** Keep neighbouring cell ratios at or below about 1.1
   (`grid.max_ratio`). Abrupt jumps reduce accuracy locally to first order, and
   the code warns if the ratio exceeds 1.25.
@@ -1673,6 +1674,7 @@ A planted bug (π changed by 0.3 %) is caught by the quick mode in 4 of 6 sectio
 | Unit: stochastic radiation reaction (`test_radiation`) | zero-inflated Gamma sampler: exact zero probability, mean and variance; shape vs the exact compound-Poisson synchrotron emission (see section 26 below) |
 | Unit: tridiagonal (M = 16 … 9001) | Thomas, PCR and partition all at round-off level (≤ 7·10⁻¹⁶) |
 | Unit: L₀, L₁ (flux and Dirichlet wall), L₂ with χ, manufactured solutions | second order: measured 1.9–2.0 on uniform and 1.98–2.0 on stretched grids (h₀ = 0.01 → 0.00125, ratio ≤ 1.05) |
+| Unit: L_n − χ, n = 1 … 6 (the modes m ≤ M and B⊥ up to n = M + 1), f = rⁿ(e^{−r²} − e^{−R²}) | second order 2.00 for every n on uniform and stretched grids; max error 3.5·10⁻⁶ (n = 1) … 4.1·10⁻⁵ (n = 6) at h₀ = 0.00125 |
 | Cartesian particle rewrite, `modes = 0`, vs the earlier ring version | linear wake and blowout fields agree to 10⁻¹⁰–10⁻¹³; beam energies identical |
 | `modes = 1`, centred beam (quiet start) | m = 0 identical to `modes = 0` to 10⁻¹³; all m = 1 fields ≤ 5·10⁻¹⁵ |
 | Unit: uniform plasma deposit, stretched grid | exact to 5·10⁻¹³, including the axis node |
@@ -1691,6 +1693,9 @@ A planted bug (π changed by 0.3 %) is caught by the quick mode in 4 of 6 sectio
 | Position-dependent spreads (`test_profiles`) | beam std(p_x) follows 0.01 + 0.5\|x\| within 1–3 %, std(p_z) follows 10(ξ − 4) within 0.5 % together with a chirp, constant `uy_std` within 3 %; plasma std(p_x)/uth(r, z) = 1.00 ± 0.03 (modes 0 and 1); constant spreads reproduce earlier runs bit for bit |
 | Asymmetric plasma n = 1 + 0.2x with `modes = 1` | n_e0 = 1 to 2·10⁻¹¹; n_e,c = 0.2 r to 6·10⁻⁵; n_e,s ≤ 10⁻¹³ |
 | `modes = 1`: offset beam (x₀ = 0.05) in an ion channel, γ = 1000 | centroid x_c(t) = x₀ cos(t/√(2γ)) to 0.26 %; ⟨y⟩ ≤ 2·10⁻⁷ |
+| `grid.m_max` = 0 and 1 vs QUARZ 2.0 (main, 58a0dac), 1 OpenMP thread: 15 decks (linear wake uniform/stretched, blowout, hosing with Picard 1 and 3, betatron, laser channel, LWFA with ionization, ion motion, Trojan horse, slow particles, MPI slip deck serial and on 3 ranks, gain) | all 98 output files bit-identical |
+| Modes m = 0 … 3: linear wake of an analytic driver displaced by d = σ_r = 0.5 at 37° (cos and sin parts in every mode) vs the Green's function I_m(r<)K_m(r>) of each mode (section 33) | L2 errors of ψ, E_z, W_r, W_θ: uniform dr = 0.01: m = 0 0.06–0.1 %, m = 1 0.08–0.1 %, m = 2 0.13–0.33 %, m = 3 0.19–0.28 %; stretched 0.002 → 0.05: ≤ 0.41 %. M = 5: m = 4 ≤ 0.40 %, m = 5 ≤ 0.62 % (amplitudes 10⁻⁷–10⁻⁸ of a ψ₀ of 3·10⁻⁴). 4·10⁶ macro-particles instead of the analytic beam: m = 0, 1 ≤ 0.5 %, m = 2, 3 1–7 % (sampling noise) |
+| Modes, nonlinear: blowout (n_b = 10, σ_r = 0.3) of a driver displaced by d vs the centred (m = 0) run translated by d, first bucket, r < 1.5 (translation invariance) | d = 0.15: M = 1 / 2 / 3 / 4 / 6: ψ 0.50 / 0.16 / 0.069 / 0.042 / 0.020 %, W⊥ 3.0 / 1.4 / 1.0 / 0.8 / 0.5 %, B⊥ 3.1 / 0.7 / 0.4 / 0.3 / 0.2 %. d = σ_r = 0.3: ψ 1.7 / 0.65 / 0.23 / 0.14 / 0.076 %, W⊥ 8.3 / 3.6 / 2.1 / 1.7 / 1.2 %, B⊥ 10.5 / 2.7 / 0.9 / 0.6 / 0.4 %, E_z 4.4 / 2.0 / 1.4 / 1.1 / 0.8 %: converges with M |
 
 **openPMD output** (`validation/check_openpmd.py`, `validation/cmp_openpmd.py`):
 written together with the native files (`output.format = both`) and compared with them.

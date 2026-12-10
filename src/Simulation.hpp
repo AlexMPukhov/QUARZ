@@ -45,10 +45,10 @@ namespace quarz {
 // diagnostics-only arrays stored per slice
 //   m = 0: psi0, ne0, ni0;  m >= 1: psi_m, ne_m, ni_m (real, imaginary part; 6 per mode, after the previous modes)
 enum DiagComp : int { D_PSI0 = 0, D_NE0, D_NI0, D_PSI1R, D_PSI1I, D_NE1R, D_NE1I, D_NI1R, D_NI1I, D_NC0 = 3, D_NC1 = 9 };
-inline constexpr int d_ncomp(int nm) { return 3 + 6 * nm; }
-inline constexpr int d_psi(int m, int ri) { return m == 0 ? int(D_PSI0) : 3 + 6 * (m - 1) + ri; }
-inline constexpr int d_ne(int m, int ri) { return m == 0 ? int(D_NE0) : 3 + 6 * (m - 1) + 2 + ri; }
-inline constexpr int d_ni(int m, int ri) { return m == 0 ? int(D_NI0) : 3 + 6 * (m - 1) + 4 + ri; }
+KOKKOS_INLINE_FUNCTION constexpr int d_ncomp(int nm) { return 3 + 6 * nm; }
+KOKKOS_INLINE_FUNCTION constexpr int d_psi(int m, int ri) { return m == 0 ? int(D_PSI0) : 3 + 6 * (m - 1) + ri; }
+KOKKOS_INLINE_FUNCTION constexpr int d_ne(int m, int ri) { return m == 0 ? int(D_NE0) : 3 + 6 * (m - 1) + 2 + ri; }
+KOKKOS_INLINE_FUNCTION constexpr int d_ni(int m, int ri) { return m == 0 ? int(D_NI0) : 3 + 6 * (m - 1) + 4 + ri; }
 // name of the cos / sin amplitude of mode m >= 1 of a field: <base>_c, <base>_s (m = 1), <base>_c<m>, <base>_s<m>
 inline std::string mode_name(const std::string& base, int m, bool sine) {
     return base + (sine ? "_s" : "_c") + (m == 1 ? std::string() : std::to_string(m));

@@ -677,16 +677,20 @@ void Simulation::store_slice(int kl) {
     SliceSources s = src_;
     auto F = fld;
     auto D = diag;
-    const int nk = 2 * nm + 1;   // V+ modes q = 1 - nm .. 1 + nm (counter from 0: see solve_bplus)
+    // V+ modes q = 1 - nm .. 1 + nm: one kernel per mode with the indices computed on the host (a device loop
+    // over q here ran past q = 1 + nm in the CUDA build of nvcc 13.0, sm_120)
+    const View2D wpc = f.wp.c, bpc = f.bp.c;
+    for (int q = 1 - nm; q <= 1 + nm; ++q) {
+        const int vr = vrow_re(q, Ms), vi = vrow_im(q, Ms);
+        const int e0 = f_ep(q, 0), e1 = f_ep(q, 1), b0 = f_bp(q, 0), b1 = f_bp(q, 1);
+        Kokkos::parallel_for("store_v", Range(0, M), KOKKOS_LAMBDA(int j) {
+            F(k, j, e0) = wpc(vr, j) + bpc(vi, j);
+            F(k, j, e1) = wpc(vi, j) - bpc(vr, j);
+            F(k, j, b0) = bpc(vr, j);
+            F(k, j, b1) = bpc(vi, j);
+        });
+    }
     Kokkos::parallel_for("store", Range(0, M), KOKKOS_LAMBDA(int j) {
-        for (int iq = 0; iq < nk; ++iq) {
-            const int q = 1 - nm + iq;
-            const int vr = vrow_re(q, Ms), vi = vrow_im(q, Ms);
-            F(k, j, f_ep(q, 0)) = f.wp.c(vr, j) + f.bp.c(vi, j);
-            F(k, j, f_ep(q, 1)) = f.wp.c(vi, j) - f.bp.c(vr, j);
-            F(k, j, f_bp(q, 0)) = f.bp.c(vr, j);
-            F(k, j, f_bp(q, 1)) = f.bp.c(vi, j);
-        }
         F(k, j, F_EZ0) = f.ez.c(0, j);
         F(k, j, F_BZ0) = f.bz.c(0, j);
         D(k, j, D_PSI0) = f.psi.c(0, j);
