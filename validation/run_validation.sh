@@ -1041,12 +1041,13 @@ sec33() {
 
 sec34() {
     echo "== 34. hosing of a long weak beam (linear regime): QUARZ M = 1, 2 vs the independent linear 3D model =="
-    local ST=$(q 200 60)
+    # dt = 10 (deck), t = 2000 (quick: 800); beam with 8 rotated copies (no sampling noise in m = 1 .. 7)
+    local ST=$(q 200 80)
     python3 hose_linear.py gen out_hose_beam.bin > /dev/null
     for m in 1 2; do
         $QS hose_linear.in grid.m_max=$m driver.file=out_hose_beam.bin time.steps=$ST output.dir=out_hose_q$m > /dev/null
     done
-    python3 hose_linear.py run out_hose_beam.bin out_hose_ref.npz 20 $ST 20 > /dev/null
+    python3 hose_linear.py run out_hose_beam.bin out_hose_ref.npz 10 $ST 40 > /dev/null
     for m in 1 2; do python3 hose_linear.py cmp out_hose_ref.npz out_hose_q$m "QUARZ M = $m"; done
     rm -rf out_hose_*
 }
