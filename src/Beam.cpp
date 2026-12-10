@@ -51,9 +51,9 @@ OpenPMDBeamRequest openpmd_request(const Config& cfg, const std::string& p) {
 }
 } // namespace
 
-Beam::Beam(const Config& cfg, const std::string& name, const RadialGrid& grid, const BeamGrid& bg, bool mode1,
+Beam::Beam(const Config& cfg, const std::string& name, const RadialGrid& grid, const BeamGrid& bg, int m_max,
            const double* qm, double tau_default_s)
-    : name_(name), grid_(grid), bg_(bg), m1_(mode1) {
+    : name_(name), grid_(grid), bg_(bg), m1_(m_max >= 1), nm_(m_max) {
     q_ = qm ? qm[0] : cfg.get_double(name + ".charge", -1.0);
     m_ = qm ? qm[1] : cfg.get_double(name + ".mass", 1.0);
     // an openPMD beam takes the charge and mass of the species in the file unless the deck sets them
@@ -273,7 +273,7 @@ Beam::Beam(const Config& cfg, const std::string& name, const RadialGrid& grid, c
         // slopes d x_c / d xi_user -> internal d x_c / d xi = -slope
         an_xs_ = -cfg.get_double(name + ".x_slope", 0.0); an_ys_ = -cfg.get_double(name + ".y_slope", 0.0);
         if (!m1_ && (an_x0_ != 0 || an_y0_ != 0 || an_xs_ != 0 || an_ys_ != 0))
-            throw std::runtime_error(name + ": transverse offsets/tilts need azimuthal mode 1 (modes = 1)");
+            throw std::runtime_error(name + ": transverse offsets/tilts need the azimuthal modes m >= 1 (grid.m_max >= 1)");
         Np_ = 0;
         for (View1D* v : {&x_, &y_, &px_, &py_, &pz_, &xi_, &w_}) *v = View1D(name + ".empty", 0);
         return;
@@ -311,6 +311,31 @@ KOKKOS_INLINE_FUNCTION void bessel_i01_scaled(Real z, Real& i0, Real& i1) {
 }
 } // namespace
 
+// e^{-z} I_m(z) for m = 0 .. nm (z >= 0), from e^{-z} I_0, e^{-z} I_1: power series for small z (upward recurrence
+// is unstable there), upward recurrence I_{m+1} = I_{m-1} - (2m/z) I_m for z > max(2 nm, 12)
+KOKKOS_INLINE_FUNCTION void bessel_im_scaled(Real z, int nm, Real i0, Real i1, Real* out) {
+    out[0] = i0;
+    if (nm >= 1) out[1] = i1;
+    if (nm < 2) return;
+    if (z > Real(2 * nm) && z > Real(12)) {
+        for (int m = 1; m < nm; ++m) out[m + 1] = out[m - 1] - Real(2 * m) / z * out[m];
+        return;
+    }
+    const Real h = Real(0.5) * z, q = h * h, ez = Kokkos::exp(-z);
+    Real hm = h;   // (z/2)^m / m!
+    for (int m = 1; m <= nm; ++m) {
+        if (m > 1) hm *= h / Real(m);
+        if (m < 2) continue;
+        Real t = hm, s = hm;
+        for (int k = 1; k < 200; ++k) {
+            t *= q / (Real(k) * Real(k + m));
+            s += t;
+            if (t < Real(1e-17) * s) break;
+        }
+        out[m] = s * ez;
+    }
+}
+
 // Analytic Gaussian displaced by c = (c_x, c_y) = d (cos phi, sin phi):
 //   exp(-(r^2 + d^2 - 2 r d cos(th - phi)) / 2 s^2) = e^{-(r-d)^2/2s^2} [e^{-z} I0(z) + 2 e^{-z} I1(z) cos(th - phi) + ...]
 //   z = r d / s^2  ->  mode 0: e^{-(r-d)^2/2s^2} e^{-z}I0(z);  mode 1 coefficient f1 = e^{-(r-d)^2/2s^2} e^{-z}I1(z) e^{-i phi}
@@ -322,6 +347,7 @@ void Beam::deposit_analytic(const View3D& src) const {
     const Real q = q_, n0 = an_n0_, s2 = an_sr_ * an_sr_, xi0 = an_xi0_, sxi = an_sxi_, len = an_len_;
     const Real cut = an_cut_head_, x0 = an_x0_, y0 = an_y0_, xs = an_xs_, ys = an_ys_;
     const bool flat = an_flat_, m1 = m1_;
+    const int nm = nm_;
     const Real gam = an_gamma_;
     const Real vz = Kokkos::sqrt(Real(1) - Real(1) / (gam * gam));
     const Real omvz = Real(1) / (gam * gam * (Real(1) + vz));
@@ -350,20 +376,31 @@ void Beam::deposit_analytic(const View3D& src) const {
             src(k, j, B_RHO1R) += f1r;  src(k, j, B_RHO1I) += f1i;
             src(k, j, B_RT1R) += f1r * omvz;  src(k, j, B_RT1I) += f1i * omvz;
             src(k, j, B_JZ1R) += f1r * vz;  src(k, j, B_JZ1I) += f1i * vz;
+            if (nm >= 2) {   // f_m = env e^{-z} I_m(z) e^{-i m phi}
+                Real im[MAX_MODES + 1], C[MAX_MODES + 2], S[MAX_MODES + 2];
+                bessel_im_scaled(z, nm, i0, i1, im);
+                harmonics(cp, sp, nm, C, S);
+                for (int m = 2; m <= nm; ++m) {
+                    const Real fr = env * im[m] * C[m], fi = -env * im[m] * S[m];
+                    src(k, j, b_rho(m, 0)) += fr;  src(k, j, b_rho(m, 1)) += fi;
+                    src(k, j, b_rt(m, 0)) += fr * omvz;  src(k, j, b_rt(m, 1)) += fi * omvz;
+                    src(k, j, b_jz(m, 0)) += fr * vz;  src(k, j, b_jz(m, 1)) += fi * vz;
+                }
+            }
         }
     });
 }
 
 // ---------------------------------------------------------------------------
 // Parsed rigid beam: modes of rho(r, theta, xi) by azimuthal quadrature at every node
-//   rho0 = < rho >,  rho1 = < rho e^{-i theta} >   (NQ-point rule, exact for |m| < NQ - 1)
+//   rho0 = < rho >,  rho_m = < rho e^{-i m theta} >   (NQ-point rule, exact for |m| < NQ - 1)
 void Beam::deposit_analytic_parsed(const View3D& src) const {
     const GridD g = grid_.d;
     const int K = bg_.nloc, M = grid_.N + 1;
     const Real xmin = bg_.xi_min, dxi = bg_.dxi;
     const int k0 = bg_.k0;   // local slice k is global slice k0 + k (same rounding as a serial run)
     const Real q = q_;
-    const bool m1 = m1_;
+    const int nm = nm_;
     const ParserExec f = dens_.exec();
     const Real gam = an_gamma_;
     const Real vz = Kokkos::sqrt(Real(1) - Real(1) / (gam * gam));
@@ -372,23 +409,27 @@ void Beam::deposit_analytic_parsed(const View3D& src) const {
     Kokkos::parallel_for("beam.analytic_parsed", Kokkos::MDRangePolicy<ExecSpace, Kokkos::Rank<2>>({0, 0}, {K, M}),
                          KOKKOS_LAMBDA(int k, int j) {
         const Real xi = xmin + (k0 + k) * dxi, r = g.r(j);
-        Real n0 = 0, nr = 0, ni = 0;
+        Real n0 = 0, nr[MAX_MODES + 1], ni[MAX_MODES + 1];
+        for (int m = 1; m <= nm; ++m) nr[m] = ni[m] = 0;
         for (int l = 0; l < NQ; ++l) {
             const Real th = Real(2) * Real(PI) * l / NQ, c = Kokkos::cos(th), s = Kokkos::sin(th);
             const Real n = f(r * c, r * s, xi_to_user(xi));   // parsed functions take the user xi
-            n0 += n; nr += n * c; ni -= n * s;
+            n0 += n;
+            Real C[MAX_MODES + 2], S[MAX_MODES + 2];
+            harmonics(c, s, nm, C, S);
+            for (int m = 1; m <= nm; ++m) { nr[m] += n * C[m]; ni[m] -= n * S[m]; }
         }
-        n0 /= NQ; nr /= NQ; ni /= NQ;
-        if (j == 0) { nr = 0; ni = 0; }
+        n0 /= NQ;
+        for (int m = 1; m <= nm; ++m) { nr[m] /= NQ; ni[m] /= NQ; if (j == 0) { nr[m] = 0; ni[m] = 0; } }
         const Real rho0 = q * n0;
         src(k, j, B_RHO0) += rho0;
         src(k, j, B_RT0) += rho0 * omvz;
         src(k, j, B_JZ0) += rho0 * vz;
-        if (m1) {
-            const Real fr = q * nr, fi = q * ni;
-            src(k, j, B_RHO1R) += fr;  src(k, j, B_RHO1I) += fi;
-            src(k, j, B_RT1R) += fr * omvz;  src(k, j, B_RT1I) += fi * omvz;
-            src(k, j, B_JZ1R) += fr * vz;  src(k, j, B_JZ1I) += fi * vz;
+        for (int m = 1; m <= nm; ++m) {
+            const Real fr = q * nr[m], fi = q * ni[m];
+            src(k, j, b_rho(m, 0)) += fr;  src(k, j, b_rho(m, 1)) += fi;
+            src(k, j, b_rt(m, 0)) += fr * omvz;  src(k, j, b_rt(m, 1)) += fi * omvz;
+            src(k, j, b_jz(m, 0)) += fr * vz;  src(k, j, b_jz(m, 1)) += fi * vz;
         }
     });
 }
@@ -411,8 +452,9 @@ void Beam::init_parsed(const Config& cfg) {
     const auto ppc = cfg.get_list(p + ".ppc");
     const int pr = ppc.size() > 0 ? std::stoi(ppc[0]) : 1;
     const int pxi = ppc.size() > 1 ? std::stoi(ppc[1]) : 1;
-    const int nth = cfg.get_int(p + ".ntheta", m1_ ? 8 : 1);
-    if (m1_ && nth < 4) throw std::runtime_error(p + ".ntheta must be >= 4 with modes = 1");
+    const int nth = cfg.get_int(p + ".ntheta", m1_ ? 4 * nm_ + 4 : 1);
+    if (m1_ && nth < 2 * nm_ + 2)
+        throw std::runtime_error(p + ".ntheta must be >= 2 m_max + 2 = " + std::to_string(2 * nm_ + 2));
     if (pr < 1 || pxi < 1 || nth < 1 || x1 <= x0 || rmax <= 0) throw std::runtime_error(p + ": bad parsed-beam sampling parameters");
 
     Parser ux, uy, uz;
@@ -573,7 +615,7 @@ void Beam::init_gaussian(const Config& cfg) {
     const double cxs = -cfg.get_double(p + ".x_slope", 0.0), cys = -cfg.get_double(p + ".y_slope", 0.0);
     const double xp0 = cfg.get_double(p + ".xp0", 0.0), yp0 = cfg.get_double(p + ".yp0", 0.0);
     if (!m1_ && (cx0 != 0 || cy0 != 0 || cxs != 0 || cys != 0 || xp0 != 0 || yp0 != 0))
-        throw std::runtime_error(p + ": transverse offsets/tilts need azimuthal mode 1 (modes = 1)");
+        throw std::runtime_error(p + ": transverse offsets/tilts need the azimuthal modes m >= 1 (grid.m_max >= 1)");
     Np_ = cfg.get_int(p + ".nparticles", 100000);
     // quiet start: every sampled particle is replicated at nsym azimuths around the beam
     // centroid (removes the m = 1 sampling noise of a symmetric beam exactly)
@@ -810,7 +852,7 @@ void Beam::deposit(const View3D& src) const {
     const int k0 = bg_.k0, nloc = bg_.nloc;
     const bool ngp = bg_.ngp;
     const Real R = grid_.R;
-    const bool m1 = m1_;
+    const int nm = nm_;
     const bool zstep = zstep_;
     const Real vzmin = vz_min_;
     Kokkos::parallel_for("beam.deposit", Range(0, Np_), KOKKOS_LAMBDA(int i) {
@@ -838,8 +880,9 @@ void Beam::deposit(const View3D& src) const {
         g.weights(r, j, t);
         const Real Wr[2] = {Real(1) - t, t};
         const Real Wk[2] = {Real(1) - tk, tk};
+        Real C[MAX_MODES + 2], S[MAX_MODES + 2];
+        if (nm >= 1) harmonics(c, s, nm + 1, C, S);
         for (int a = 0; a < (ngp ? 1 : 2); ++a) {
-            const int kk = k + a - k0;          // local slice
             if (kk < 0 || kk >= nloc) continue;
             for (int b = 0; b < 2; ++b) {
                 const int jj = j + b;
@@ -849,18 +892,19 @@ void Beam::deposit(const View3D& src) const {
                 Kokkos::atomic_add(&src(kk, jj, B_JP1R), d * vr);
                 Kokkos::atomic_add(&src(kk, jj, B_JP1I), d * vt);
                 Kokkos::atomic_add(&src(kk, jj, B_RHO0), d);
-                if (m1) {
-                    Kokkos::atomic_add(&src(kk, jj, B_RT1R), d * omvz * c);
-                    Kokkos::atomic_add(&src(kk, jj, B_RT1I), -d * omvz * s);
-                    Kokkos::atomic_add(&src(kk, jj, B_JZ1R), d * vz * c);
-                    Kokkos::atomic_add(&src(kk, jj, B_JZ1I), -d * vz * s);
-                    Kokkos::atomic_add(&src(kk, jj, B_RHO1R), d * c);
-                    Kokkos::atomic_add(&src(kk, jj, B_RHO1I), -d * s);
-                    Kokkos::atomic_add(&src(kk, jj, B_JP0R), d * vx);
-                    Kokkos::atomic_add(&src(kk, jj, B_JP0I), d * vy);
-                    const Real c2 = c * c - s * s, s2 = Real(2) * c * s;
-                    Kokkos::atomic_add(&src(kk, jj, B_JP2R), d * (vx * c2 + vy * s2));
-                    Kokkos::atomic_add(&src(kk, jj, B_JP2I), d * (vy * c2 - vx * s2));
+                for (int m = 1; m <= nm; ++m) {   // < f e^{-i m th} >; J+ modes k = 1 -+ m
+                    const Real cm = C[m], sm = S[m];
+                    Kokkos::atomic_add(&src(kk, jj, b_rt(m, 0)), d * omvz * cm);
+                    Kokkos::atomic_add(&src(kk, jj, b_rt(m, 1)), -d * omvz * sm);
+                    Kokkos::atomic_add(&src(kk, jj, b_jz(m, 0)), d * vz * cm);
+                    Kokkos::atomic_add(&src(kk, jj, b_jz(m, 1)), -d * vz * sm);
+                    Kokkos::atomic_add(&src(kk, jj, b_rho(m, 0)), d * cm);
+                    Kokkos::atomic_add(&src(kk, jj, b_rho(m, 1)), -d * sm);
+                    const Real cl = C[m - 1], sl = S[m - 1], ch = C[m + 1], sh = S[m + 1];
+                    Kokkos::atomic_add(&src(kk, jj, b_jp(1 - m, 0)), d * (vx * cl - vy * sl));
+                    Kokkos::atomic_add(&src(kk, jj, b_jp(1 - m, 1)), d * (vy * cl + vx * sl));
+                    Kokkos::atomic_add(&src(kk, jj, b_jp(1 + m, 0)), d * (vx * ch + vy * sh));
+                    Kokkos::atomic_add(&src(kk, jj, b_jp(1 + m, 1)), d * (vy * ch - vx * sh));
                 }
             }
         }
@@ -1073,6 +1117,7 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
     const Real chiK = rr_chiK_, nK = rr_nK_;
     const uint64_t rkey = ion_mix(rr_seed_ ^ ion_mix(static_cast<uint64_t>(step) + 0x7a3c19ULL));
     const bool m1 = m1_;
+    const int nm = nm_;
     const int decay = move ? decay_ : 0;
     const bool zstep = zstep_;
     const Real vzmin = vz_min_;
@@ -1119,7 +1164,14 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
                    tk * ((Real(1) - t) * fld(k1, j, comp) + t * fld(k1, j + 1, comp));
         };
         Real Ex, Ey, Bx, By, Ez, Bz;
-        if (m1) {
+        if (nm >= 2) {
+            Real C[MAX_MODES + 2], S[MAX_MODES + 2];
+            harmonics(c, sn, nm + 1, C, S);
+            eval_vector_m(nm, C, S, [&](int q, int ri) { return bil(f_ep(q, ri)); }, Ex, Ey);
+            eval_vector_m(nm, C, S, [&](int q, int ri) { return bil(f_bp(q, ri)); }, Bx, By);
+            Ez = eval_scalar_m(nm, C, S, [&](int m, int ri) { return bil(f_ez(m, ri)); });
+            Bz = eval_scalar_m(nm, C, S, [&](int m, int ri) { return bil(f_bz(m, ri)); });
+        } else if (m1) {
             eval_vector(bil(F_EP0R), bil(F_EP0I), bil(F_EP1R), bil(F_EP1I), bil(F_EP2R), bil(F_EP2I), c, sn, true, Ex, Ey);
             eval_vector(bil(F_BP0R), bil(F_BP0I), bil(F_BP1R), bil(F_BP1I), bil(F_BP2R), bil(F_BP2I), c, sn, true, Bx, By);
             Ez = eval_scalar(bil(F_EZ0), bil(F_EZ1R), bil(F_EZ1I), c, sn, true);

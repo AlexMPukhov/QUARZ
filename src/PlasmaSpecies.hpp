@@ -2,8 +2,8 @@
 //
 // Particles are Cartesian in the transverse plane (x, y, p_x, p_y) with
 // Delta = gamma - p_z; with only the m = 0 mode each particle represents a ring
-// (fields are axisymmetric), with m = 1 the rings are split into n_theta
-// particles at different azimuths.  Momenta in units of m_s c.
+// (fields are axisymmetric), with m_max >= 1 the rings are split into n_theta
+// particles at different azimuths (macro-particles that move in the azimuth too).  Momenta in units of m_s c.
 //   q^ = q/m,  W+ = W_x + i W_y = (E_x - B_y) + i (E_y + B_x) = -(d_x + i d_y) psi
 //   dx/dxi   = p_x / Delta,               dy/dxi = p_y / Delta
 //   dp_x/dxi = q^ [ gamma W_x/Delta + B_y + p_y B_z/Delta ]
@@ -42,7 +42,7 @@ struct IonizeResult {
 class PlasmaSpecies {
 public:
     PlasmaSpecies(const Config& cfg, const std::string& name, const RadialGrid& grid, const DensityProfile& prof,
-                  bool mode1);
+                  int m_max);
 
     void load(Real z, unsigned long long seed);
 
@@ -139,7 +139,8 @@ private:
     std::string name_;
     const RadialGrid& grid_;
     DensityProfile prof_;
-    bool m1_ = false;
+    bool m1_ = false;   // m_max >= 1: the particles keep their azimuth
+    int nm_ = 0;        // m_max
     Real q_ = -1, m_ = 1;
     bool mobile_ = true;
     int ppc_ = 4;

@@ -3,6 +3,8 @@
 #endif
 #include "OpenPMDWriter.hpp"
 
+#include <cctype>
+
 #include "Beam.hpp"
 #include "Config.hpp"
 #include "Parallel.hpp"
@@ -25,7 +27,7 @@ namespace quarz {
 #ifndef QUARZ_USE_OPENPMD
 
 struct OpenPMDWriter::Impl {};
-OpenPMDWriter::OpenPMDWriter(const Config&, const std::string&, const RadialGrid&, const BeamGrid&, bool, double,
+OpenPMDWriter::OpenPMDWriter(const Config&, const std::string&, const RadialGrid&, const BeamGrid&, int, double,
                              const std::string&) {
     throw std::runtime_error("output.format = openpmd: this QUARZ build has no openPMD support "
                              "(install openPMD-api and reconfigure with -DopenPMD_ROOT=...)");
@@ -68,7 +70,8 @@ long long exscan_sum(long long) { return 0; }
 struct OpenPMDWriter::Impl {
     std::unique_ptr<openPMD::Series> series;
     std::string filename, backend;
-    bool m1 = false, native = false, si = false;
+    int nm = 0;   // m_max
+    bool native = false, si = false;
     double n0 = 0;                       // m^-3
     double uL = 1, uT = 1, uE = 1, uB = 1, uPsi = 1, uN = 1, uRho = 1, uW = 1, uQ = 1, uM = 1, uP = 1;
     double dt = 0;
@@ -85,13 +88,13 @@ struct OpenPMDWriter::Impl {
 bool OpenPMDWriter::available() { return true; }
 
 OpenPMDWriter::OpenPMDWriter(const Config& cfg, const std::string& outdir, const RadialGrid& grid, const BeamGrid& box,
-                             bool mode1, double dt, const std::string& prefix)
+                             int m_max, double dt, const std::string& prefix)
     : impl_(std::make_unique<Impl>()) {
     // group key with fallback to the main output key
     auto key = [&](const std::string& k) { return cfg.has(prefix + k) ? prefix + k : "output." + k; };
     Impl& I = *impl_;
     Comm& comm = Comm::world();
-    I.m1 = mode1;
+    I.nm = m_max;
     I.box = box;
     I.dt = dt;
     I.rnodes.assign(grid.r.begin(), grid.r.end());
@@ -213,7 +216,7 @@ void OpenPMDWriter::close() {
 
 std::string OpenPMDWriter::description() const {
     const Impl& I = *impl_;
-    const double mb = 8.0 * (I.m1 ? 3 : 1) * static_cast<double>(I.rout.size()) * I.box.nxi * 10 / 1048576.0;
+    const double mb = 8.0 * (2 * I.nm + 1) * static_cast<double>(I.rout.size()) * I.box.nxi * 10 / 1048576.0;
     char b[640];
     std::snprintf(b, sizeof(b),
                   "openPMD output: %s  (%s units; fields %s, %zu radial points%s; about %.0f MB per field output)",
@@ -221,7 +224,7 @@ std::string OpenPMDWriter::description() const {
                   I.native ? "on the native non-uniform nodes" : "on a uniform radial grid", I.rout.size(),
                   I.native ? "" : (", dr = " + std::to_string(I.rout.size() > 1 ? I.rout[1] : 0.0)).c_str(), mb);
     std::string out = b;
-    if (!I.native && mb > 4.0 * 8.0 * (I.m1 ? 3 : 1) * I.rnodes.size() * I.box.nxi * 10 / 1048576.0)
+    if (!I.native && mb > 4.0 * 8.0 * (2 * I.nm + 1) * I.rnodes.size() * I.box.nxi * 10 / 1048576.0)
         out += "\n  note: the uniform openPMD grid is much finer than the native one; limit it with "
                "output.openpmd_rmax / output.openpmd_dr, or use output.openpmd_grid = native";
     return out;
@@ -248,7 +251,7 @@ void OpenPMDWriter::write(int step, double t, const FieldTable* T, const std::ve
     const double zmin = xi_to_user(I.box.xi_min + (K - 1) * dxi);
 
     if (T) {
-        const int nm = I.m1 ? 3 : 1;
+        const int nm = 2 * I.nm + 1;   // thetaMode components: C_0, C_1, S_1, C_2, S_2, ...
         const size_t NR = I.rout.size();
         const Extent ext{static_cast<uint64_t>(nm), NR, static_cast<uint64_t>(K)};
         const Offset off{0, 0, static_cast<uint64_t>(K - k0 - KL)};
@@ -279,7 +282,7 @@ void OpenPMDWriter::write(int step, double t, const FieldTable* T, const std::ve
                 // geometry "other" (intended geometry first in geometryParameters) until the extension
                 // is part of the standard, so that readers of regular grids skip these meshes.
                 m.setGeometry("other");
-                m.setGeometryParameters(std::string("thetaMode;m=") + (I.m1 ? "2" : "1") + ";imag=+");
+                m.setGeometryParameters(std::string("thetaMode;m=") + std::to_string(I.nm + 1) + ";imag=+");
 #ifdef QUARZ_OPENPMD_GRID_COORDINATES
                 m.setGridCoordinates({rpath, ""});   // openPMD 2.0 form: coordinate data set
 #else
@@ -290,7 +293,7 @@ void OpenPMDWriter::write(int step, double t, const FieldTable* T, const std::ve
                 // limited to 64 KB, i.e. ~8190 nodes, and the run failed at the first output beyond that)
             } else {
                 m.setGeometry(Mesh::Geometry::thetaMode);
-                m.setGeometryParameters(std::string("m=") + (I.m1 ? "2" : "1") + ";imag=+");
+                m.setGeometryParameters(std::string("m=") + std::to_string(I.nm + 1) + ";imag=+");
             }
             m.setDataOrder(Mesh::DataOrder::C);
             m.setAxisLabels({"r", "z"});
@@ -305,8 +308,13 @@ void OpenPMDWriter::write(int step, double t, const FieldTable* T, const std::ve
             rc.setPosition(std::vector<double>{0.0, 0.0});
             rc.setUnitSI(unit);
             rc.resetDataset(Dataset(Datatype::DOUBLE, ext));
-            const std::function<double(int, int)>* f[3] = {T->find(name), nullptr, nullptr};
-            if (I.m1) { f[1] = T->find(name + "_c"); f[2] = T->find(name + "_s"); }
+            std::vector<const std::function<double(int, int)>*> f(nm, nullptr);
+            f[0] = T->find(name);
+            for (int q = 1; q <= I.nm; ++q) {
+                const std::string sfx = q == 1 ? std::string() : std::to_string(q);
+                f[2 * q - 1] = T->find(name + "_c" + sfx);
+                f[2 * q] = T->find(name + "_s" + sfx);
+            }
             for (int m = 0; m < nm; ++m)
                 if (!f[m]) throw std::runtime_error("openPMD: missing field component " + name);
             if (KL > 0) {
@@ -358,9 +366,15 @@ void OpenPMDWriter::write(int step, double t, const FieldTable* T, const std::ve
         scalar("n_e", "ne", udN, I.uN);
         scalar("n_i", "ni", udN, I.uN);
         scalar("rho_beam", "rhob", udRho, I.uRho);
+        // a mode component <base>_c, <base>_s, <base>_c<m>, <base>_s<m> of a field <base> in the table
+        auto is_mode = [&](const std::string& n) {
+            size_t e = n.size();
+            while (e > 0 && std::isdigit(static_cast<unsigned char>(n[e - 1]))) --e;
+            return I.nm > 0 && e > 2 && (n.compare(e - 2, 2, "_c") == 0 || n.compare(e - 2, 2, "_s") == 0) &&
+                   T->find(n.substr(0, e - 2)) != nullptr;
+        };
         for (const auto& c : T->comps)   // ion charge densities z n of the ionizable species
-            if (c.first.rfind("nz_", 0) == 0 && c.first.size() > 3 && c.first.substr(c.first.size() - 2) != "_c" &&
-                c.first.substr(c.first.size() - 2) != "_s")
+            if (c.first.rfind("nz_", 0) == 0 && c.first.size() > 3 && !is_mode(c.first))
                 scalar("n_z_" + c.first.substr(3), c.first, udN, I.uN);
         if (T->find("a_re")) {   // laser envelope a^ (normalised vector potential, dimensionless)
             Mesh L = it.meshes["laserEnvelope"];
