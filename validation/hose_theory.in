@@ -1,0 +1,21 @@
+xi.convention = z-t
+# Hosing of a thin, matched top-hat (KV) electron beam in the linear regime: QUARZ against the closed centroid
+# equations of hose_theory.py (beam file from "python3 hose_theory.py gen hose_kv.bin"; radius a = 0.03 c/omega_p).
+grid.m_max     = 1
+grid.type      = regions
+grid.rmax      = 6.0
+grid.regions   = 0.06:0.0006 6:0.05
+grid.max_ratio = 1.05
+xi.min  = -24
+xi.max  = 0
+xi.step = 0.05
+time.dt    = 10
+time.steps = 200
+plasma.species = electrons
+electrons.ppc  = 4
+beams = driver
+driver.profile = file
+driver.file    = hose_kv.bin
+output.dir        = out_hose_theory
+output.every      = 0
+output.beam_every = 40
