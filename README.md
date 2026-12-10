@@ -823,12 +823,14 @@ an initially empty species). Three channels:
   5 tridiagonal solves. With M = 1, it takes about 20 kernels plus
   ~25 solves (3 Picard iterations); every further mode adds about 4 + 2·(Picard iterations) solves.
   The plasma work grows with `ntheta` (default 4M + 4): in the linear hosing test one step costs
-  1.7 s (M = 1), 3.4 s (M = 2) and 6.6 s (M = 3) on 6 cores. In
+  1.7 s (M = 1), 3.4 s (M = 2) and 6.6 s (M = 3) on 6 cores; the blowout hosing example
+  (`examples/hosing.in`) about 2, 8, 13, 19 and 36 s per step for M = 1, 2, 3, 4 and 6 on 4 cores. With
+  M = 0 and 1 the general mode loops cost 3–4 % over QUARZ 2.0 (one thread, same results bit for bit). In
   2D the per-slice work is small (a few 10⁴ rings), so on a GPU the sweep is
   latency-bound. The big gains come from the beams (10⁶–10⁷ particles) and
   from many radial cells.
 
-**GPU status:** the code (including the m = 1 and the MPI versions) compiles and links for CUDA 13.4 /
+**GPU status:** the code (including the modes m ≤ M and the MPI versions) compiles and links for CUDA 13.4 /
 sm_80 (A100) with Kokkos 5.2.2 (MPI: OpenMPI 4). It runs on NVIDIA Blackwell (GB202) and GH200
 GPUs (T. C. Wilson, October 2026). AWAKE benchmark (20 M beam protons, ppc 128, box 1000 × 1/64,
 R = 30, `inputs_nodiags`, uniform grid with 3841 nodes), seconds per sweep and rank:
@@ -1698,6 +1700,9 @@ A planted bug (π changed by 0.3 %) is caught by the quick mode in 4 of 6 sectio
 | `grid.m_max` = 0 and 1 vs QUARZ 2.0 (main, 58a0dac), 1 OpenMP thread: 15 decks (linear wake uniform/stretched, blowout, hosing with Picard 1 and 3, betatron, laser channel, LWFA with ionization, ion motion, Trojan horse, slow particles, MPI slip deck serial and on 3 ranks, gain) | all 98 output files bit-identical |
 | Modes m = 0 … 3: linear wake of an analytic driver displaced by d = σ_r = 0.5 at 37° (cos and sin parts in every mode) vs the Green's function I_m(r<)K_m(r>) of each mode (section 33) | L2 errors of ψ, E_z, W_r, W_θ: uniform dr = 0.01: m = 0 0.06–0.1 %, m = 1 0.08–0.1 %, m = 2 0.13–0.33 %, m = 3 0.19–0.28 %; stretched 0.002 → 0.05: ≤ 0.41 %. M = 5: m = 4 ≤ 0.40 %, m = 5 ≤ 0.62 % (amplitudes 10⁻⁷–10⁻⁸ of a ψ₀ of 3·10⁻⁴). 4·10⁶ macro-particles instead of the analytic beam: m = 0, 1 ≤ 0.5 %, m = 2, 3 1–7 % (sampling noise) |
 | Modes, nonlinear: blowout (n_b = 10, σ_r = 0.3) of a driver displaced by d vs the centred (m = 0) run translated by d, first bucket, r < 1.5 (translation invariance) | d = 0.15: M = 1 / 2 / 3 / 4 / 6: ψ 0.50 / 0.16 / 0.069 / 0.042 / 0.020 %, W⊥ 3.0 / 1.4 / 1.0 / 0.8 / 0.5 %, B⊥ 3.1 / 0.7 / 0.4 / 0.3 / 0.2 %. d = σ_r = 0.3: ψ 1.7 / 0.65 / 0.23 / 0.14 / 0.076 %, W⊥ 8.3 / 3.6 / 2.1 / 1.7 / 1.2 %, B⊥ 10.5 / 2.7 / 0.9 / 0.6 / 0.4 %, E_z 4.4 / 2.0 / 1.4 / 1.1 / 0.8 %: converges with M |
+| Modes, M = 1 … 3, on 2 and 3 MPI ranks and restarts (hosing deck with plasma particles, `beams.xi_shape = ngp`, section 33) | fields and particle dumps bit-identical to the serial run; reduced slice/beam diagnostics differ by ≤ 6·10⁻¹⁰ (summation order); restart serial bit-identical, restart on 3 ranks 4·10⁻²⁴ |
+| Modes on the GPU (RTX 5090, CUDA 13.0, Kokkos 5.2.2): linear wake M = 3 vs the Green's functions; hosing deck M = 1, 2, 3 vs the CPU build | Green's functions as on the CPU (worst 0.33 %); GPU vs CPU ≤ 1.3·10⁻⁸ in all fields, beams and diagnostics (atomic deposit order); compute-sanitizer 0 errors |
+| openPMD output with modes (conda-forge openPMD-api 0.17.1): hosing deck, M = 1 and 3 | `thetaMode`, `geometryParameters = m=<M+1>;imag=+`, 2M + 1 components (E_z of M = 3: 7 × 368 × 601); equal to the native files: 0 on the native radial nodes, 4·10⁻¹⁶ on the uniform grid |
 
 **openPMD output** (`validation/check_openpmd.py`, `validation/cmp_openpmd.py`):
 written together with the native files (`output.format = both`) and compared with them.
