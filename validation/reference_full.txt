@@ -582,3 +582,15 @@ QUARZ M = 1 (dt = 5):  t   max|x_c| QUARZ / linear 3D   L2 rel. diff x_c(xi)   m
       1600   9.0727e-03 / 9.2999e-03   6.182e-02   1.860e-01       4.33
       2000   2.0262e-02 / 2.0053e-02   1.001e-01   2.583e-01       9.34
    worst L2 rel. diff (t > 0): 1.001e-01
+== 36. laser envelope with azimuthal modes (laser.m_max): offset and tilted pulses vs analytic results ==
+ offset, tilted Gaussian in vacuum through the focus (laser.m_max = 8): centroid, spot and peak vs the paraxial beam:
+  centroid x: 0.5000 -> 1.2994 (theory 0.5000 -> 1.3000), y: -0.3000 -> 0.1000 (theory 0.1000); max error / w0: x 3.0e-04, y 1.4e-05; spot size about the centroid 7.7e-04, peak amplitude 2.9e-03, int |a|^2 conserved to 2.1e-06
+ centred pulse, laser.m_max = 2 vs the m = 0 envelope: a_max, w_rms, energy within 0.0e+00, centroid 1.4e-16
+ pulse offset by x0 = 1 in the matched parabolic channel (laser.m_max = 4): centroid vs x0 cos(2t/(k0 w0^2)) and vs the
+ exact Ehrenfest result of the envelope model (xi-spectrum average, Crank-Nicolson at this dt):
+  centroid over 1.06 periods 2 pi / Omega = 282.7: max |x - x0 cos(Omega t)| / x0 = 2.1e-01, max |y| / x0 = 6.4e-15; x at t = 300: +0.9519 (theory +0.9274); spot about the centroid within 7.7e-03 of w0
+    vs the xi-spectrum average with Crank-Nicolson at dt = 5: max error / x0 1.3e-02; x at t = 300: theory +0.9510
+ ponderomotive push of a gamma = 20 beam: laser at x0 = -0.5 (modes), beam on the axis vs centred laser (m = 0), beam at +0.5:
+  beam displacement 2.26826e-02 vs 2.26823e-02 (rel. diff 1.0e-05); gamma 5.0e-10, sigma_x 7.1e-05, sigma_y 1.6e-05
+ linear wake of the pulse at (x0, y0) = (1, 0.5) (laser.m_max = 4, grid.m_max = 8) vs the local linear theory:
+  psi vs the local linear theory, max error / psi_max(axis of the pulse): theta = 0.0 pi: 1.7e-03;  theta = 0.5 pi: 1.2e-03;  theta = 1.0 pi: 8.6e-04;  theta = 1.5 pi: 8.6e-04

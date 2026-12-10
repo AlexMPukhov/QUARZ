@@ -1067,16 +1067,18 @@ sec35() {
 sec36() {
     echo "== 36. laser envelope with azimuthal modes (laser.m_max): offset and tilted pulses vs analytic results =="
     local VAC="laser.x0=0.5 laser.y0=-0.3 laser.angle_x=0.01 laser.angle_y=0.005"
-    $QS laser_vacuum.in grid.m_max=8 laser.m_max=8 $VAC output.dir=out_lm_vac > /dev/null
-    echo " offset, tilted Gaussian in vacuum through the focus (laser.m_max = 8): centroid, spot and peak vs the paraxial beam:"
+    local LV=$(q 8 5)
+    $QS laser_vacuum.in grid.m_max=$LV laser.m_max=$LV $VAC output.dir=out_lm_vac > /dev/null
+    echo " offset, tilted Gaussian in vacuum through the focus (laser.m_max = $LV): centroid, spot and peak vs the paraxial beam:"
     python3 laser_modes_check.py vacuum out_lm_vac 20 2 40 0.1 0.5 -0.3 0.01 0.005
     $QS laser_vacuum.in grid.m_max=2 laser.m_max=2 output.dir=out_lm_c2 > /dev/null
     $QS laser_vacuum.in output.dir=out_lm_c0 > /dev/null
     python3 -c "
 import numpy as np; a = np.loadtxt('out_lm_c2/laser.txt'); b = np.loadtxt('out_lm_c0/laser.txt')
 print(' centred pulse, laser.m_max = 2 vs the m = 0 envelope: a_max, w_rms, energy within %.1e, centroid %.1e' % (max(np.abs(a[:, i] / b[:, i] - 1).max() for i in (2, 3, 6)), np.abs(a[:, 7:9]).max()))"
-    $QS laser_channel.in grid.m_max=4 laser.m_max=4 laser.x0=1 time.dt=$(q 5 10) time.steps=$(q 60 30) output.dir=out_lm_ch > /dev/null
-    echo " pulse offset by x0 = 1 in the matched parabolic channel (laser.m_max = 4): centroid vs x0 cos(2t/(k0 w0^2)) and vs the"
+    local LC=$(q 4 2)
+    $QS laser_channel.in grid.m_max=$LC laser.m_max=$LC laser.x0=1 time.dt=$(q 5 10) time.steps=$(q 60 30) output.dir=out_lm_ch > /dev/null
+    echo " pulse offset by x0 = 1 in the matched parabolic channel (laser.m_max = $LC): centroid vs x0 cos(2t/(k0 w0^2)) and vs the"
     echo " exact Ehrenfest result of the envelope model (xi-spectrum average, Crank-Nicolson at this dt):"
     python3 laser_modes_check.py channel out_lm_ch 10 3 1 $(q 5 10) 2
     local B="laser_vacuum.in laser.a0=0.5 laser.focus=0 time.steps=20 beams=w w.n0=1e-6 w.sigma_r=0.3 w.sigma_xi=1 w.xi0=-5 w.gamma=20 w.nparticles=20000 w.nsym=4 output.every=0"
