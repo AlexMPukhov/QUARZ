@@ -68,7 +68,7 @@ build/quarz run.in restart.from=latest time.steps=500   # continue from the newe
 |---|---|---|
 | OpenMP | `OMP_NUM_THREADS` (build with `-DKokkos_ENABLE_OPENMP=ON`) | a workstation: parallel over the plasma particles of a slice and over the beam |
 | MPI | `mpirun -np P` | long boxes with many time steps: P blocks of slices, pipelined over the steps. A single quasi-static solve (`time.steps = 0`) gets no speed-up. MPI runs use `beams.xi_shape = ngp` |
-| GPU | a GPU build; one GPU per MPI rank | many particles per slice: fine radial grids, `modes = 1`, ionization |
+| GPU | a GPU build; one GPU per MPI rank | many particles per slice: fine radial grids, `grid.m_max >= 1`, ionization |
 
 - **Threads:** in containers, WSL and on shared nodes set `OMP_PROC_BIND=false`; on dedicated cluster nodes
   `OMP_PROC_BIND=close OMP_PLACES=cores` (Slurm: `--cpus-per-task`, `--cpu-bind=cores`). Unpinned or doubly pinned

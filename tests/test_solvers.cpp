@@ -123,6 +123,59 @@ static void test_operators() {
     }
 }
 
+// higher modes: (L_n - chi) f = rhs for n = 1 .. 6 (operators of the modes m <= M and of B+ up to n = M + 1),
+//   f = r^n (e^{-r^2} - e^{-R^2}), chi = 1 + r^2,  L_n f = r^n e^{-r^2} (4 r^2 - 4 n - 4)
+static void test_operators_n() {
+    const int NMAX = 6;
+    std::printf("Operators L_n - chi of the modes, n = 1 .. %d (manufactured solutions, R = 4)\n", NMAX);
+    for (int pass = 0; pass < 2; ++pass) {
+        std::printf(pass == 0 ? "  uniform grids:\n" : "  stretched grids (fine at axis, ratio 1.05):\n");
+        double prev[NMAX + 1] = {0};
+        for (int f : {1, 2, 4, 8}) {
+            std::vector<Real> nodes;
+            if (pass == 0) nodes = RadialGrid::make_uniform(4.0, 0.04 / f);
+            else nodes = RadialGrid::make_regions(4.0, {{0.3, 0.01 / f}, {1.5, 0.05 / f}, {4.0, 0.2 / f}},
+                                                  std::pow(1.05, 1.0 / f));
+            RadialGrid g(nodes);
+            FieldSolver fs(g, TridiagMethod::Auto, NMAX);
+            const int M = g.N + 1;
+            const double R = g.R, eR = std::exp(-R * R);
+            std::printf("    N=%5d ", g.N);
+            double e[NMAX + 1];
+            for (int n = 1; n <= NMAX; ++n) {
+                std::vector<Real> rhs(M), chi(M);
+                for (int j = 0; j < M; ++j) {
+                    const double r = g.r[j], ex = std::exp(-r * r), rn = std::pow(r, n);
+                    chi[j] = 1 + r * r;
+                    rhs[j] = rn * ex * (4 * r * r - 4 * n - 4) - chi[j] * rn * (ex - eR);
+                }
+                View1D fv("f", M);
+                fs.solve_n(n, to_dev(rhs), fv, to_dev(chi));
+                auto h = to_host(fv);
+                e[n] = 0;
+                for (int j = 0; j < M; ++j) {
+                    const double r = g.r[j];
+                    e[n] = std::max(e[n], std::abs(h[j] - std::pow(r, n) * (std::exp(-r * r) - eR)));
+                }
+                std::printf(" L%d %.2e", n, e[n]);
+            }
+            if (prev[1] > 0) {
+                std::printf("  orders");
+                for (int n = 1; n <= NMAX; ++n) std::printf(" %.2f", std::log2(prev[n] / e[n]));
+            }
+            std::printf("\n");
+            if (f == 8)
+                for (int n = 1; n <= NMAX; ++n) {
+                    char msg[96];
+                    std::snprintf(msg, sizeof msg, "L%d second order on %s grid (%.2f)", n,
+                                  pass ? "stretched" : "uniform", std::log2(prev[n] / e[n]));
+                    check(std::log2(prev[n] / e[n]) > 1.7, msg);
+                }
+            for (int n = 1; n <= NMAX; ++n) prev[n] = e[n];
+        }
+    }
+}
+
 static void test_uniform_deposit() {
     std::printf("Deposition of a uniform plasma on a stretched grid\n");
     Config cfg;
@@ -146,6 +199,7 @@ int main(int argc, char* argv[]) {
     Kokkos::ScopeGuard guard(argc, argv);
     test_tridiag();
     test_operators();
+    test_operators_n();
     test_uniform_deposit();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "ALL TESTS PASSED", failures);
     return failures ? 1 : 0;

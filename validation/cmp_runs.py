@@ -13,6 +13,7 @@ usage: python3 cmp_runs.py dirA dirB [tol] [--exact kinds] [--roundoff kinds]
     maximum of the field), e.g. the fields in the rank-boundary slice of MPI vs serial."""
 import glob
 import os
+import re
 import sys
 
 import warnings
@@ -72,12 +73,12 @@ for fa in sorted(glob.glob(os.path.join(a_dir, "*"))):
         fam = {}
         for k in A:
             if isinstance(A[k], np.ndarray) and A[k].ndim == 2:
-                base = k[:-2] if k.endswith(("_c", "_s")) else k
+                base = re.sub(r"_[cs]\d*$", "", k)   # mode parts _c, _s, _c2, _s3, ... share the scale of f0
                 fam[base] = max(fam.get(base, 0.0), float(np.abs(A[k]).max()))
         for k in A:
             if not (isinstance(A[k], np.ndarray) and A[k].ndim == 2):
                 continue
-            base = k[:-2] if k.endswith(("_c", "_s")) else k
+            base = re.sub(r"_[cs]\d*$", "", k)
             note("fields", rel(A[k], B[k], fam[base]), name + ":" + k)
     elif name.startswith("beam_") and name.endswith(".bin"):
         A, B = read_beam(fa), read_beam(fb)

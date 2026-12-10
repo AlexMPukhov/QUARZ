@@ -2,7 +2,7 @@
 # Validation suite of QUARZ (results quoted in README §7).
 #
 # usage: cd validation && ./run_validation.sh [options] [sections]
-#   sections   numbers 1..30 (default: all)
+#   sections   numbers 1..34 (default: all)
 #   -q         quick mode: reduced sizes, ~2-3 min on 2 cores (regression test after code changes)
 #   -j N       run N sections in parallel (OpenMP threads are split between them)
 #   -c         compare with the stored reference (reference_full.txt / reference_quick.txt):
@@ -15,7 +15,7 @@ cd "$(dirname "$0")"
 QS=../build/quarz; QUICK=0; JOBS=1; CMP=0; UPD=0
 while getopts "qj:cx:u" o; do case $o in q) QUICK=1;; j) JOBS=$OPTARG;; c) CMP=1;; x) QS=$OPTARG;; u) UPD=1;; *) exit 2;; esac; done
 shift $((OPTIND-1))
-SECTIONS=${*:-$(seq 1 32)}
+SECTIONS=${*:-$(seq 1 34)}
 export OMP_PROC_BIND=${OMP_PROC_BIND:-false}
 NCORES=$(nproc); export OMP_NUM_THREADS=${OMP_NUM_THREADS:-$(( NCORES / JOBS > 0 ? NCORES / JOBS : 1 ))}
 MPIRUN=""; if command -v mpirun > /dev/null 2>&1; then MPIRUN="mpirun --oversubscribe -np"; [ "$(id -u)" = "0" ] && MPIRUN="mpirun --allow-run-as-root --oversubscribe -np"; fi
@@ -1007,6 +1007,49 @@ sec32() {
     fi
     unset OMP_NUM_THREADS
     rm -rf out_pidec out_pidec_z out_pidec_off out_pidec_c out_mudec out_mudec_c out_mudec_all out_mudec_off out_mudec_z out_pid_*
+}
+
+sec33() {
+    echo "== 33. azimuthal modes m = 0 .. M: linear wake of a displaced driver vs the Green's function of every mode =="
+    # quick mode: the first 8 plasma periods of the box (the head of the wake), no macro-particle run
+    local X="xi.min=-$(q 16 8)"
+    $QS modes.in $X output.dir=out_modes_u > /dev/null
+    python3 check_modes.py out_modes_u "uniform dr = 0.01, analytic driver, M = 3" 0.5 37
+    $QS modes.in $X output.dir=out_modes_s grid.type=regions "grid.regions=0.3:0.002 2:0.02 8:0.05" grid.max_ratio=1.05 > /dev/null
+    python3 check_modes.py out_modes_s "stretched 0.002 -> 0.05, analytic, M = 3" 0.5 37
+    if [ "$QUICK" = 0 ]; then
+        $QS modes.in output.dir=out_modes_p driver.analytic=0 driver.rigid=1 driver.nparticles=4000000 driver.cut=6 > /dev/null
+        python3 check_modes.py out_modes_p "uniform, macro-particles, M = 3 (sampling noise)" 0.5 37
+        $QS modes.in output.dir=out_modes_u5 grid.m_max=5 > /dev/null
+        python3 check_modes.py out_modes_u5 "uniform, analytic, M = 5" 0.5 37
+    fi
+    # M = 3 with plasma particles: 3 MPI ranks vs serial, restart (serial and on 3 ranks) vs the uninterrupted run
+    if [ -n "$MPIRUN" ]; then
+        export OMP_NUM_THREADS=1
+        local H="../examples/hosing.in grid.m_max=3 electrons.ntheta=16 time.steps=6 output.every=3 output.beam_every=3 driver.nparticles=$(q 40000 10000) xi.min=-6 beams.xi_shape=ngp"
+        $QS $H checkpoint.every=3 checkpoint.keep=0 checkpoint.dir=out_modes_chk output.dir=out_modes_A > /dev/null
+        $MPIRUN 3 $QS $H output.dir=out_modes_p3 > /dev/null
+        echo " hosing deck, M = 3, 3 ranks vs serial (expected: fields and particles 0, reduced diagnostics round-off):"
+        python3 cmp_runs.py out_modes_A out_modes_p3 1e-6 || true
+        $QS $H restart.from=out_modes_chk/chk_000003 output.dir=out_modes_B > /dev/null
+        python3 restart_check.py out_modes_A out_modes_B 0 || true
+        $MPIRUN 3 $QS $H restart.from=out_modes_chk/chk_000003 output.dir=out_modes_B3 > /dev/null
+        python3 restart_check.py out_modes_A out_modes_B3 1e-10 || true
+    fi
+    rm -rf out_modes_*
+}
+
+sec34() {
+    echo "== 34. hosing of a long weak beam (linear regime): QUARZ M = 1, 2 vs the independent linear 3D model =="
+    # dt = 10 (deck), t = 2000 (quick: 800); beam with 8 rotated copies (no sampling noise in m = 1 .. 7)
+    local ST=$(q 200 80)
+    python3 hose_linear.py gen out_hose_beam.bin > /dev/null
+    for m in 1 2; do
+        $QS hose_linear.in grid.m_max=$m driver.file=out_hose_beam.bin time.steps=$ST output.dir=out_hose_q$m > /dev/null
+    done
+    python3 hose_linear.py run out_hose_beam.bin out_hose_ref.npz 10 $ST 40 > /dev/null
+    for m in 1 2; do python3 hose_linear.py cmp out_hose_ref.npz out_hose_q$m "QUARZ M = $m"; done
+    rm -rf out_hose_*
 }
 
 MODE=$(q full quick); TMP=$(mktemp -d); T0=$(date +%s)

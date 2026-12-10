@@ -40,7 +40,8 @@ void FieldSolver::ln_coefficients(int n, View1D& a, View1D& b, View1D& c) const 
     a = to_device("Ln.a", ha); b = to_device("Ln.b", hb); c = to_device("Ln.c", hc);
 }
 
-FieldSolver::FieldSolver(const RadialGrid& g, TridiagMethod method) : grid_(g), tri_(g.N + 1, method) {
+FieldSolver::FieldSolver(const RadialGrid& g, TridiagMethod method, int nmax)
+    : grid_(g), tri_(g.N + 1, method), nmax_(nmax < 2 ? 2 : nmax) {
     const int N = g.N;
     const int M = N + 1;
 
@@ -83,6 +84,9 @@ FieldSolver::FieldSolver(const RadialGrid& g, TridiagMethod method) : grid_(g), 
     build_fv(1, false, L1D_, "L1D");
     build_fv(1, true, L1F_, "L1F");
     build_fv(2, false, L2D_, "L2D");
+    Ln_.resize(nmax_ + 1);
+    Ln_[0] = L0_; Ln_[1] = L1D_; Ln_[2] = L2D_;
+    for (int n = 3; n <= nmax_; ++n) build_fv(n, false, Ln_[n], ("L" + std::to_string(n) + "D").c_str());
 
     // ---- gradient stencils
     std::vector<Real> gm(M, 0), g0(M, 0), gp(M, 0), ir(M, 0);
@@ -125,11 +129,12 @@ void FieldSolver::set_filter(const std::vector<Real>& a2) {
             const Real cp = (j < N) ? a2[j] * g.rmid[j] / g.h[j] * invV : 0.0;   // zero-flux wall
             a[j] = -am; c[j] = -cp; b[j] = 1 + am + cp;
         }
+        F_.resize(nmax_ + 1);
         F_[0].a = to_device("F0.a", a); F_[0].b = to_device("F0.b", b); F_[0].c = to_device("F0.c", c);
         F_[0].axis_regular = true;
     }
     // n >= 1: finite volume as L_n, with a^2 inside the flux
-    for (int n = 1; n <= 2; ++n) {
+    for (int n = 1; n <= nmax_; ++n) {
         std::vector<Real> a(M, 0), b(M, 1), c(M, 0);
         auto kp = [&](int j) { return a2[j] / (g.h[j] * std::pow(g.rmid[j], 2 * n - 1)); };
         for (int j = 1; j < N; ++j) {
@@ -188,6 +193,34 @@ void FieldSolver::solve(OpKind k, const View1D& rhs, const View1D& f, const View
         if (j == N && flux) dw(j) -= fc * wall(N);
     });
     tri_.solve(o.a, bw, o.c, dw, f);
+}
+
+void FieldSolver::solve_n(int n, const View1D& rhs, const View1D& f, const View1D& chi, Real scale) const {
+    const Op& o = Ln_[n];
+    const int N = grid_.N;
+    auto b0 = o.b;
+    auto bw = bw_;
+    auto dw = dw_;
+    const bool has_chi = chi.extent(0) > 0;
+    const bool regular = o.axis_regular;
+    Kokkos::parallel_for("fs.prep_n", Range(0, N + 1), KOKKOS_LAMBDA(int j) {
+        const bool dirichlet_row = (j == N) || (j == 0 && !regular);
+        if (dirichlet_row) { bw(j) = b0(j); dw(j) = Real(0); return; }
+        bw(j) = has_chi ? b0(j) - chi(j) : b0(j);
+        dw(j) = scale * rhs(j);
+    });
+    tri_.solve(o.a, bw, o.c, dw, f);
+}
+
+void FieldSolver::gradient_n(int n, const View1D& f, const View1D& df) const {
+    if (n == 0) { gradient(f, df); return; }
+    gradient_odd(f, df);
+    if (n >= 2) Kokkos::deep_copy(Kokkos::subview(df, 0), Real(0));
+}
+
+void FieldSolver::over_r_n(int n, const View1D& f, const View1D& out) const {
+    over_r(f, out);
+    if (n >= 2) Kokkos::deep_copy(Kokkos::subview(out, 0), Real(0));
 }
 
 void FieldSolver::gradient(const View1D& f, const View1D& df) const {

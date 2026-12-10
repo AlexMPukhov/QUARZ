@@ -51,9 +51,13 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
         throw std::runtime_error("xi.convention = " + conv + ": only z-t is supported" +
                                  (conv == "t-z" ? " (xi = t - z was the v1 convention: convert the deck with "
                                                   "tools/convert_deck.py)" : ""));
+    // azimuthal modes m = 0 .. m_max (grid.m_max; the older key 'modes' is the same number)
     const int modes = cfg.get_int("modes", 0);
-    if (modes != 0 && modes != 1) throw std::runtime_error("modes must be 0 (axisymmetric) or 1 (m = 0 and 1)");
-    m1_ = (modes == 1);
+    if (modes < 0 || modes > MAX_MODES)
+        throw std::runtime_error("grid.m_max (modes) must be between 0 (axisymmetric) and " + std::to_string(MAX_MODES));
+    nm_ = modes;
+    Ms_ = std::max(nm_, 1);
+    m1_ = (modes >= 1);
     picard_ = cfg.get_int("solver.picard", m1_ ? 3 : 1);
     max_cells_ = cfg.get_double("pusher.max_cells_per_step", 0.0);
     substep_max_ = cfg.get_int("pusher.substep_max", 64);
@@ -67,7 +71,7 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
     else if (tm == "pcr") method = TridiagMethod::PCR;
     else if (tm == "partition") method = TridiagMethod::Partition;
     else if (tm != "auto") throw std::runtime_error("solver.tridiag must be auto|thomas|pcr|partition");
-    solver_ = std::make_unique<FieldSolver>(*grid_, method);
+    solver_ = std::make_unique<FieldSolver>(*grid_, method, nm_ + 1);
     // radial smoothing of the plasma sources (regularizes the axis caustic at the bubble back)
     smooth_a_ = cfg.get_double("plasma.smooth_length", 0.0);
     if (smooth_a_ < 0) throw std::runtime_error("plasma.smooth_length must be >= 0");
@@ -137,7 +141,7 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
     if (names.empty()) names.push_back("electrons");
     bool has_positive = false;
     for (const auto& n : names) {
-        species_.push_back(std::make_unique<PlasmaSpecies>(cfg, n, *grid_, profile_, m1_));
+        species_.push_back(std::make_unique<PlasmaSpecies>(cfg, n, *grid_, profile_, nm_));
         const auto& sp = *species_.back();   // (neutral gas does not count as a positive species)
         if (sp.charge() > 0 && (!sp.ionizable() || sp.ion_info().P.z0 > 0)) has_positive = true;
         if (sp.declustering()) { decl_any_ = true; ++decl_n_; }
@@ -162,7 +166,7 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
 
     std::vector<long> nglobal;
     for (const auto& n : cfg.get_list("beams")) {
-        beams_.push_back(std::make_unique<Beam>(cfg, n, *grid_, box_, m1_));
+        beams_.push_back(std::make_unique<Beam>(cfg, n, *grid_, box_, nm_));
         nglobal.push_back(beams_.back()->num_global());   // the generators keep only the local particles
     }
     // beams of trapped plasma particles (<species>.trap = 1): initially empty
@@ -174,7 +178,7 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
             if (b->name() == bn)
                 throw std::runtime_error(species_[i]->name() + ".trap_beam '" + bn + "' is created automatically: do not list it in 'beams'");
         const double qm[2] = {species_[i]->charge(), species_[i]->mass()};
-        beams_.push_back(std::make_unique<Beam>(cfg, bn, *grid_, box_, m1_, qm));
+        beams_.push_back(std::make_unique<Beam>(cfg, bn, *grid_, box_, nm_, qm));
         nglobal.push_back(0);
         trap_beam_[i] = static_cast<int>(beams_.size()) - 1;
     }
@@ -191,7 +195,7 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
             if (b->name() == bn)
                 throw std::runtime_error(beams_[i]->name() + ".decay_beam '" + bn + "' is created automatically: do not list it in 'beams'");
         const double qm[2] = {beams_[i]->charge(), beams_[i]->daughter_mass()};
-        beams_.push_back(std::make_unique<Beam>(cfg, bn, *grid_, box_, m1_, qm, beams_[i]->daughter_lifetime_s()));
+        beams_.push_back(std::make_unique<Beam>(cfg, bn, *grid_, box_, nm_, qm, beams_[i]->daughter_lifetime_s()));
         if (!cfg.has(bn + ".passive")) beams_.back()->set_passive(beams_[i]->passive());
         // the products inherit `passive` and a switched-off Coulomb scattering from their parent unless set for them
         if (!cfg.has(bn + ".scattering") && !beams_[i]->scattering()) beams_.back()->set_scattering_off();
@@ -209,14 +213,15 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
 
     const int M = grid_->N + 1;
     const int KL = box_.nloc;
-    src_ = SliceSources(M);
-    fld_ = SliceFields(M);
-    bg_rhot_ = MScalar("bg.rhot", M);
-    bg_rho_ = MScalar("bg.rho", M);
-    gz_ = MVector("gz", M);
-    fld = View3D("fld", KL, M, m1_ ? int(F_NC1) : int(F_NC0));
-    bsrc = View3D("bsrc", KL, M, m1_ ? int(B_NC1) : int(B_NC0));
-    diag_base_ = m1_ ? int(D_NC1) : int(D_NC0);
+    src_ = SliceSources(M, Ms_);
+    fld_ = SliceFields(M, Ms_);
+    fld_.nm = nm_;
+    bg_rhot_ = MScalar("bg.rhot", M, Ms_);
+    bg_rho_ = MScalar("bg.rho", M, Ms_);
+    gz_ = MVector("gz", M, Ms_);
+    fld = View3D("fld", KL, M, f_ncomp(nm_));
+    bsrc = View3D("bsrc", KL, M, b_ncomp(nm_));
+    diag_base_ = d_ncomp(nm_);
     diag = View3D("diag", KL, M, diag_base_ + static_cast<int>(ion_sp_.size()));
     if (any_impact) imp_ = View3D("impact", KL, M, any_delta ? 5 : 3);   // delta electrons: + W_max, kappa sums
     {   // electron-impact ionization by the plasma electrons
@@ -238,7 +243,7 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
             }
         }
     }
-    bguard = View2D("bguard", M, B_NC1);
+    bguard = View2D("bguard", M, b_guard(nm_));
 
     if (comm_.root()) {
         std::cout << "QUARZ " QUARZ_VERSION " - Quasistatic Arbitrary-resolution RZ code, Kokkos execution space: " << ExecSpace::name() << "\n";
@@ -246,8 +251,9 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
         if (P > 1)
             std::cout << "MPI: " << P << " ranks, xi decomposition with time pipelining, " << K / P
                       << "-" << (K + P - 1) / P << " slices per rank\n";
-        std::cout << "Azimuthal modes: " << (m1_ ? "m = 0 and 1" : "m = 0 (axisymmetric)");
-        if (m1_) std::cout << ",  Picard iterations for the chi_1 coupling: " << picard_;
+        std::cout << "Azimuthal modes: " << (nm_ == 0 ? std::string("m = 0 (axisymmetric)")
+                                             : nm_ == 1 ? std::string("m = 0 and 1") : "m = 0 .. " + std::to_string(nm_));
+        if (m1_) std::cout << ",  Picard iterations for the chi_m coupling: " << picard_;
         std::cout << "\n";
         grid_->print_summary(std::cout);
         std::cout << "Box: xi in [" << xi_to_user(box_.xi_min + (K - 1) * box_.dxi) << ", " << xi_to_user(box_.xi_min)
@@ -442,14 +448,14 @@ Simulation::~Simulation() = default;
 void Simulation::zero_sources() {
     const int M = grid_->N + 1;
     SliceSources s = src_;
+    const int ns = static_cast<int>(s.rhot.c.extent(0)), nv = static_cast<int>(s.jp.c.extent(0));
     Kokkos::parallel_for("zero_src", Range(0, M), KOKKOS_LAMBDA(int j) {
         const MScalar* sc[7] = {&s.rhot, &s.drho, &s.jz, &s.chi, &s.rho, &s.ne, &s.ni};
-        for (int c = 0; c < 7; ++c) { sc[c]->a0(j) = 0; sc[c]->ar(j) = 0; sc[c]->ai(j) = 0; }
+        for (int c = 0; c < 7; ++c)
+            for (int n = 0; n < ns; ++n) sc[c]->c(n, j) = 0;
         const MVector* vc[2] = {&s.jp, &s.S};
-        for (int c = 0; c < 2; ++c) {
-            vc[c]->r0(j) = 0; vc[c]->i0(j) = 0; vc[c]->r1(j) = 0;
-            vc[c]->i1(j) = 0; vc[c]->r2(j) = 0; vc[c]->i2(j) = 0;
-        }
+        for (int c = 0; c < 2; ++c)
+            for (int n = 0; n < nv; ++n) vc[c]->c(n, j) = 0;
     });
 }
 
@@ -462,7 +468,7 @@ void Simulation::combine_sources(int kl, Real ds) {
     auto b = bsrc;
     auto gd = bguard;
     const Real idxi = Real(1) / box_.dxi;
-    const bool m1 = m1_;
+    const int nm = nm_, Ms = Ms_;
     const bool ngp = box_.ngp;
     const bool sub = ds != Real(0);
     Kokkos::parallel_for("combine", Range(0, M), KOKKOS_LAMBDA(int j) {
@@ -480,35 +486,32 @@ void Simulation::combine_sources(int kl, Real ds) {
         };
         // beam source at xi_k (+ ds in a sub-slice: linear extrapolation with the same xi-derivative)
         auto bv = [&](int comp) { return sub ? b(k, j, comp) + ds * dxi_b(comp) : b(k, j, comp); };
-        s.rhot.a0(j) += bgt.a0(j) + bv(B_RT0);
-        s.drho.a0(j) += dxi_b(B_RT0);
-        s.jz.a0(j) += bv(B_JZ0);
-        s.jp.r1(j) += bv(B_JP1R);
-        s.jp.i1(j) += bv(B_JP1I);
-        s.rho.a0(j) += bgr.a0(j) + bv(B_RHO0);
-        if (bgr.a0(j) > Real(0)) s.ni.a0(j) += bgr.a0(j);
-        if (m1) {
-            s.rhot.ar(j) += bgt.ar(j) + bv(B_RT1R);
-            s.rhot.ai(j) += bgt.ai(j) + bv(B_RT1I);
-            s.drho.ar(j) += dxi_b(B_RT1R);
-            s.drho.ai(j) += dxi_b(B_RT1I);
-            s.jz.ar(j) += bv(B_JZ1R);
-            s.jz.ai(j) += bv(B_JZ1I);
-            s.jp.r0(j) += bv(B_JP0R);
-            s.jp.i0(j) += bv(B_JP0I);
-            s.jp.r2(j) += bv(B_JP2R);
-            s.jp.i2(j) += bv(B_JP2I);
-            s.rho.ar(j) += bgr.ar(j) + bv(B_RHO1R);
-            s.rho.ai(j) += bgr.ai(j) + bv(B_RHO1I);
-        }
+        s.rhot.c(0, j) += bgt.c(0, j) + bv(B_RT0);
+        s.drho.c(0, j) += dxi_b(B_RT0);
+        s.jz.c(0, j) += bv(B_JZ0);
+        s.jp.c(vrow_re(1, Ms), j) += bv(B_JP1R);
+        s.jp.c(vrow_im(1, Ms), j) += bv(B_JP1I);
+        s.rho.c(0, j) += bgr.c(0, j) + bv(B_RHO0);
+        if (bgr.c(0, j) > Real(0)) s.ni.c(0, j) += bgr.c(0, j);
+        for (int m = 1; m <= nm; ++m)
+            for (int ri = 0; ri < 2; ++ri) {
+                const int sr = srow_re(m) + ri;
+                s.rhot.c(sr, j) += bgt.c(sr, j) + bv(b_rt(m, ri));
+                s.drho.c(sr, j) += dxi_b(b_rt(m, ri));
+                s.jz.c(sr, j) += bv(b_jz(m, ri));
+                s.jp.c(vrow_re(1 - m, Ms) + ri, j) += bv(b_jp(1 - m, ri));
+                s.jp.c(vrow_re(1 + m, Ms) + ri, j) += bv(b_jp(1 + m, ri));
+                s.rho.c(sr, j) += bgr.c(sr, j) + bv(b_rho(m, ri));
+            }
     });
 }
 
 void Simulation::set_guard(const double* p) {
     const int M = grid_->N + 1;
+    const int nc = b_guard(nm_);
     auto h = Kokkos::create_mirror_view(bguard);
     for (int j = 0; j < M; ++j)
-        for (int c = 0; c < B_NC1; ++c) h(j, c) = p[B_NC1 * j + c];
+        for (int c = 0; c < nc; ++c) h(j, c) = p[static_cast<size_t>(nc) * j + c];
     Kokkos::deep_copy(bguard, h);
 }
 
@@ -516,124 +519,151 @@ void Simulation::get_last_rhot(std::vector<double>& buf) const {
     const int M = grid_->N + 1;
     auto B = Kokkos::create_mirror_view_and_copy(HostSpace(), bsrc);
     const int k = box_.nloc - 1;
-    const int nc = static_cast<int>(B.extent(2));
+    const int nc = static_cast<int>(B.extent(2)), ng = b_guard(nm_);
     for (int j = 0; j < M; ++j)
-        for (int c = 0; c < B_NC1; ++c) buf.push_back(c < nc ? B(k, j, c) : 0.0);
+        for (int c = 0; c < ng; ++c) buf.push_back(c < nc ? B(k, j, c) : 0.0);
 }
 
-// W+ = -(d_x + i d_y) psi:  w1 = -psi0',  w2 = -(psi1' - psi1/r),  w0 = -(conj(psi1)' + conj(psi1)/r)
+// W+ = -(d_x + i d_y) psi:  (d_x + i d_y)(g e^{i n th}) = (dg/dr - n g/r) e^{i (n+1) th}, so
+//   w_1 = -dpsi0/dr,   w_{1+m} = -(dpsi_m/dr - m psi_m/r),   w_{1-m} = -(d conj(psi_m)/dr + m conj(psi_m)/r)
 void Simulation::compute_wplus() {
     const int M = grid_->N + 1;
+    const int Ms = Ms_;
     SliceFields f = fld_;
     solver_->gradient(f.psi.a0, f.t1);
-    const bool m1 = m1_;
-    if (m1) {
-        solver_->gradient_odd(f.psi.ar, f.t2);
-        solver_->over_r(f.psi.ar, f.t3);
-        solver_->gradient_odd(f.psi.ai, f.t4);
-        solver_->over_r(f.psi.ai, f.rhs);
-    }
-    Kokkos::parallel_for("wplus", Range(0, M), KOKKOS_LAMBDA(int j) {
-        f.wp.r1(j) = -f.t1(j);
-        f.wp.i1(j) = Real(0);
-        if (m1) {
-            f.wp.r2(j) = -(f.t2(j) - f.t3(j));
-            f.wp.i2(j) = -(f.t4(j) - f.rhs(j));
-            f.wp.r0(j) = -(f.t2(j) + f.t3(j));
-            f.wp.i0(j) = (f.t4(j) + f.rhs(j));
-        }
+    Kokkos::parallel_for("wplus0", Range(0, M), KOKKOS_LAMBDA(int j) {
+        f.wp.c(vrow_re(1, Ms), j) = -f.t1(j);
+        f.wp.c(vrow_im(1, Ms), j) = Real(0);
     });
+    for (int m = 1; m <= nm_; ++m) {
+        solver_->gradient_n(m, f.psi.re(m), f.t2);
+        solver_->over_r_n(m, f.psi.re(m), f.t3);
+        solver_->gradient_n(m, f.psi.im(m), f.t4);
+        solver_->over_r_n(m, f.psi.im(m), f.rhs);
+        const Real rm = Real(m);
+        const int up_r = vrow_re(1 + m, Ms), up_i = vrow_im(1 + m, Ms);
+        const int dn_r = vrow_re(1 - m, Ms), dn_i = vrow_im(1 - m, Ms);
+        Kokkos::parallel_for("wplus", Range(0, M), KOKKOS_LAMBDA(int j) {
+            f.wp.c(up_r, j) = -(f.t2(j) - rm * f.t3(j));
+            f.wp.c(up_i, j) = -(f.t4(j) - rm * f.rhs(j));
+            f.wp.c(dn_r, j) = -(f.t2(j) + rm * f.t3(j));
+            f.wp.c(dn_i, j) = (f.t4(j) + rm * f.rhs(j));
+        });
+    }
 }
 
-// L B_z = -curl_z J_perp;  curl_z = Im[(d_x - i d_y) J+],  (d_x - i d_y)(j_k e^{ik th}) = (j_k' + k j_k/r) e^{i(k-1) th}
+// L_m B_z,m = -(curl_z J_perp)_m;  curl_z = Im[(d_x - i d_y) J+],  (d_x - i d_y)(j_k e^{ik th}) = D_k e^{i(k-1) th},
+// D_k = dj_k/dr + k j_k/r;  mode m of Im[...]:  c_m = (D_{1+m} - conj(D_{1-m})) / (2i)   (m = 0: Im D_1)
 void Simulation::compute_bz() {
     const int M = grid_->N + 1;
     SliceFields f = fld_;
     SliceSources s = src_;
-    MVector g = gz_;   // scratch
     solver_->gradient_odd(s.jp.i1, f.t1);
     solver_->over_r(s.jp.i1, f.t2);
-    const bool m1 = m1_;
-    if (m1) {
-        solver_->gradient_odd(s.jp.r2, g.r0);
-        solver_->over_r(s.jp.r2, g.i0);
-        solver_->gradient_odd(s.jp.i2, g.r1);
-        solver_->over_r(s.jp.i2, g.i1);
-        solver_->gradient(s.jp.r0, g.r2);
-        solver_->gradient(s.jp.i0, g.i2);
-    }
-    Kokkos::parallel_for("bz_rhs", Range(0, M), KOKKOS_LAMBDA(int j) {
+    Kokkos::parallel_for("bz_rhs0", Range(0, M), KOKKOS_LAMBDA(int j) {
         f.t3(j) = -(f.t1(j) + f.t2(j));                         // -curl_z, mode 0
-        if (m1) {
-            const Real D1r = g.r0(j) + Real(2) * g.i0(j), D1i = g.r1(j) + Real(2) * g.i1(j);
-            const Real Dmr = g.r2(j), Dmi = g.i2(j);
-            // c1 = (D_1 - conj(D_-1)) / (2i)
-            f.t4(j) = -Real(0.5) * (D1i + Dmi);                 // -Re c1
-            f.rhs(j) = Real(0.5) * (D1r - Dmr);                 // -Im c1
-        }
     });
     solver_->solve(OpKind::L0, f.t3, f.bz.a0);
-    if (m1) {
-        solver_->solve(OpKind::L1D, f.t4, f.bz.ar);
-        solver_->solve(OpKind::L1D, f.rhs, f.bz.ai);
+    // scratch: the rows of gz_ (recomputed in solve_bplus)
+    const View1D g0 = detail::row_alias(gz_.c, 0), g1 = detail::row_alias(gz_.c, 1), g2 = detail::row_alias(gz_.c, 2),
+                 g3 = detail::row_alias(gz_.c, 3), g4 = detail::row_alias(gz_.c, 4), g5 = detail::row_alias(gz_.c, 5);
+    for (int m = 1; m <= nm_; ++m) {
+        const int kp = 1 + m, km = 1 - m, akm = km < 0 ? -km : km;
+        solver_->gradient_n(kp, s.jp.re(kp), g0);
+        solver_->over_r_n(kp, s.jp.re(kp), g1);
+        solver_->gradient_n(kp, s.jp.im(kp), g2);
+        solver_->over_r_n(kp, s.jp.im(kp), g3);
+        solver_->gradient_n(akm, s.jp.re(km), g4);
+        solver_->gradient_n(akm, s.jp.im(km), g5);
+        if (km != 0) {
+            solver_->over_r_n(akm, s.jp.re(km), f.t1);
+            solver_->over_r_n(akm, s.jp.im(km), f.t2);
+        }
+        const Real rkp = Real(kp), rkm = Real(km);
+        const bool k0 = km == 0;
+        Kokkos::parallel_for("bz_rhs", Range(0, M), KOKKOS_LAMBDA(int j) {
+            const Real Dpr = g0(j) + rkp * g1(j), Dpi = g2(j) + rkp * g3(j);
+            const Real Dmr = k0 ? g4(j) : g4(j) + rkm * f.t1(j), Dmi = k0 ? g5(j) : g5(j) + rkm * f.t2(j);
+            f.t4(j) = -Real(0.5) * (Dpi + Dmi);                 // -Re c_m
+            f.rhs(j) = Real(0.5) * (Dpr - Dmr);                 // -Im c_m
+        });
+        solver_->solve_n(m, f.t4, f.bz.re(m));
+        solver_->solve_n(m, f.rhs, f.bz.im(m));
     }
 }
 
-// (L_k - chi0) b_k = i [ ((d_x + i d_y) J_z)_k + S_k ] + chi1 b_{k-1} + conj(chi1) b_{k+1}
+// (L_|k| - chi0) b_k = i [ ((d_x + i d_y) J_z)_k + S_k ] + sum_{m >= 1} ( chi_m b_{k-m} + conj(chi_m) b_{k+m} )
+// (Picard iteration over the coupling by chi_m, m >= 1)
 void Simulation::solve_bplus(int /*k*/) {
     const int M = grid_->N + 1;
+    const int nm = nm_, Ms = Ms_;
     SliceFields f = fld_;
     SliceSources s = src_;
     MVector g = gz_;
-    const bool m1 = m1_;
-    // ((d_x + i d_y) J_z):  k=1: J0' ;  k=2: J1' - J1/r ;  k=0: conj(J1)' + conj(J1)/r
+    // G_k = ((d_x + i d_y) J_z)_k + S_k:  k = 1: dJ0/dr ;  k = 1+m: dJ_m/dr - m J_m/r ;
+    //                                     k = 1-m: d conj(J_m)/dr + m conj(J_m)/r
     solver_->gradient(s.jz.a0, f.t1);
-    if (m1) {
-        solver_->gradient_odd(s.jz.ar, f.t2);
-        solver_->over_r(s.jz.ar, f.t3);
-        solver_->gradient_odd(s.jz.ai, f.t4);
-        solver_->over_r(s.jz.ai, f.rhs);
-    }
-    Kokkos::parallel_for("gz", Range(0, M), KOKKOS_LAMBDA(int j) {
-        g.r1(j) = f.t1(j) + s.S.r1(j);
-        g.i1(j) = s.S.i1(j);
-        if (m1) {
-            g.r2(j) = (f.t2(j) - f.t3(j)) + s.S.r2(j);
-            g.i2(j) = (f.t4(j) - f.rhs(j)) + s.S.i2(j);
-            g.r0(j) = (f.t2(j) + f.t3(j)) + s.S.r0(j);
-            g.i0(j) = -(f.t4(j) + f.rhs(j)) + s.S.i0(j);
-        }
+    Kokkos::parallel_for("gz0", Range(0, M), KOKKOS_LAMBDA(int j) {
+        g.c(vrow_re(1, Ms), j) = f.t1(j) + s.S.c(vrow_re(1, Ms), j);
+        g.c(vrow_im(1, Ms), j) = s.S.c(vrow_im(1, Ms), j);
     });
-    // rhs arrays reuse f.bprev (6 arrays)
+    for (int m = 1; m <= nm; ++m) {
+        solver_->gradient_n(m, s.jz.re(m), f.t2);
+        solver_->over_r_n(m, s.jz.re(m), f.t3);
+        solver_->gradient_n(m, s.jz.im(m), f.t4);
+        solver_->over_r_n(m, s.jz.im(m), f.rhs);
+        const Real rm = Real(m);
+        const int up_r = vrow_re(1 + m, Ms), up_i = vrow_im(1 + m, Ms);
+        const int dn_r = vrow_re(1 - m, Ms), dn_i = vrow_im(1 - m, Ms);
+        Kokkos::parallel_for("gz", Range(0, M), KOKKOS_LAMBDA(int j) {
+            g.c(up_r, j) = (f.t2(j) - rm * f.t3(j)) + s.S.c(up_r, j);
+            g.c(up_i, j) = (f.t4(j) - rm * f.rhs(j)) + s.S.c(up_i, j);
+            g.c(dn_r, j) = (f.t2(j) + rm * f.t3(j)) + s.S.c(dn_r, j);
+            g.c(dn_i, j) = -(f.t4(j) + rm * f.rhs(j)) + s.S.c(dn_i, j);
+        });
+    }
+    // right-hand sides in f.bprev
     MVector rb = f.bprev;
-    const int niter = m1 ? picard_ : 1;
+    const int niter = nm >= 1 ? picard_ : 1;
+    // device loops over the V+ modes run over a counter from 0: nvcc 13.0 dropped the bound of
+    // "for (int k = 1 - nm; k <= 1 + nm; ++k)" in device code (the loop ran past k = 1 + nm)
+    const int nk = 2 * nm + 1;
     for (int it = 0; it < niter; ++it) {
         Kokkos::parallel_for("bplus_rhs", Range(0, M), KOKKOS_LAMBDA(int j) {
-            // i G = (-G_i, G_r)
-            Real r1 = -g.i1(j), i1 = g.r1(j);
-            if (m1) {
-                Real r0 = -g.i0(j), i0 = g.r0(j), r2 = -g.i2(j), i2 = g.r2(j);
-                const Real cr = s.chi.ar(j), ci = s.chi.ai(j);   // chi1; conj(chi1) = (cr, -ci)
-                const Real b0r = f.bp.r0(j), b0i = f.bp.i0(j), b1r = f.bp.r1(j), b1i = f.bp.i1(j);
-                const Real b2r = f.bp.r2(j), b2i = f.bp.i2(j);
-                // k=0: conj(chi1) b1
-                r0 += cr * b1r + ci * b1i;  i0 += cr * b1i - ci * b1r;
-                // k=1: chi1 b0 + conj(chi1) b2
-                r1 += cr * b0r - ci * b0i + cr * b2r + ci * b2i;
-                i1 += cr * b0i + ci * b0r + cr * b2i - ci * b2r;
-                // k=2: chi1 b1
-                r2 += cr * b1r - ci * b1i;  i2 += cr * b1i + ci * b1r;
-                rb.r0(j) = r0; rb.i0(j) = i0; rb.r2(j) = r2; rb.i2(j) = i2;
+            for (int ik = 0; ik < nk; ++ik) {
+                const int k = 1 - nm + ik;
+                const int kr = vrow_re(k, Ms), ki = vrow_im(k, Ms);
+                // i G = (-G_i, G_r)
+                Real r = -g.c(ki, j), i = g.c(kr, j);
+                if (nm >= 1) {
+                    Real ar = 0, ai = 0;
+                    for (int m = 1; m <= nm; ++m) {
+                        const Real cr = s.chi.c(srow_re(m), j), ci = s.chi.c(srow_im(m), j);
+                        if (k - m >= 1 - nm) {   // chi_m b_{k-m}
+                            const Real br = f.bp.c(vrow_re(k - m, Ms), j), bi = f.bp.c(vrow_im(k - m, Ms), j);
+                            ar += cr * br; ar -= ci * bi;
+                            ai += cr * bi; ai += ci * br;
+                        }
+                        if (k + m <= 1 + nm) {   // conj(chi_m) b_{k+m}
+                            const Real br = f.bp.c(vrow_re(k + m, Ms), j), bi = f.bp.c(vrow_im(k + m, Ms), j);
+                            ar += cr * br; ar += ci * bi;
+                            ai += cr * bi; ai -= ci * br;
+                        }
+                    }
+                    r += ar;
+                    i += ai;
+                }
+                rb.c(kr, j) = r;
+                rb.c(ki, j) = i;
             }
-            rb.r1(j) = r1; rb.i1(j) = i1;
         });
         solver_->solve(OpKind::L1D, rb.r1, f.bp.r1, s.chi.a0);                 // B_r0
         solver_->solve(OpKind::L1F, rb.i1, f.bp.i1, s.chi.a0, s.jz.a0);       // B_theta0, flux wall
-        if (m1) {
-            solver_->solve(OpKind::L0, rb.r0, f.bp.r0, s.chi.a0);
-            solver_->solve(OpKind::L0, rb.i0, f.bp.i0, s.chi.a0);
-            solver_->solve(OpKind::L2D, rb.r2, f.bp.r2, s.chi.a0);
-            solver_->solve(OpKind::L2D, rb.i2, f.bp.i2, s.chi.a0);
+        for (int k = 1 - nm; k <= 1 + nm; ++k) {
+            if (k == 1) continue;
+            const int n = k < 0 ? -k : k;
+            solver_->solve_n(n, rb.re(k), f.bp.re(k), s.chi.a0);
+            solver_->solve_n(n, rb.im(k), f.bp.im(k), s.chi.a0);
         }
     }
 }
@@ -642,41 +672,39 @@ void Simulation::solve_bplus(int /*k*/) {
 void Simulation::store_slice(int kl) {
     const int k = kl;
     const int M = grid_->N + 1;
+    const int nm = nm_, Ms = Ms_;
     SliceFields f = fld_;
     SliceSources s = src_;
     auto F = fld;
     auto D = diag;
-    const bool m1 = m1_;
+    // V+ modes q = 1 - nm .. 1 + nm: one kernel per mode with the indices computed on the host (a device loop
+    // over q here ran past q = 1 + nm in the CUDA build of nvcc 13.0, sm_120)
+    const View2D wpc = f.wp.c, bpc = f.bp.c;
+    for (int q = 1 - nm; q <= 1 + nm; ++q) {
+        const int vr = vrow_re(q, Ms), vi = vrow_im(q, Ms);
+        const int e0 = f_ep(q, 0), e1 = f_ep(q, 1), b0 = f_bp(q, 0), b1 = f_bp(q, 1);
+        Kokkos::parallel_for("store_v", Range(0, M), KOKKOS_LAMBDA(int j) {
+            F(k, j, e0) = wpc(vr, j) + bpc(vi, j);
+            F(k, j, e1) = wpc(vi, j) - bpc(vr, j);
+            F(k, j, b0) = bpc(vr, j);
+            F(k, j, b1) = bpc(vi, j);
+        });
+    }
     Kokkos::parallel_for("store", Range(0, M), KOKKOS_LAMBDA(int j) {
-        F(k, j, F_EP1R) = f.wp.r1(j) + f.bp.i1(j);
-        F(k, j, F_EP1I) = f.wp.i1(j) - f.bp.r1(j);
-        F(k, j, F_BP1R) = f.bp.r1(j);
-        F(k, j, F_BP1I) = f.bp.i1(j);
-        F(k, j, F_EZ0) = f.ez.a0(j);
-        F(k, j, F_BZ0) = f.bz.a0(j);
-        D(k, j, D_PSI0) = f.psi.a0(j);
-        D(k, j, D_NE0) = s.ne.a0(j);
-        D(k, j, D_NI0) = s.ni.a0(j);
-        if (m1) {
-            F(k, j, F_EP0R) = f.wp.r0(j) + f.bp.i0(j);
-            F(k, j, F_EP0I) = f.wp.i0(j) - f.bp.r0(j);
-            F(k, j, F_EP2R) = f.wp.r2(j) + f.bp.i2(j);
-            F(k, j, F_EP2I) = f.wp.i2(j) - f.bp.r2(j);
-            F(k, j, F_BP0R) = f.bp.r0(j);
-            F(k, j, F_BP0I) = f.bp.i0(j);
-            F(k, j, F_BP2R) = f.bp.r2(j);
-            F(k, j, F_BP2I) = f.bp.i2(j);
-            F(k, j, F_EZ1R) = f.ez.ar(j);
-            F(k, j, F_EZ1I) = f.ez.ai(j);
-            F(k, j, F_BZ1R) = f.bz.ar(j);
-            F(k, j, F_BZ1I) = f.bz.ai(j);
-            D(k, j, D_PSI1R) = f.psi.ar(j);
-            D(k, j, D_PSI1I) = f.psi.ai(j);
-            D(k, j, D_NE1R) = s.ne.ar(j);
-            D(k, j, D_NE1I) = s.ne.ai(j);
-            D(k, j, D_NI1R) = s.ni.ar(j);
-            D(k, j, D_NI1I) = s.ni.ai(j);
-        }
+        F(k, j, F_EZ0) = f.ez.c(0, j);
+        F(k, j, F_BZ0) = f.bz.c(0, j);
+        D(k, j, D_PSI0) = f.psi.c(0, j);
+        D(k, j, D_NE0) = s.ne.c(0, j);
+        D(k, j, D_NI0) = s.ni.c(0, j);
+        for (int m = 1; m <= nm; ++m)
+            for (int ri = 0; ri < 2; ++ri) {
+                const int sr = srow_re(m) + ri;
+                F(k, j, f_ez(m, ri)) = f.ez.c(sr, j);
+                F(k, j, f_bz(m, ri)) = f.bz.c(sr, j);
+                D(k, j, d_psi(m, ri)) = f.psi.c(sr, j);
+                D(k, j, d_ne(m, ri)) = s.ne.c(sr, j);
+                D(k, j, d_ni(m, ri)) = s.ni.c(sr, j);
+            }
     });
 }
 
@@ -702,7 +730,8 @@ void Simulation::step_fields(const std::vector<double>& msg, size_t& off) {
     // plasma density of the box: at the head of the box (snapshot at the time t), or of the layer at the plane
     // z = s (time.variable = z: all slices are this layer at different times)
     const Real z_front = zstep_ ? Real(t_) : t_ - xi_head_;
-    for (View1D v : {bg_rhot_.a0, bg_rhot_.ar, bg_rhot_.ai, bg_rho_.a0, bg_rho_.ar, bg_rho_.ai}) Kokkos::deep_copy(v, 0.0);
+    Kokkos::deep_copy(bg_rhot_.c, 0.0);
+    Kokkos::deep_copy(bg_rho_.c, 0.0);
     unsigned long long sd = seed_;
     for (auto& s : species_) s->load(z_front, sd++);
     if (!long_box_note_ && comm_.root()) {
@@ -723,20 +752,21 @@ void Simulation::step_fields(const std::vector<double>& msg, size_t& off) {
         if (!s->mobile()) s->deposit_rho(bg_rhot_, bg_rho_);
     if (neutralize_) {
         MScalar a = src_.rhot, b = src_.rho;
-        for (View1D v : {a.a0, a.ar, a.ai, b.a0, b.ar, b.ai}) Kokkos::deep_copy(v, 0.0);
+        Kokkos::deep_copy(a.c, 0.0);
+        Kokkos::deep_copy(b.c, 0.0);
         for (auto& s : species_)
             if (s->mobile()) s->deposit_rho(a, b);
         MScalar bgt = bg_rhot_, bgr = bg_rho_;
+        const int ns = static_cast<int>(a.c.extent(0));
         Kokkos::parallel_for("neutralize", Range(0, grid_->N + 1), KOKKOS_LAMBDA(int j) {
-            bgt.a0(j) -= a.a0(j); bgt.ar(j) -= a.ar(j); bgt.ai(j) -= a.ai(j);
-            bgr.a0(j) -= b.a0(j); bgr.ar(j) -= b.ar(j); bgr.ai(j) -= b.ai(j);
+            for (int n = 0; n < ns; ++n) { bgt.c(n, j) -= a.c(n, j); bgr.c(n, j) -= b.c(n, j); }
         });
     }
     if (solver_->filter_on())   // the background is smoothed like the plasma (neutral plasma edge)
         for (int c = 0; c < 2; ++c) {
             MScalar& m = c == 0 ? bg_rhot_ : bg_rho_;
             solver_->filter(0, m.a0);
-            if (m1_) { solver_->filter(1, m.ar); solver_->filter(1, m.ai); }
+            for (int q = 1; q <= nm_; ++q) { solver_->filter(q, m.re(q)); solver_->filter(q, m.im(q)); }
         }
 
     if (comm_.rank() == 0 && !bread_path_.empty()) {
@@ -745,29 +775,29 @@ void Simulation::step_fields(const std::vector<double>& msg, size_t& off) {
         size_t o = 0;
         for (auto& sp : species_)
             if (sp->mobile()) o += sp->unpack_state(bbuf_.data() + o);
-        for (View1D v : {fld_.bp.r0, fld_.bp.i0, fld_.bp.r1, fld_.bp.i1, fld_.bp.r2, fld_.bp.i2}) {
-            auto h = Kokkos::create_mirror_view(v);
-            for (int j = 0; j < M; ++j) h(j) = bbuf_[o + j];
-            Kokkos::deep_copy(v, h);
-            o += M;
+        {   // B+ (all vector modes; the layout of m_max <= 1 is that of QUARZ 2.0)
+            auto h = Kokkos::create_mirror_view(fld_.bp.c);
+            for (size_t n = 0; n < h.extent(0); ++n, o += M)
+                for (int j = 0; j < M; ++j) h(n, j) = bbuf_[o + j];
+            Kokkos::deep_copy(fld_.bp.c, h);
         }
         Kokkos::deep_copy(bguard, 0.0);
     } else if (comm_.rank() == 0) {
         // B+ initial guess for the Picard iteration: zero at the head; no beam upstream of the box
-        for (View1D v : {fld_.bp.r0, fld_.bp.i0, fld_.bp.r1, fld_.bp.i1, fld_.bp.r2, fld_.bp.i2}) Kokkos::deep_copy(v, 0.0);
+        Kokkos::deep_copy(fld_.bp.c, 0.0);
         Kokkos::deep_copy(bguard, 0.0);
     } else {
         // plasma state entering the first local slice, B+ warm start, upstream beam guard slice
         for (auto& sp : species_)
             if (sp->mobile()) off += sp->unpack_state(msg.data() + off);
-        for (View1D v : {fld_.bp.r0, fld_.bp.i0, fld_.bp.r1, fld_.bp.i1, fld_.bp.r2, fld_.bp.i2}) {
-            auto h = Kokkos::create_mirror_view(v);
-            for (int j = 0; j < M; ++j) h(j) = msg[off + j];
-            Kokkos::deep_copy(v, h);
-            off += M;
+        {
+            auto h = Kokkos::create_mirror_view(fld_.bp.c);
+            for (size_t n = 0; n < h.extent(0); ++n, off += M)
+                for (int j = 0; j < M; ++j) h(n, j) = msg[off + j];
+            Kokkos::deep_copy(fld_.bp.c, h);
         }
         set_guard(msg.data() + off);
-        off += static_cast<size_t>(B_NC1) * M;
+        off += static_cast<size_t>(b_guard(nm_)) * M;
         if (laser_) {
             laser_->set_guard(msg.data() + off);
             off += Laser::guard_size(M);
@@ -847,11 +877,11 @@ void Simulation::step_fields(const std::vector<double>& msg, size_t& off) {
 void Simulation::solve_slice_fields() {
     solver_->solve(OpKind::L0, src_.rhot.a0, fld_.psi.a0, View1D(), View1D(), -1.0);
     solver_->solve(OpKind::L0, src_.drho.a0, fld_.ez.a0, View1D(), View1D(), -1.0);
-    if (m1_) {
-        solver_->solve(OpKind::L1D, src_.rhot.ar, fld_.psi.ar, View1D(), View1D(), -1.0);
-        solver_->solve(OpKind::L1D, src_.rhot.ai, fld_.psi.ai, View1D(), View1D(), -1.0);
-        solver_->solve(OpKind::L1D, src_.drho.ar, fld_.ez.ar, View1D(), View1D(), -1.0);
-        solver_->solve(OpKind::L1D, src_.drho.ai, fld_.ez.ai, View1D(), View1D(), -1.0);
+    for (int m = 1; m <= nm_; ++m) {   // L_m psi_m = -(rho - J_z)_m,  E_z,m = d psi_m / d xi
+        solver_->solve_n(m, src_.rhot.re(m), fld_.psi.re(m), View1D(), -1.0);
+        solver_->solve_n(m, src_.rhot.im(m), fld_.psi.im(m), View1D(), -1.0);
+        solver_->solve_n(m, src_.drho.re(m), fld_.ez.re(m), View1D(), -1.0);
+        solver_->solve_n(m, src_.drho.im(m), fld_.ez.im(m), View1D(), -1.0);
     }
     compute_wplus();
     compute_bz();
@@ -860,10 +890,11 @@ void Simulation::solve_slice_fields() {
     if (solver_->filter_on()) {
         const MVector& S = src_.S;
         solver_->filter(1, S.r1); solver_->filter(1, S.i1);
-        if (m1_) {
-            solver_->filter(0, S.r0); solver_->filter(0, S.i0);
-            solver_->filter(2, S.r2); solver_->filter(2, S.i2);
-        }
+        for (int m = 1; m <= nm_; ++m)
+            for (int k : {1 - m, 1 + m}) {
+                const int n = k < 0 ? -k : k;
+                solver_->filter(n, S.re(k)); solver_->filter(n, S.im(k));
+            }
     }
     solve_bplus(0);
 }
@@ -875,13 +906,14 @@ void Simulation::filter_plasma_sources() {
     const SliceSources& s = src_;
     for (const MScalar* m : {&s.rhot, &s.drho, &s.jz, &s.chi, &s.rho, &s.ne, &s.ni}) {
         solver_->filter(0, m->a0);
-        if (m1_) { solver_->filter(1, m->ar); solver_->filter(1, m->ai); }
+        for (int q = 1; q <= nm_; ++q) { solver_->filter(q, m->re(q)); solver_->filter(q, m->im(q)); }
     }
     solver_->filter(1, s.jp.r1); solver_->filter(1, s.jp.i1);
-    if (m1_) {
-        solver_->filter(0, s.jp.r0); solver_->filter(0, s.jp.i0);
-        solver_->filter(2, s.jp.r2); solver_->filter(2, s.jp.i2);
-    }
+    for (int q = 1; q <= nm_; ++q)
+        for (int k : {1 - q, 1 + q}) {
+            const int n = k < 0 ? -k : k;
+            solver_->filter(n, s.jp.re(k)); solver_->filter(n, s.jp.im(k));
+        }
 }
 
 int Simulation::subslices(Real dxi) const {
@@ -897,7 +929,8 @@ int Simulation::subslices(Real dxi) const {
 }
 
 // message to the downstream rank for step n:
-//   [mobile species states (incl. AB history positions)][B+ (6 M)][beam sources of the last local slice (15 M)][beam particles]
+//   [mobile species states (incl. AB history positions)][B+ (2 (2 Ms + 1) M)][beam sources of the last local slice
+//   (b_guard M)][beam particles]
 std::vector<double> Simulation::make_message(int n) {
     std::vector<double> m;
     m.push_back(static_cast<double>(n));
@@ -910,9 +943,9 @@ std::vector<double> Simulation::make_message(int n) {
     }
     for (auto& sp : species_)
         if (sp->mobile()) sp->pack_state(m);
-    for (View1D v : {fld_.bp.r0, fld_.bp.i0, fld_.bp.r1, fld_.bp.i1, fld_.bp.r2, fld_.bp.i2}) {
-        auto h = Kokkos::create_mirror_view_and_copy(HostSpace(), v);
-        m.insert(m.end(), h.data(), h.data() + h.extent(0));
+    {   // B+ (all vector modes, row by row)
+        auto h = Kokkos::create_mirror_view_and_copy(HostSpace(), fld_.bp.c);
+        m.insert(m.end(), h.data(), h.data() + h.size());
     }
     get_last_rhot(m);
     if (laser_) laser_->get_guard(m);
@@ -921,10 +954,11 @@ std::vector<double> Simulation::make_message(int n) {
 
 // ---------------------------------------------------------------------------
 // Output format (version 3; version 2 = QUARZ v1: xi = t - z, head first):
-//   int32 version(=3), int32 M, int32 K, int32 mode1, float64 t, float64 r[M], float64 xi[K],
+//   int32 version(=3), int32 M, int32 K, int32 m_max, float64 t, float64 r[M], float64 xi[K],
 //   int32 ncomp, then ncomp x { char name[16], float64 data[K][M] }
 // mode 0: psi ez er eth br bth bz ne ni rhob
-// mode 1 (if present): <name>_c, <name>_s  (cos and sin amplitudes: f = f0 + f_c cos + f_s sin)
+// mode m >= 1 (if present): <name>_c, <name>_s for m = 1, <name>_c<m>, <name>_s<m> for m >= 2
+//   (cos and sin amplitudes: f = f0 + sum_m f_cm cos(m th) + f_sm sin(m th); vectors in polar components)
 std::shared_ptr<const FieldTable> Simulation::field_table(const OutputGroup* g) const {
     auto T = std::make_shared<FieldTable>();
     T->KL = box_.nloc;
@@ -948,40 +982,43 @@ std::shared_ptr<const FieldTable> Simulation::field_table(const OutputGroup* g) 
     add("ne", [t](int k, int j) { return t->D(k, j, D_NE0); });
     add("ni", [t](int k, int j) { return t->D(k, j, D_NI0); });
     add("rhob", [t](int k, int j) { return t->B(k, j, B_RHO0); });
-    if (m1_) {
-        // scalars f1 (complex, f = f0 + 2 Re[f1 e^{i th}]):  f_c = 2 Re f1,  f_s = -2 Im f1
+    for (int m = 1; m <= nm_; ++m) {
+        // scalars f_m (complex, f = f0 + 2 Re[f_m e^{i m th}]):  f_cm = 2 Re f_m,  f_sm = -2 Im f_m
         auto scalD = [&](const std::string& n, int cr, int ci) {
-            add(n + "_c", [t, cr](int k, int j) { return 2.0 * t->D(k, j, cr); });
-            add(n + "_s", [t, ci](int k, int j) { return -2.0 * t->D(k, j, ci); });
+            add(mode_name(n, m, false), [t, cr](int k, int j) { return 2.0 * t->D(k, j, cr); });
+            add(mode_name(n, m, true), [t, ci](int k, int j) { return -2.0 * t->D(k, j, ci); });
         };
         auto scalF = [&](const std::string& n, int cr, int ci) {
-            add(n + "_c", [t, cr](int k, int j) { return 2.0 * t->F(k, j, cr); });
-            add(n + "_s", [t, ci](int k, int j) { return -2.0 * t->F(k, j, ci); });
+            add(mode_name(n, m, false), [t, cr](int k, int j) { return 2.0 * t->F(k, j, cr); });
+            add(mode_name(n, m, true), [t, ci](int k, int j) { return -2.0 * t->F(k, j, ci); });
         };
-        scalD("psi", D_PSI1R, D_PSI1I);
-        scalF("ez", F_EZ1R, F_EZ1I);
-        scalF("bz", F_BZ1R, F_BZ1I);
-        scalD("ne", D_NE1R, D_NE1I);
-        scalD("ni", D_NI1R, D_NI1I);
-        add("rhob_c", [t](int k, int j) { return 2.0 * t->B(k, j, B_RHO1R); });
-        add("rhob_s", [t](int k, int j) { return -2.0 * t->B(k, j, B_RHO1I); });
-        // vectors from V+ modes v0, v2:  V_r1c = Re v0 + Re v2,  V_r1s = Im v0 - Im v2,
-        //                                V_th1c = Im v0 + Im v2, V_th1s = Re v2 - Re v0
+        scalD("psi", d_psi(m, 0), d_psi(m, 1));
+        scalF("ez", f_ez(m, 0), f_ez(m, 1));
+        scalF("bz", f_bz(m, 0), f_bz(m, 1));
+        scalD("ne", d_ne(m, 0), d_ne(m, 1));
+        scalD("ni", d_ni(m, 0), d_ni(m, 1));
+        {
+            const int cr = b_rho(m, 0), ci = b_rho(m, 1);
+            add(mode_name("rhob", m, false), [t, cr](int k, int j) { return 2.0 * t->B(k, j, cr); });
+            add(mode_name("rhob", m, true), [t, ci](int k, int j) { return -2.0 * t->B(k, j, ci); });
+        }
+        // vectors: V_r + i V_th = V+ e^{-i th} = sum_k v_k e^{i(k-1) th};  with a = v_{1-m}, b = v_{1+m}:
+        //   V_r,cm = Re a + Re b,  V_r,sm = Im a - Im b,  V_th,cm = Im a + Im b,  V_th,sm = Re b - Re a
         auto vec = [&](const std::string& nr, const std::string& nt, int c0r, int c0i, int c2r, int c2i) {
-            add(nr + "_c", [t, c0r, c2r](int k, int j) { return t->F(k, j, c0r) + t->F(k, j, c2r); });
-            add(nr + "_s", [t, c0i, c2i](int k, int j) { return t->F(k, j, c0i) - t->F(k, j, c2i); });
-            add(nt + "_c", [t, c0i, c2i](int k, int j) { return t->F(k, j, c0i) + t->F(k, j, c2i); });
-            add(nt + "_s", [t, c0r, c2r](int k, int j) { return t->F(k, j, c2r) - t->F(k, j, c0r); });
+            add(mode_name(nr, m, false), [t, c0r, c2r](int k, int j) { return t->F(k, j, c0r) + t->F(k, j, c2r); });
+            add(mode_name(nr, m, true), [t, c0i, c2i](int k, int j) { return t->F(k, j, c0i) - t->F(k, j, c2i); });
+            add(mode_name(nt, m, false), [t, c0i, c2i](int k, int j) { return t->F(k, j, c0i) + t->F(k, j, c2i); });
+            add(mode_name(nt, m, true), [t, c0r, c2r](int k, int j) { return t->F(k, j, c2r) - t->F(k, j, c0r); });
         };
-        vec("er", "eth", F_EP0R, F_EP0I, F_EP2R, F_EP2I);
-        vec("br", "bth", F_BP0R, F_BP0I, F_BP2R, F_BP2I);
+        vec("er", "eth", f_ep(1 - m, 0), f_ep(1 - m, 1), f_ep(1 + m, 0), f_ep(1 + m, 1));
+        vec("br", "bth", f_bp(1 - m, 0), f_bp(1 - m, 1), f_bp(1 + m, 0), f_bp(1 + m, 1));
     }
     for (size_t s = 0; s < ion_sp_.size(); ++s) {   // ion charge density z n of the ionizable species (m = 0)
         const int c = diag_base_ + static_cast<int>(s);
         add("nz_" + species_[ion_sp_[s]]->name(), [t, c](int k, int j) { return t->D(k, j, c); });
-        if (m1_) {
-            add("nz_" + species_[ion_sp_[s]]->name() + "_c", [](int, int) { return 0.0; });
-            add("nz_" + species_[ion_sp_[s]]->name() + "_s", [](int, int) { return 0.0; });
+        for (int m = 1; m <= nm_; ++m) {
+            add(mode_name("nz_" + species_[ion_sp_[s]]->name(), m, false), [](int, int) { return 0.0; });
+            add(mode_name("nz_" + species_[ion_sp_[s]]->name(), m, true), [](int, int) { return 0.0; });
         }
     }
     if (laser_ && (!g || g->wants("a_re"))) {   // laser envelope a^ (m = 0 only)
@@ -989,8 +1026,9 @@ std::shared_ptr<const FieldTable> Simulation::field_table(const OutputGroup* g) 
         T->L = Kokkos::create_mirror_view_and_copy(HostSpace(), env);
         add("a_re", [t](int k, int j) { return t->L(k, j, 0); });
         add("a_im", [t](int k, int j) { return t->L(k, j, 1); });
-        if (m1_)
-            for (const char* n : {"a_re_c", "a_re_s", "a_im_c", "a_im_s"}) add(n, [](int, int) { return 0.0; });
+        for (int m = 1; m <= nm_; ++m)
+            for (const char* n : {"a_re", "a_im"})
+                for (bool sn : {false, true}) add(mode_name(n, m, sn), [](int, int) { return 0.0; });
     }
     return T;
 }
@@ -1015,7 +1053,7 @@ void Simulation::write_fields(const std::string& fn, const OutputGroup* g) const
     if (comm_.root()) {
         std::vector<char> h(static_cast<size_t>(hbytes));
         char* p = h.data();
-        const int32_t hdr[4] = {3, M, K, m1_ ? 1 : 0};   // version 3: xi = z - t, head last
+        const int32_t hdr[4] = {3, M, K, nm_};   // version 3: xi = z - t, head last; m_max (0, 1: as QUARZ 2.0)
         std::memcpy(p, hdr, sizeof(hdr)); p += sizeof(hdr);
         std::memcpy(p, &t_, 8); p += 8;
         std::memcpy(p, grid_->r.data(), 8 * static_cast<size_t>(M)); p += 8 * static_cast<size_t>(M);

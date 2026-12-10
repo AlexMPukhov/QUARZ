@@ -10,7 +10,7 @@
 [![DOI](https://zenodo.org/badge/1405360222.svg)](https://doi.org/10.5281/zenodo.23472094)
 [![arXiv](https://img.shields.io/badge/arXiv-2610.16910-b31b1b.svg)](https://arxiv.org/abs/2610.16910)
 
-*Quasi-static PIC code in (r, θ, ξ) with azimuthal modes m = 0, 1 and a flexible non-uniform radial grid.*
+*Quasi-static PIC code in (r, θ, ξ) with azimuthal modes m = 0 … M and a flexible non-uniform radial grid.*
 (Formerly QSRZ; renamed in October 2026.)
 Nickname: **Q**, after the Q ring of its logo.
 
@@ -60,15 +60,16 @@ cells near the wall. On the pinched-witness test below, 512 stretched cells
 give more accurate near-axis fields than 1600 uniform ones, at a third of the
 cost.
 
-The fields are decomposed in **azimuthal Fourier modes**. With `modes = 0`
-the code is purely axisymmetric, as in LCODE-2D. With `modes = 1` the m = 1
-mode is added, the same approach QPAD uses. That covers offset, tilted and
-hosing beams, beam–plasma misalignment, and centroid dynamics, at the cost of
-a truncated azimuthal expansion.
+The fields are decomposed in **azimuthal Fourier modes** m = 0 … M (`grid.m_max = M`, alias `modes`).
+With M = 0 the code is purely axisymmetric, as in LCODE-2D. With M = 1 the m = 1
+mode is added; M ≥ 2 adds the higher modes, the same approach QPAD uses. That covers offset, tilted and
+hosing beams, beam–plasma misalignment, centroid dynamics and, with M ≥ 2, the deformation of the beam and
+of the bubble in nonlinear hosing (elliptic, triangular, … shapes), at the cost of a truncated azimuthal
+expansion that converges with M. Every mode uses the same non-uniform radial grid.
 
 ```
 driver / witness beams (3D macro-particles, Vay/HC/IMP pushers, large Δt)
-        │  deposit ρ_b, J_b on the (ξ, r) grid, modes m = 0 (,1)
+        │  deposit ρ_b, J_b on the (ξ, r) grid, modes m = 0 … M
         ▼
 for each time step:  sweep plasma slice by slice from the head   ξ = ξ_max → ξ_min
         deposit plasma sources ─► ψ, E_z (Poisson) ─► B_z ─► S ─► B⊥ (Helmholtz) ─► push plasma (Adams–Bashforth in ξ)
@@ -91,22 +92,22 @@ small to large internal ξ, and ∂_ξ(internal) = −∂_ξ(user). The conversi
 deck is read and the output written (`src/Types.hpp`).
 
 **Azimuthal modes.** Every real scalar is written as
-f(r,θ) = f₀(r) + 2 Re[f₁(r) e^{iθ}] = f₀ + f_c cos θ + f_s sin θ. Transverse
-vectors (J⊥, B⊥, E⊥) go through the complex combination V₊ = V_x + iV_y =
-v₀(r) + v₁(r) e^{iθ} + v₂(r) e^{2iθ}. Here v₁ = V_r0 + iV_θ0 is the
-axisymmetric part, while v₀ and v₂ carry m = 1. Each coefficient satisfies a
-scalar radial equation with L_k f = (1/r)(r f′)′ − k² f/r². The truncation
-at m ≤ 1 is the only approximation beyond the quasi-static one.
+f(r,θ) = f₀(r) + Σ_{m=1..M} 2 Re[f_m(r) e^{imθ}] = f₀ + Σ_m (f_cm cos mθ + f_sm sin mθ), f_m = ⟨f e^{−imθ}⟩.
+Transverse vectors (J⊥, B⊥, E⊥) go through the complex combination V₊ = V_x + iV_y =
+Σ_k v_k(r) e^{ikθ}, k = 1 − M … 1 + M. Here v₁ = V_r0 + iV_θ0 is the
+axisymmetric part, while v_{1−m} and v_{1+m} carry mode m. Each coefficient satisfies a
+scalar radial equation with L_n f = (1/r)(r f′)′ − n² f/r², n = |k|. The truncation
+at m ≤ M is the only approximation beyond the quasi-static one; M = 1 is the code of QUARZ ≤ 2.0 bit for bit.
 
 **Fields.** With ψ = φ − A_z, W⊥ = E⊥ + ẑ × B⊥ = −∇⊥ψ (the transverse force on
 a particle with v_z = c):
 
 | equation | modes | boundary conditions |
 |---|---|---|
-| ∇⊥²ψ = −(ρ − J_z) | ψ₀: L₀, ψ₁: L₁ | regular / ψ₁(0)=0; ψ(R) = 0 |
-| ∇⊥²E_z = −∂_ξ(ρ − J_z) | L₀, L₁ | E_z(R) = 0 |
-| ∇⊥²B_z = −(∇⊥ × J⊥)_z | L₀, L₁ | B_z(R) = 0 |
-| (∇⊥² − χ) B₊ = i[(∂_x + i∂_y) J_z + S₊] | b_k: L_k, k = 0, 1, 2 | b₁(0)=b₂(0)=0; b₀, b₂, B_r0 = 0 at R; (1/r)∂_r(rB_θ0)\|_R = J_z0(R) |
+| ∇⊥²ψ = −(ρ − J_z) | ψ_m: L_m | regular / ψ_m(0)=0 (m ≥ 1); ψ(R) = 0 |
+| ∇⊥²E_z = −∂_ξ(ρ − J_z) | L_m | E_z(R) = 0 |
+| ∇⊥²B_z = −(∇⊥ × J⊥)_z | L_m | B_z(R) = 0 |
+| (∇⊥² − χ) B₊ = i[(∂_x + i∂_y) J_z + S₊] | b_k: L_\|k\|, k = 1 − M … 1 + M | b_k(0)=0 (k ≠ 0); b_k = 0 at R (k ≠ 1), B_r0 = 0 at R; (1/r)∂_r(rB_θ0)\|_R = J_z0(R) |
 | E₊ = W₊ − iB₊ | | |
 
 The awkward term ∂_ξ J⊥ in the B⊥ equation is computed **explicitly from the
@@ -120,7 +121,7 @@ acceleration by W⊥, B_z (and E_z through Δ) plus transport of the current.
 
 - **m = 0:** the axisymmetric part χ₀ goes into the operator. The resulting
   Helmholtz problem is negative definite, so no iterations are needed.
-- **m = 1:** the products χ₁b_{k±1} couple the modes. They are moved to the
+- **m ≥ 1:** the products χ_m b_{k−m} + χ_m* b_{k+m} couple the modes. They are moved to the
   right-hand side and handled with a few Picard iterations (`solver.picard`,
   default 3; converged to < 0.3 % in the tests).
 - **With `modes = 0`,** everything reduces to the familiar axisymmetric set
@@ -131,8 +132,11 @@ acceleration by W⊥, B_z (and E_z through Δ) plus transport of the current.
 (x, y, p_x, p_y, Δ = γ − p_z, w).
 - **modes = 0:** each particle represents a ring, and the fields are
   axisymmetric.
-- **modes = 1:** every ring is split into `ntheta` particles (default 8) at
-  equidistant azimuths.
+- **M ≥ 1:** every ring is split into `ntheta` particles at equidistant azimuths (default 4M + 4,
+  at least 2M + 2). Each particle moves in the full 3D field Σ_m and deposits into all modes. Proposal of
+  this version (2026-12-10): plasma particles, not rings carrying mode amplitudes, because in nonlinear hosing
+  the plasma electrons cross the axis and the bubble boundary is sharp in θ; a ring with mode amplitudes would
+  need its own nonlinear closure there.
 
 The equations of motion, with q̂ = q/m:
 
@@ -175,7 +179,7 @@ Trojan-horse laser that ionizes a neutral admixture inside the bubble) or self-i
   momentum); the leapfrog momentum is then moved back by Δt_{n−1}/2 with the fields of the
   step. With `modes = 0` the ring is placed at a random azimuth (hash of its state, so MPI and
   restarts are reproducible) or split into `<species>.trap_nphi` equidistant particles; with
-  `modes = 1` it keeps its azimuth.
+  M ≥ 1 it keeps its azimuth.
 - The conversion point does not matter physically: in a stationary wake γ − p_z − ψ is
   conserved both in the quasi-static push (as Δ − ψ) and in the beam push, and the same
   electrons are trapped with `max_qsa_factor` 20, 35 or 70 (section 21). Electrons that reach
@@ -266,8 +270,10 @@ neutral.
 **Beams** are 3D macro-particles (x, y, p_x, p_y, p_z, ξ, w) pushed in lab
 time. The fields at a particle are the mode sums at its azimuth.
 - **Quiet start:** `nsym` places every sampled particle at `nsym` azimuths
-  around the centroid, which removes the m = 1 sampling noise of a symmetric
-  beam exactly.
+  around the centroid, which removes the sampling noise of a symmetric beam in every mode m that is not a
+  multiple of `nsym`. With modes up to M use `nsym` > M (a warning is printed otherwise): with
+  `nsym` = 4 and M = 4 the mode m = 4 gets the full noise of the beam and changes the hosing of the
+  `examples/hosing.in` driver by 30 % at the head.
 - **Offsets and tilts:** a beam can be given a transverse offset (`x0`,
   `y0`), a centroid tilt (`x_slope`, `y_slope`) and an angle (`xp0`, `yp0`).
 - **Analytic rigid beams** (`analytic = 1`) are deposited noise-free directly
@@ -579,7 +585,8 @@ frequency shift (depletion).
 - **Limitations:**
   - only one azimuthal index per run: the m = 0 envelope, or one vortex e^{iℓθ}; no
     superpositions (Hermite–Gaussian or offset/tilted lasers, which need an envelope coupled
-    to the plasma m = 1 mode); with `modes = 1` the laser stays axisymmetric;
+    to the plasma m ≥ 1 modes); with M ≥ 1 the laser stays axisymmetric (it drives m = 0 only, while
+    the plasma and the beams carry all modes);
   - no second time derivative, so no backward-propagating light;
   - the ξ discretization assumes the local wavenumber stays close to k₀,
     |k − k₀| Δξ ≪ 1. Strongly depleted, red-shifted pulses need a finer Δξ.
@@ -779,9 +786,10 @@ an initially empty species). Three channels:
 - **Laplacian.** Lumped-mass linear finite elements, which is the same as
   the conservative flux form, with the same V_j. The discrete Gauss law holds
   exactly.
-- **Operators L₁, L₂** (for m = 1 and for B⊥). Conservative finite volumes
-  on L_n f = r^{n−1} ∂_r[r^{1−2n} ∂_r(rⁿ f)]. For n = 1 this is the usual
-  ∂_r[(1/r)∂_r(rB)].
+- **Operators L_n, n ≥ 1** (for the modes m ≥ 1 and for B⊥, n ≤ M + 1). Conservative finite volumes
+  on L_n f = r^{n−1} ∂_r[r^{1−2n} ∂_r(rⁿ f)], on the same non-uniform grid for every n. For n = 1 this is the usual
+  ∂_r[(1/r)∂_r(rB)]. The axis row is f(0) = 0 for n ≥ 1 (a mode n field goes as rⁿ); the weights r^{1−2n}
+  at the faces carry the rⁿ behaviour across the fine axis cells without special treatment.
 - **Gradients.** 3-point, second order on non-uniform grids.
 - **Tridiagonal solves.** Thomas on CPU. On GPU, a Thomas/PCR hybrid
   (partition method, Laszlo, Giles & Appleyard 2016): the matrix is cut into
@@ -793,7 +801,8 @@ an initially empty species). Three channels:
   dominated the GPU time on grids with thousands of radial nodes. All three
   are selectable with `solver.tridiag`.
 - **Convergence.** Second order on uniform and smoothly stretched grids.
-  Measured orders are 1.9–2.0 for L₀, L₁ and L₂; see `tests/test_solvers.cpp`.
+  Measured orders are 1.9–2.0 for L₀, L₁ and L₂, and 2.0 for L_n − χ, n = 1 … 6, on uniform and stretched grids;
+  see `tests/test_solvers.cpp`.
 - **Grid ratio.** Keep neighbouring cell ratios at or below about 1.1
   (`grid.max_ratio`). Abrupt jumps reduce accuracy locally to first order, and
   the code warns if the ratio exceeds 1.25.
@@ -810,14 +819,18 @@ an initially empty species). Three channels:
 - **Host–device traffic.** Data moves between host and device only for
   loading the fresh plasma slice (once per time step), for diagnostics and
   for output.
-- **Kernel count.** With `modes = 0`, one slice takes about 12 kernels plus
-  5 tridiagonal solves. With `modes = 1`, it takes about 20 kernels plus
-  ~25 solves (3 Picard iterations). In
+- **Kernel count.** With M = 0, one slice takes about 12 kernels plus
+  5 tridiagonal solves. With M = 1, it takes about 20 kernels plus
+  ~25 solves (3 Picard iterations); every further mode adds about 4 + 2·(Picard iterations) solves.
+  The plasma work grows with `ntheta` (default 4M + 4): in the linear hosing test one step costs
+  1.7 s (M = 1), 3.4 s (M = 2) and 6.6 s (M = 3) on 6 cores; the blowout hosing example
+  (`examples/hosing.in`) about 4, 8, 13, 19 and 36 s per step for M = 1, 2, 3, 4 and 6 on 4 cores. With
+  M = 0 and 1 the general mode loops cost 3–4 % over QUARZ 2.0 (one thread, same results bit for bit). In
   2D the per-slice work is small (a few 10⁴ rings), so on a GPU the sweep is
   latency-bound. The big gains come from the beams (10⁶–10⁷ particles) and
   from many radial cells.
 
-**GPU status:** the code (including the m = 1 and the MPI versions) compiles and links for CUDA 13.4 /
+**GPU status:** the code (including the modes m ≤ M and the MPI versions) compiles and links for CUDA 13.4 /
 sm_80 (A100) with Kokkos 5.2.2 (MPI: OpenMPI 4). It runs on NVIDIA Blackwell (GB202) and GH200
 GPUs (T. C. Wilson, October 2026). AWAKE benchmark (20 M beam protons, ppc 128, box 1000 × 1/64,
 R = 30, `inputs_nodiags`, uniform grid with 3841 nodes), seconds per sweep and rank:
@@ -1106,8 +1119,8 @@ The generated grid is written to `out/grid.txt` (j, r_j, h_j, V_j).
 
 | key | default | meaning |
 |---|---|---|
-| `modes` | 0 | 0 = axisymmetric (m = 0), 1 = modes m = 0 and 1 |
-| `solver.picard` | 3 (modes=1) | Picard iterations for the χ₁ mode coupling of B⊥ |
+| `grid.m_max` (alias `modes`) | 0 | highest azimuthal mode M: modes m = 0 … M (0 = axisymmetric; at most 16) |
+| `solver.picard` | 3 (M ≥ 1) | Picard iterations for the χ_m mode coupling of B⊥ |
 | `xi.convention` | — (required) | must be `z-t`: states that the deck uses ξ = z − t (v2.0.0 and later). Decks without it are refused, so that a v1 deck (ξ = t − z) cannot run unnoticed; `tools/convert_deck.py` converts a v1 deck and adds the key |
 | `xi.min`, `xi.max`, `xi.step` | —, 0, — | box (ξ = z − t; the head of the box is at `xi.max`) and slice spacing Δξ. The slices are xi.max, xi.max − Δξ, … |
 | `time.dt`, `time.steps`, `time.start` | 0, 0, 0 | beam time step and number of steps (0 = one quasi-static solve). With `time.adaptive`, `time.dt` (if given) is the largest step |
@@ -1173,7 +1186,7 @@ Errors name the position, e.g. `parser: unknown symbol 'q' … at position 2 in 
 
 | key | default | meaning |
 |---|---|---|
-| `plasma.density(x,y,z)` | — | parsed density / n₀. It replaces `plasma.radial`, `rmax`, `channel_*` and the tables. z is the lab position of the box head (the plasma entering the box). With `modes = 0` its azimuthal average is used; with `modes = 1` its value at each particle, so its m = 1 part is kept. |
+| `plasma.density(x,y,z)` | — | parsed density / n₀. It replaces `plasma.radial`, `rmax`, `channel_*` and the tables. z is the lab position of the box head (the plasma entering the box). With M = 0 its azimuthal average is used; with M ≥ 1 its value at each particle, so its modes m ≤ M are kept. |
 | `<species>.density(x,y,z)` | — | the same, for one species only (e.g. a different ion profile) |
 | `plasma.species` | `electrons` | list of species names |
 | `plasma.radial` | `uniform` | `uniform` \| `channel` (n = 1 + depth·(r/r_c)²) \| `table` |
@@ -1187,8 +1200,8 @@ Errors name the position, e.g. `parser: unknown symbol 'q' … at position 2 in 
 | `<species>.mass` | 1 | mass in units of m_e |
 | `<species>.mobile` | 1 | 0 = static background |
 | `<species>.ppc` | 4 | rings per radial cell. Fine cells automatically get more rings per unit volume. 0 = initially empty (mobile species, e.g. to receive ionization electrons). |
-| `<species>.ntheta` | 1 (modes=0), 8 (modes=1) | particles per ring, at equidistant azimuths (≥ 4 with modes = 1) |
-| `<species>.uth` or `<species>.uth(x,y,z)` | 0 | isotropic thermal momentum spread (m_s c): a number or a function of position (z = lab position). With `modes = 0`, the rms over the ring is used. |
+| `<species>.ntheta` | 1 (M = 0), 4M + 4 (M ≥ 1) | particles per ring, at equidistant azimuths (≥ 2M + 2) |
+| `<species>.uth` or `<species>.uth(x,y,z)` | 0 | isotropic thermal momentum spread (m_s c): a number or a function of position (z = lab position). With M = 0, the rms over the ring is used. |
 | `<species>.u_drift` | 0 0 0 | momentum (m_s c) added at loading (tests, e.g. mono-energetic electrons); the stream density is `density`, the lab density density·γ/Δ |
 | `<species>.tail_dump` | 0 | 1 = write the particles at the end of the box to `tail_<species>_<step>.txt` (x y p_x p_y Δ w; last rank) |
 | `<species>.density` | 1 | density multiplier relative to the profile (e.g. 1/Z for ions) |
@@ -1258,7 +1271,7 @@ dephasing/depletion length. In the tests below, Δt ≤ Z_R/8 was sufficient.
 | `<species>.ionization.product` | `electrons` | species that receives the new electrons (mobile, negative; `ppc = 0` for an initially empty one) |
 | `<species>.trap` | 0 (1 if it receives delta electrons) | 1 = particles of this (mobile, non-ionizable) species that reach the quasi-static limit become beam particles (§1) |
 | `<species>.trap_beam` | `<species>_trapped` | name of that beam (created automatically; set its options under this name) |
-| `<species>.trap_nphi` | 1 | `modes = 0`: beam particles per converted ring (equidistant azimuths, random offset) |
+| `<species>.trap_nphi` | 1 | M = 0: beam particles per converted ring (equidistant azimuths, random offset) |
 | `<species>.ionization.field` | 1 | ADK by the plasma, beam and laser fields |
 | `<species>.ionization.impact` | 1 if a cross-section is known | beam impact ionization 0 → 1 |
 | `<species>.impact.M2`, `<species>.impact.C` | He, Ne, Ar, Kr, Xe, Rb: built in (§1) | Bethe parameters |
@@ -1311,9 +1324,9 @@ separate species.
 | `<beam>.rigid` | 0 | 1 = frozen beam |
 | `<beam>.passive` | 0 | 1 = test particles: pushed, but no charge or current deposited |
 | `<beam>.analytic` | 0 | 1 = noise-free rigid beam deposited analytically on the grid (gaussian/flattop, offsets and slopes allowed) |
-| `<beam>.x0`, `<beam>.y0` | 0 | transverse centroid offset (modes = 1) |
-| `<beam>.x_slope`, `<beam>.y_slope` | 0 | centroid tilt: x_c(ξ) = x0 + x_slope (ξ − ξ0) (modes = 1) |
-| `<beam>.xp0`, `<beam>.yp0` | 0 | centroid angle, p_x = p_z·xp0 (modes = 1) |
+| `<beam>.x0`, `<beam>.y0` | 0 | transverse centroid offset (M ≥ 1) |
+| `<beam>.x_slope`, `<beam>.y_slope` | 0 | centroid tilt: x_c(ξ) = x0 + x_slope (ξ − ξ0) (M ≥ 1) |
+| `<beam>.xp0`, `<beam>.yp0` | 0 | centroid angle, p_x = p_z·xp0 (M ≥ 1) |
 | `<beam>.nsym` | 1 | quiet start: replicate every particle at nsym azimuths (nparticles must be a multiple) |
 | `<beam>.mirror_y` | 0 | quiet start: also add the mirror image y → −y (keeps an x-only offset/tilt exactly y-symmetric) |
 | `<beam>.file` | | for `profile = file`: a text file with columns x y p_x p_y p_z ξ w, or a native particle dump `beam_<name>_NNNNNN.bin` of a QUARZ run (binary, about 8× faster to read; spins are kept if the beam has `<beam>.spin`). Units in both: x, y, ξ in c/ω_p (ξ = z − t), p in m_s c of the beam's species, w in n₀(c/ω_p)³, i.e. exactly the columns of the native dumps (openPMD particles differ: momentum in m_e c per physical particle, weighting in physical particles). v1.0 files (ξ = t − z; dumps without the `QUARZDMP` header are refused): `tools/convert_deck.py --beam-file` |
@@ -1342,7 +1355,7 @@ species block by block and keeps its slices. As with native dumps, the momenta o
 | `<beam>.xi_range` | — | ξ interval that is sampled (`lo hi`, lo < hi) |
 | `<beam>.r_max` | — | radius that is sampled |
 | `<beam>.ppc` | `1 1` | sub-rings per radial grid cell, sub-slices per ξ cell |
-| `<beam>.ntheta` | 1 (modes=0), 8 (modes=1) | particles per ring |
+| `<beam>.ntheta` | 1 (M = 0), 4M + 4 (M ≥ 1) | particles per ring (≥ 2M + 2) |
 | `<beam>.rods` | 0 | > 0 (even): *rods*: that many momentum samples per radial position (antithetic pairs ±g, scaled to exact second moments per shell), each kept at every ξ. The transverse mixing of the rods then stays smooth along ξ: no macro-particle noise along the beam, also after the bunch has evolved (the default loader, with independent momenta per particle, is quiet at t = 0 but 10⁴–10⁵ times above the real shot noise after 1 m of drift; section 25). |
 | `<beam>.dr` | grid cells | radial shell width of the loader (default: the cells of the radial grid) |
 | `<beam>.shot_noise` | 0 | amplitude factor of the shot noise of the real particles (1 = physical, needs `units.n0_cm3`): the weight of every macro-particle (N = w n₀ (c/ω_p)³ real particles) is redrawn from Poisson(N) (Gaussian above N = 100). Each phase-space cell then has the count noise of the real beam: the right noise power at every k up to 1/dξ and for every radial kernel (section 25). For the self-modulation instability without a seed. |
@@ -1369,7 +1382,7 @@ density are skipped.
 | `output.every` | 1 | write fields every n steps (0 = never) |
 | `output.field_files` | 1 | 0: do not write the 2D field files `fields_*.bin` at these steps, only the on-axis data `axis_*.txt` (long runs, fine Δξ) |
 | `output.beam_every` | 0 | write beam particles every n steps |
-| `output.fields` | `all` | field components of the main output: `all`, `none`, or a list of `psi ez er eth br bth bz ne ni rhob nz_<species> a` (`a` = laser envelope; with m = 1 a name includes its `_c`, `_s` parts) |
+| `output.fields` | `all` | field components of the main output: `all`, `none`, or a list of `psi ez er eth br bth bz ne ni rhob nz_<species> a` (`a` = laser envelope; with M ≥ 1 a name includes its mode parts `_c`, `_s`, `_c2`, `_s2`, …) |
 | `output.beams` | `all` | beams whose particles are written: `all`, `none` or a list of names |
 | `output.rmax` | R | write the fields only for r ≤ rmax (up to the first node ≥ rmax); also limits the uniform openPMD grid |
 | `output.xi_stride` | 1 | write every n-th slice, counted from the head (ξ = ξ_max, ξ_max − nΔξ, …) |
@@ -1422,13 +1435,14 @@ frequent small dumps and rare full dumps can be combined (§6):
 ## 6. Output
 
 - **`fields_NNNNNN.bin`** (format version 3). Header: int32 version = 3,
-  int32 M, int32 K, int32 mode1, float64 t, r[M], ξ[K], int32 ncomp. Then
+  int32 M, int32 K, int32 m_max (0 or 1 in QUARZ ≤ 2.0), float64 t, r[M], ξ[K], int32 ncomp. Then
   ncomp blocks of {char name[16], float64 [K][M]}. ξ = z − t increases with the slice index:
   the head of the box is the last slice. Version 2 = QUARZ v1.0.0 (ξ = t − z, head first):
   `tools/quarz_read.py` and the GUI read both and convert version 2 (slices reversed, ξ negated).
   - m = 0 components: `psi ez er eth br bth bz ne ni rhob`.
-  - m = 1 components (when present): the same names with `_c` / `_s`, the
-    cos / sin amplitudes in f = f₀ + f_c cos θ + f_s sin θ.
+  - modes m = 1 … M (when present): the same names with `_c` / `_s` (m = 1) and `_c<m>` / `_s<m>` (m ≥ 2,
+    e.g. `ez_c2`, `psi_s3`), the cos / sin amplitudes in f = f₀ + Σ_m (f_cm cos mθ + f_sm sin mθ).
+    The m = 0 and m = 1 blocks are in the order of QUARZ ≤ 2.0; the blocks of m ≥ 2 follow per mode.
 - **`axis_NNNNNN.txt`**: ξ (increasing, head last), E_z(0), ψ(0), n_e(0), ρ_b(0), and the focusing
   slope (E_r − B_θ)/r at the first node. With m = 1 it adds W_x(0) and W_y(0),
   the transverse force on the axis. Fixed-width columns (11 significant digits).
@@ -1485,8 +1499,8 @@ frequent small dumps and rare full dumps can be combined (§6):
   [openPMD standard 1.1](https://github.com/openPMD/openPMD-standard).
   - Field meshes `E`, `B` (components `r`, `t`, `z`), `psi`, `n_e`, `n_i`,
     `rho_beam`, in geometry `thetaMode`, axes (r, z), shape [modes][r][z].
-    The modes are (f₀) or (f₀, f_c, f_s) with f = f₀ + f_c cos θ + f_s sin θ
-    (geometryParameters `m=2;imag=+`), the convention of openPMD-viewer, FBPIC and WarpX.
+    The modes are (f₀, f_c1, f_s1, f_c2, f_s2, …) with f = f₀ + Σ_m (f_cm cos mθ + f_sm sin mθ)
+    (geometryParameters `m=<M+1>;imag=+`), the convention of openPMD-viewer, FBPIC and WarpX.
   - **Longitudinal axis:** co-moving, as in other quasi-static codes: the mesh axis `z` is ξ = z_lab − ct (the
     same values and order as the native files; `gridGlobalOffset` = ξ_min). The lab position is z_lab = ξ + ct
     with the iteration time t (series attribute `quarz_coordinates`). QUARZ v1.0.0 files are in the lab frame
@@ -1573,7 +1587,8 @@ frequent small dumps and rare full dumps can be combined (§6):
   steps ≥ N are overwritten. Diagnostics with a single-file openPMD series (pattern without
   `%T`) are refused on restart, because the file would be overwritten.
 - **Python helpers.** `tools/quarz_read.py` reads all of these;
-  `xz_plane()` builds the field in the (ξ, x) plane from the modes.
+  `xz_plane()` builds the field in the (ξ, x) plane from all modes; `at_angle(d, name, θ)` gives the
+  field at any azimuth and `mode_amplitudes(d, name)` the (cos, sin) pairs of m = 0 … M.
   `tools/plot_fields.py` makes a quick-look PNG.
 - **GUI** (optional, `tools/quarz_gui.py`): an input-deck editor with run control and live
   plots in the web browser, for runs on a desktop or notebook. Needs only Python 3 and numpy
@@ -1596,8 +1611,8 @@ frequent small dumps and rare full dumps can be combined (§6):
   - *Plots*: 2D map of a field in (ξ, r) (optionally mirrored to ±r, head on the right, colour
     scale clipped to 99.5 % of the values so that a closure spike does not hide the rest), a cut
     along ξ at any r and a radial cut at any ξ (click on the map to set both), a frame slider with
-    playback, and the beam evolution from `beams.txt` (⟨γ⟩, σ_γ, r_rms, ε_n, …). With `modes = 1`
-    the fields are shown in the plane θ = 0. *Browse output* shows a finished run.
+    playback, and the beam evolution from `beams.txt` (⟨γ⟩, σ_γ, r_rms, ε_n, …). With M ≥ 1
+    the fields are shown in the plane θ = 0 (all modes summed). *Browse output* shows a finished run.
   - *Machines*: the run can also go to a cluster or another computer. The usual setup: the GUI
     runs on the head (login) node, the browser on the desktop via an ssh tunnel
     (`ssh -L 9000:127.0.0.1:9000 headnode`, then `python3 tools/quarz_gui.py run.in --no-browser
@@ -1663,6 +1678,7 @@ A planted bug (π changed by 0.3 %) is caught by the quick mode in 4 of 6 sectio
 | Unit: stochastic radiation reaction (`test_radiation`) | zero-inflated Gamma sampler: exact zero probability, mean and variance; shape vs the exact compound-Poisson synchrotron emission (see section 26 below) |
 | Unit: tridiagonal (M = 16 … 9001) | Thomas, PCR and partition all at round-off level (≤ 7·10⁻¹⁶) |
 | Unit: L₀, L₁ (flux and Dirichlet wall), L₂ with χ, manufactured solutions | second order: measured 1.9–2.0 on uniform and 1.98–2.0 on stretched grids (h₀ = 0.01 → 0.00125, ratio ≤ 1.05) |
+| Unit: L_n − χ, n = 1 … 6 (the modes m ≤ M and B⊥ up to n = M + 1), f = rⁿ(e^{−r²} − e^{−R²}) | second order 2.00 for every n on uniform and stretched grids; max error 3.5·10⁻⁶ (n = 1) … 4.1·10⁻⁵ (n = 6) at h₀ = 0.00125 |
 | Cartesian particle rewrite, `modes = 0`, vs the earlier ring version | linear wake and blowout fields agree to 10⁻¹⁰–10⁻¹³; beam energies identical |
 | `modes = 1`, centred beam (quiet start) | m = 0 identical to `modes = 0` to 10⁻¹³; all m = 1 fields ≤ 5·10⁻¹⁵ |
 | Unit: uniform plasma deposit, stretched grid | exact to 5·10⁻¹³, including the axis node |
@@ -1681,6 +1697,13 @@ A planted bug (π changed by 0.3 %) is caught by the quick mode in 4 of 6 sectio
 | Position-dependent spreads (`test_profiles`) | beam std(p_x) follows 0.01 + 0.5\|x\| within 1–3 %, std(p_z) follows 10(ξ − 4) within 0.5 % together with a chirp, constant `uy_std` within 3 %; plasma std(p_x)/uth(r, z) = 1.00 ± 0.03 (modes 0 and 1); constant spreads reproduce earlier runs bit for bit |
 | Asymmetric plasma n = 1 + 0.2x with `modes = 1` | n_e0 = 1 to 2·10⁻¹¹; n_e,c = 0.2 r to 6·10⁻⁵; n_e,s ≤ 10⁻¹³ |
 | `modes = 1`: offset beam (x₀ = 0.05) in an ion channel, γ = 1000 | centroid x_c(t) = x₀ cos(t/√(2γ)) to 0.26 %; ⟨y⟩ ≤ 2·10⁻⁷ |
+| `grid.m_max` = 0 and 1 vs QUARZ 2.0 (main, 58a0dac), 1 OpenMP thread: 15 decks (linear wake uniform/stretched, blowout, hosing with Picard 1 and 3, betatron, laser channel, LWFA with ionization, ion motion, Trojan horse, slow particles, MPI slip deck serial and on 3 ranks, gain) | all 98 output files bit-identical |
+| Modes m = 0 … 3: linear wake of an analytic driver displaced by d = σ_r = 0.5 at 37° (cos and sin parts in every mode) vs the Green's function I_m(r<)K_m(r>) of each mode (section 33) | L2 errors of ψ, E_z, W_r, W_θ: uniform dr = 0.01: m = 0 0.06–0.1 %, m = 1 0.08–0.1 %, m = 2 0.13–0.33 %, m = 3 0.19–0.28 %; stretched 0.002 → 0.05: ≤ 0.41 %. M = 5: m = 4 ≤ 0.40 %, m = 5 ≤ 0.62 % (amplitudes 10⁻⁷–10⁻⁸ of a ψ₀ of 3·10⁻⁴). 4·10⁶ macro-particles instead of the analytic beam: m = 0, 1 ≤ 0.5 %, m = 2, 3 1–7 % (sampling noise) |
+| Modes, nonlinear: blowout (n_b = 10, σ_r = 0.3) of a driver displaced by d vs the centred (m = 0) run translated by d, first bucket, r < 1.5 (translation invariance) | d = 0.15: M = 1 / 2 / 3 / 4 / 6: ψ 0.50 / 0.16 / 0.069 / 0.042 / 0.020 %, W⊥ 3.0 / 1.4 / 1.0 / 0.8 / 0.5 %, B⊥ 3.1 / 0.7 / 0.4 / 0.3 / 0.2 %. d = σ_r = 0.3: ψ 1.7 / 0.65 / 0.23 / 0.14 / 0.076 %, W⊥ 8.3 / 3.6 / 2.1 / 1.7 / 1.2 %, B⊥ 10.5 / 2.7 / 0.9 / 0.6 / 0.4 %, E_z 4.4 / 2.0 / 1.4 / 1.1 / 0.8 %: converges with M |
+| Modes, linear hosing (section 34): long weak beam (n_b = 0.02, σ_r = 0.5, σ_ξ = 4, γ = 1000, tilt 0.002, 8 rotated copies per particle) vs an independent Cartesian 3D model with a linear plasma fluid (`validation/hose_linear.py`, FFT, shares no code), dt = 10 | t = 400 / 800 / 1200 / 1600 / 2000 (growth 1.0 → 1.8): max\|x_c\| within 0.1 / 2.0 / 3.2 / 3.6 / 3.6 %, L2 of x_c(ξ) 1.9 / 4.0 / 5.5 / 8.0 / 17 %, σ_y(ξ) ≤ 1.7 % up to t = 1600; M = 1 and M = 2 equal to 0.2 %. The model is converged in dt, dx and Δξ; QUARZ moves by a few % with dt (t = 1600: 3.32 / 3.30 / 3.16·10⁻² at dt = 10 / 5 / 2.5, reference 3.44·10⁻²): open |
+| Modes, M = 1 … 3, on 2 and 3 MPI ranks and restarts (hosing deck with plasma particles, `beams.xi_shape = ngp`, section 33) | fields and particle dumps bit-identical to the serial run; reduced slice/beam diagnostics differ by ≤ 6·10⁻¹⁰ (summation order); restart serial bit-identical, restart on 3 ranks 4·10⁻²⁴ |
+| Modes on the GPU (RTX 5090, CUDA 13.0, Kokkos 5.2.2): linear wake M = 3 vs the Green's functions; hosing deck M = 1, 2, 3 vs the CPU build | Green's functions as on the CPU (worst 0.33 %); GPU vs CPU ≤ 1.3·10⁻⁸ in all fields, beams and diagnostics (atomic deposit order); compute-sanitizer 0 errors |
+| openPMD output with modes (conda-forge openPMD-api 0.17.1): hosing deck, M = 1 and 3 | `thetaMode`, `geometryParameters = m=<M+1>;imag=+`, 2M + 1 components (E_z of M = 3: 7 × 368 × 601); equal to the native files: 0 on the native radial nodes, 4·10⁻¹⁶ on the uniform grid |
 
 **openPMD output** (`validation/check_openpmd.py`, `validation/cmp_openpmd.py`):
 written together with the native files (`output.format = both`) and compared with them.
@@ -2067,7 +2090,7 @@ comparison, the blowout on the stretched grid, and the SMI run.
 **Different from LCODE:**
 
 - the field solver: explicit B⊥ (no iterations for m = 0), finite-element Laplacian on
-  arbitrary radial nodes, all six field components, and the optional m = 1 mode (QPAD-like);
+  arbitrary radial nodes, all six field components, and the optional modes m = 1 … M (QPAD-like);
 - the particle integrator (Adams–Bashforth);
 - the beam pushers (Vay by default; HC/IMP and IMP with radiation reaction available).
 
@@ -2081,13 +2104,11 @@ comparison, the blowout on the stretched grid, and the SMI run.
   - only tunnelling (ADK) is modelled: no barrier-suppression correction, no
     multiphoton regime (Keldysh γ > 1);
   - no collisional ionization by plasma electrons (no cascades) and no recombination;
-  - impact ionization only for the first level. In `modes = 1` the impact sources and
+  - impact ionization only for the first level. With M ≥ 1 the impact sources and
     `nz_<species>` are m = 0 only.
-- Laser: the m = 1 part of the envelope (offset or tilted lasers), the
-  ∂²_t term, and Benedetti's phase correction for strongly red-shifted pulses.
-- Azimuthal modes m ≥ 2 (the transverse field of a beam displaced by more
-  than a fraction of its size, or of an elliptical beam, is only
-  approximated).
+- Laser: the m ≥ 1 parts of the envelope (offset, tilted or elliptic lasers; laser hosing), the
+  ∂²_t term, and Benedetti's phase correction for strongly red-shifted pulses. The laser drives the
+  plasma m = 0 mode only, also with M ≥ 1.
 - Noise-reduction options (LCODE's "noise reducer"); adaptive sub-slicing and radial
   smoothing of the plasma sources exist (§1).
 - Adaptive Δξ.
@@ -2101,10 +2122,11 @@ comparison, the blowout on the stretched grid, and the SMI run.
 - A quasi-static code cannot follow trapped plasma electrons; they are
   removed (Δ < `delta_min` or γ/Δ > `max_qsa_factor`) and counted in the log, or, with
   `<species>.trap = 1`, converted into beam particles (ionization injection, §1).
-- With `modes = 1`, keep beam offsets small compared with the beam and
-  bubble sizes; the m ≥ 2 content is dropped. Use `nsym` (≥ 2) or
-  `analytic = 1` beams so that sampling noise does not seed spurious m = 1.
-- The m = 1 wall conditions are Dirichlet, so R should be large compared
+- With M = 1, keep beam offsets small compared with the beam and
+  bubble sizes; the m ≥ 2 content is dropped. For offsets comparable with the beam size (nonlinear
+  hosing) raise M until the quantity of interest converges (e.g. the centroid amplitude of the tail).
+  Use `nsym` > M or `analytic = 1` beams so that sampling noise does not seed spurious modes.
+- The wall conditions of the modes m ≥ 1 are Dirichlet, so R should be large compared
   with the bubble.
 - The E_z spike at the closure of a strongly nonlinear bubble is
   resolution-dependent, as in every quasi-static code. Converge it with
