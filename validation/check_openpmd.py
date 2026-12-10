@@ -3,7 +3,7 @@ usage: check_openpmd.py dir [native|uniform]"""
 import sys, glob, os
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools'))
 import numpy as np, openpmd_api as io
-from quarz_read import read_fields, read_beam
+from quarz_read import read_fields, read_beam, mode_name
 d = sys.argv[1]; mode = sys.argv[2] if len(sys.argv) > 2 else 'native'
 ext = glob.glob(d + '/openpmd/data_*')[0].rsplit('.', 1)[1]
 S = io.Series(d + '/openpmd/data_%06T.' + ext, io.Access.read_only)
@@ -21,7 +21,9 @@ for n, it in S.iterations.items():
             for c, name in comps.items():
                 rc = m[c]; a = rc.load_chunk(); S.flush(); a = a * rc.unit_SI
                 # native data in code units -> SI via the same unit
-                modes = [f[name]] + ([f[name + '_c'], f[name + '_s']] if a.shape[0] == 3 else [])
+                # thetaMode components (f0, f_c1, f_s1, f_c2, f_s2, ...): native name, name_c, name_s, name_c2, ...
+                modes = [f[name]] + [f[mode_name(name, mm, s)] for mm in range(1, (a.shape[0] - 1) // 2 + 1)
+                                     for s in (False, True)]
                 zoff = m.grid_global_offset[1]; dz = m.grid_spacing[1]
                 assert abs(zoff - xi[0]) < 1e-9 * max(1, abs(xi[0])), (zoff, xi[0])   # co-moving: z = xi
                 for k, fm in enumerate(modes):
