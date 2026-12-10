@@ -11,6 +11,8 @@ time stepping is leapfrog. The beam self-field (~ 1/gamma^2) is neglected, as in
 
 usage:
    python hose_linear.py gen  beam.bin  [n_b sigma_r sigma_xi xi0 xi_min slope gamma emit_n npart seed]
+          (defaults 0.02 0.5 4 -12 -24 0.002 1000 0.5 400000 7: emittance near the match to the beam's own
+          neutralization focusing, so that the beam does not pinch)
           -> particle file (native QUARZ dump) for QUARZ (driver.profile = file) and for this model
    python hose_linear.py run  beam.bin out.npz  dt steps every [dx half_width dxi]
           -> centroid x_c(xi bins) and rms radius at t = 0, every, 2 every, ...
@@ -26,14 +28,17 @@ from quarz_read import write_dump, read_beam
 NBIN = 48
 
 
-def bins_of(xi, w, x, lo, hi):
-    """weighted centroid of x and rms of (x, y) in NBIN equal xi bins on [lo, hi]"""
+def bins_of(xi, w, x, lo, hi, y=None):
+    """weighted centroid of x (and rms of y if given) in NBIN equal xi bins on [lo, hi]"""
     b = np.clip(((xi - lo) / (hi - lo) * NBIN).astype(int), 0, NBIN - 1)
     sw = np.bincount(b, w, NBIN)
-    return np.bincount(b, w * x, NBIN) / np.where(sw > 0, sw, 1), sw
+    xc = np.bincount(b, w * x, NBIN) / np.where(sw > 0, sw, 1)
+    if y is None:
+        return xc, sw
+    return xc, sw, np.sqrt(np.bincount(b, w * y * y, NBIN) / np.where(sw > 0, sw, 1))
 
 
-def gen(fn, nb=0.02, sr=0.5, sx=4.0, xi0=-12.0, ximin=-24.0, slope=0.002, gamma=1000.0, emit=0.02, n=400000, seed=7):
+def gen(fn, nb=0.02, sr=0.5, sx=4.0, xi0=-12.0, ximin=-24.0, slope=0.002, gamma=1000.0, emit=0.5, n=400000, seed=7):
     rng = np.random.default_rng(seed)
     q = n // 4
     # xi: Gaussian truncated to [ximin, 0]
@@ -77,11 +82,11 @@ def run(fn, out, dt, steps, every, dx=0.05, L=6.0, dxi=0.05):
     cuts = np.searchsorted(ks[order], np.arange(nsl + 1))
     h = dxi
     ch, sh, c2, s2 = np.cos(h), np.sin(h), np.cos(h / 2), np.sin(h / 2)
-    res = {"t": [], "xc": [], "w": []}
+    res = {"t": [], "xc": [], "w": [], "sy": []}
     lo, hi = -nsl * dxi, 0.0
     def diag(t):
-        xc, sw = bins_of(xi, w, x, lo, hi)
-        res["t"].append(t); res["xc"].append(xc); res["w"].append(sw)
+        xc, sw, sy = bins_of(xi, w, x, lo, hi, y)
+        res["t"].append(t); res["xc"].append(xc); res["w"].append(sw); res["sy"].append(sy)
     def cic(xp, yp):
         fx = (xp + L) / dx; fy = (yp + L) / dx
         i = np.floor(fx).astype(int); j = np.floor(fy).astype(int)
@@ -127,7 +132,7 @@ def run(fn, out, dt, steps, every, dx=0.05, L=6.0, dxi=0.05):
             print(f"t = {it * dt:g}: max |x_c| = {np.abs(res['xc'][-1]).max():.4e}", flush=True)
         f = 0.5 if it == steps else 1.0
         px += f * dt * Fx; py += f * dt * Fy; pz += f * dt * Fz
-    np.savez(out, t=np.array(res["t"]), xc=np.array(res["xc"]), w=np.array(res["w"]), lo=lo, hi=hi)
+    np.savez(out, t=np.array(res["t"]), xc=np.array(res["xc"]), w=np.array(res["w"]), sy=np.array(res["sy"]), lo=lo, hi=hi)
 
 
 def cmp(ref, qdir, label, name="driver"):
@@ -141,18 +146,19 @@ def cmp(ref, qdir, label, name="driver"):
     worst = 0.0
     for f, st in zip(files, steps):
         a = read_beam(os.path.join(qdir, f))
-        xc, sw = bins_of(a["xi"], a["w"], a["x"], lo, hi)
-        rows.append((st, xc, sw))
+        xc, sw, sy = bins_of(a["xi"], a["w"], a["x"], lo, hi, a["y"])
+        rows.append((st, xc, sw, sy))
     # times of the reference are multiples of every * dt; match by order
     nmatch = min(len(rows), len(R["t"]))
-    print(f"{label}:  t   max|x_c| (QUARZ)   max|x_c| (linear 3D)   L2 rel. diff of x_c(xi)   growth since t = 0")
+    print(f"{label}:  t   max|x_c| QUARZ / linear 3D   L2 rel. diff x_c(xi)   max rel. diff sigma_y(xi)   growth")
     good = R["w"][0] > 0.02 * R["w"][0].max()
     x00 = np.abs(R["xc"][0][good]).max()
     for i in range(nmatch):
         xq, xr = rows[i][1][good], R["xc"][i][good]
         e = np.sqrt(((xq - xr) ** 2).sum() / (xr ** 2).sum())
+        es = np.abs(rows[i][3][good] / R["sy"][i][good] - 1).max()
         worst = max(worst, e) if i > 0 else worst
-        print(f"   {R['t'][i]:7.0f}   {np.abs(xq).max():.4e}   {np.abs(xr).max():.4e}   {e:.3e}   "
+        print(f"   {R['t'][i]:7.0f}   {np.abs(xq).max():.4e} / {np.abs(xr).max():.4e}   {e:.3e}   {es:.3e}   "
               f"{np.abs(xr).max() / x00:8.2f}")
     print(f"   worst L2 rel. diff (t > 0): {worst:.3e}")
 
