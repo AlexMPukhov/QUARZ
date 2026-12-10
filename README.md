@@ -763,6 +763,35 @@ an initially empty species). Three channels:
 - Particles born in a slice, and ions whose charge changed, restart their Adams–Bashforth
   history.
 
+**Planar geometry** (`grid.geometry = planar`). Instead of (r, ξ) the code solves the slab problem (x, ξ),
+uniform in y: plasma and beam macro-particles are sheets (charge per unit length in y), and every transverse operator
+is ∂²/∂x² on the same hat-function finite elements (weight 1 instead of r, no ℓ²/r² terms; node "volume"
+V_j = ∫W_j dx per unit y; non-uniform x grids as for r). The field equations are those of m = 0 with
+r → x: ∂²ψ/∂x² = −(ρ − J_z), the same for E_z with ∂_ξ(ρ − J_z), (∂²/∂x² − χ)B_y = ∂_xJ_z + S_x,
+(∂²/∂x² − χ)B_x = −S_y, ∂²B_z/∂x² = −∂_xJ_y, W_x = E_x − B_y = −∂_xψ; the envelope equation has
+∇⊥² → ∂²/∂x². The output keeps the RZ names: `r` is x, `er` / `eth` / `br` / `bth` are E_x / E_y / B_x / B_y.
+Transverse boundaries (`grid.x_boundary`):
+- `symmetric` (default): x ∈ [0, X], symmetry plane x = 0 (particles are mirrored there; ψ, E_z, B_x, â have zero
+  slope, E_x, B_y, B_z vanish), conducting wall at X (as the RZ wall). Only even configurations: a plasma density
+  cannot be odd, so drivers that are odd in x (e.g. the beat of HG_n and HG_{n+1}) need a full box.
+- `wall`: x ∈ [−X, X] with conducting walls at both ends (the grid generated for [0, X] is mirrored).
+- `periodic`: x ∈ [−X, X), period 2X (a lattice: the box is one period). Node N is the image of node 0; the
+  tridiagonal systems become cyclic (Sherman–Morrison). Without χ the problems for ψ and E_z are singular: the
+  transverse equations fix them only up to their mean over x. The mean of E_z follows from Ampère's law averaged over
+  the period, ∂_ξ⟨E_z⟩ = −⟨J_z⟩ (internal ξ; ⟨(∇×B)_z⟩ = ⟨∂_xB_y⟩ = 0), integrated along the sweep with the
+  trapezoid rule (and handed to the next MPI rank); ⟨ψ⟩ = ∫⟨E_z⟩dξ. This is the 1D (k_x = 0) part of the wake, which
+  a box with walls gets from its boundary layer instead.
+
+Not available in planar geometry (error at start): `modes = 1`, `laser.l`, `laser.file`, plasma declustering,
+openPMD field output (native output only), two-stage runs (`boundary.read/write`) with a periodic box.
+Comb lines (`laser.comb_a`) are Hermite–Gaussian modes in planar geometry: `laser.comb_p` = n of
+HG_n(x) = H_n(√2x/w)e^{−x²/w²}/(2ⁿn!)^{1/2} (normalized so that a_q is the peak of an HG₀ line of the same power per
+unit y), with the eigenvalue K = χ₀ + 2(2n + 1)/w² of the matched slab χ = χ₀(1 + x²/X²), X = w²/2. The Gaussian pulse
+(`laser.a0`, `w0`) is the 1D-transverse Gaussian beam â = a₀(1 + is)^{−1/2}exp(−x²/(w₀²(1 + is))).
+Beams: Gaussian sheets (`<beam>.sigma_r` is σ_x, `<beam>.n0` the peak density; offsets `x0`, `x_slope`, `xp0` only in
+`wall` / `periodic` boxes; `nsym`, `mirror_y` not used; p_y = 0), parsed beams (`<beam>.density(x, y, xi)` at y = 0),
+files (weights per unit length in y).
+
 ## 2. Numerics on the non-uniform grid
 
 - **Nodes** 0 = r₀ < r₁ < … < r_N = R. All quantities live on the nodes.
@@ -1099,6 +1128,8 @@ bunch driver {
 | `grid.regions` | — | `r_end:h` pairs, e.g. `0.05:0.0005 2.5:0.01 8:0.05`. Spacing h is used for r < r_end. Transitions are geometric. A coarse→fine transition starts early enough to reach the fine spacing at the boundary. In boxes longer than about 300 c/ω_p keep the cells inside the plasma at 0.02–0.03 or below and coarsen only outside it: the field noise of clustering plasma macro-particles grows with the cell size. QUARZ prints a note at the first step when a box longer than 300 has plasma in cells above 0.03. |
 | `grid.max_ratio` | 1.05 | maximum ratio of neighbouring cells |
 | `grid.file` | — | text file with one node radius per line (first 0, last R) |
+| `grid.geometry` | `rz` | `rz` \| `planar`: slab geometry (x, ξ), uniform in y (section 1, "Planar geometry") |
+| `grid.x_boundary` | `symmetric` | planar only: `symmetric` (x ∈ [0, X], symmetry plane x = 0) \| `wall` (x ∈ [−X, X], conducting walls) \| `periodic` (period 2X). `grid.rmax` is X; `wall` / `periodic` mirror the grid generated for [0, X]; a `grid.file` may give the whole box (first node < 0) |
 
 The generated grid is written to `out/grid.txt` (j, r_j, h_j, V_j).
 
@@ -1217,7 +1248,7 @@ Errors name the position, e.g. `parser: unknown symbol 'q' … at position 2 in 
 | `laser.comb_a` | — | comb of lines (instead of `laser.a0`, `L0`, `focus`, `file`): amplitude a_q of each line on the axis (list) |
 | `laser.comb_dw` | — | frequency offsets ω_q − ω₀ in units of ω_p (list; or `laser.comb_lambda_um`) |
 | `laser.comb_lambda_um` | — | wavelengths of the lines in µm (list; needs `units.n0_cm3`) |
-| `laser.comb_p` | 0 … | radial index p of the LG_p mode of each line (list) |
+| `laser.comb_p` | 0 … | radial index p of the LG_p mode of each line (list); planar geometry: n of HG_n(x) |
 | `laser.comb_phase` | 0 … | phase φ_q of each line (rad, list) |
 | `laser.comb_chi0` | 1 | χ on the axis for the line wavenumbers (K = χ₀ + 4(2p + 1)/w²) |
 | `laser.fwhm` | — | comb: intensity FWHM of the envelope (1/k_p) |
@@ -1629,7 +1660,7 @@ All results can be reproduced with `validation/run_validation.sh`:
 
 ```bash
 cd validation
-./run_validation.sh -j 4 -c          # full suite (sections 1-32), compared with reference_full.txt
+./run_validation.sh -j 4 -c          # full suite (sections 1-33), compared with reference_full.txt
 ./run_validation.sh -q -j 4 -c       # quick regression test after code changes (~2 min on 2 cores)
 ./run_validation.sh -c 9 10          # selected sections only
 ```

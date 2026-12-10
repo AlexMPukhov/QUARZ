@@ -1,0 +1,30 @@
+xi.convention = z-t
+# planar geometry: comb of lines in Hermite-Gaussian modes HG_n(x) of a matched parabolic slab
+# n = 1 + x^2/X^2, X = w^2/2 (validation section 33)
+grid.geometry = planar
+grid.x_boundary = wall
+grid.type = uniform
+grid.rmax = 24
+grid.dr = 0.1
+xi.min = -60
+xi.max = 0
+xi.step = 0.15707963267948966
+time.dt = 9.2
+time.steps = 0
+plasma.species = electrons
+electrons.ppc = 2
+my_constants.X = 8
+plasma.density(x,y,z) = "1 + x^2/X^2"
+beams =
+laser.k0 = 13.23
+laser.comb_a = 0.02 0.04 0.04
+laser.comb_dw = -1 0 1
+laser.comb_p = 0 1 2
+laser.w0 = 4
+laser.fwhm = 25
+laser.sg = 8
+laser.xi0 = -30
+laser.xi_scheme = trapezoid
+output.every = 1
+output.fields = a
+output.dir = out_planar_hg

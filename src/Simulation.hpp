@@ -109,6 +109,8 @@ private:
     const Config& cfg_;
     Comm& comm_;
     bool m1_ = false;
+    bool planar_ = false, periodic_ = false;   // grid.geometry = planar; x_boundary = periodic
+    Real ezm_ = 0, jzm_ = 0, psim_ = 0, h_pend_ = 0;   // periodic box: <E_z>, <J_z>, <psi> at the last solve
     int picard_ = 1;
     Real smooth_a_ = 0;      // plasma.smooth_length
     bool long_box_note_ = false;   // the note on coarse cells in a long box was considered (printed once)

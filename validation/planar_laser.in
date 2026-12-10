@@ -1,0 +1,24 @@
+xi.convention = z-t
+# planar geometry: linear wake of a laser sheet, two comb lines HG_0 (omega0) and HG_1 (omega0 - omega_p): the beat
+# HG_0 x HG_1 drives an odd wake (validation section 33); reference: (d^2/dxi^2 + 1) psi = <a^2>/2 at every x
+grid.geometry = planar
+grid.x_boundary = wall
+grid.type = uniform
+grid.rmax = 12
+grid.dr = 0.02
+xi.min = -24
+xi.max = 0
+xi.step = 0.01
+time.steps = 0
+plasma.species = electrons
+electrons.ppc = 4
+beams =
+laser.k0 = 20
+laser.comb_a = 0.01 0.01
+laser.comb_dw = 0 -1
+laser.comb_p = 0 1
+laser.w0 = 2
+laser.fwhm = 6
+laser.sg = 2
+laser.xi0 = -8
+output.dir = out_planar_laser

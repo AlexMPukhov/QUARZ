@@ -272,7 +272,11 @@ Beam::Beam(const Config& cfg, const std::string& name, const RadialGrid& grid, c
         an_x0_ = cfg.get_double(name + ".x0", 0.0); an_y0_ = cfg.get_double(name + ".y0", 0.0);
         // slopes d x_c / d xi_user -> internal d x_c / d xi = -slope
         an_xs_ = -cfg.get_double(name + ".x_slope", 0.0); an_ys_ = -cfg.get_double(name + ".y_slope", 0.0);
-        if (!m1_ && (an_x0_ != 0 || an_y0_ != 0 || an_xs_ != 0 || an_ys_ != 0))
+        if (grid_.planar) {   // a sheet beam: offsets in x only, and not with the symmetry plane x = 0
+            if (an_y0_ != 0 || an_ys_ != 0) throw std::runtime_error(name + ": planar geometry: offsets in x only (y is uniform)");
+            if ((an_x0_ != 0 || an_xs_ != 0) && grid_.xb == XBoundary::Symmetric)
+                throw std::runtime_error(name + ": an x offset breaks the symmetry plane x = 0 (grid.x_boundary = wall or periodic)");
+        } else if (!m1_ && (an_x0_ != 0 || an_y0_ != 0 || an_xs_ != 0 || an_ys_ != 0))
             throw std::runtime_error(name + ": transverse offsets/tilts need azimuthal mode 1 (modes = 1)");
         Np_ = 0;
         for (View1D* v : {&x_, &y_, &px_, &py_, &pz_, &xi_, &w_}) *v = View1D(name + ".empty", 0);
@@ -322,6 +326,7 @@ void Beam::deposit_analytic(const View3D& src) const {
     const Real q = q_, n0 = an_n0_, s2 = an_sr_ * an_sr_, xi0 = an_xi0_, sxi = an_sxi_, len = an_len_;
     const Real cut = an_cut_head_, x0 = an_x0_, y0 = an_y0_, xs = an_xs_, ys = an_ys_;
     const bool flat = an_flat_, m1 = m1_;
+    const bool planar = g.planar;
     const Real gam = an_gamma_;
     const Real vz = Kokkos::sqrt(Real(1) - Real(1) / (gam * gam));
     const Real omvz = Real(1) / (gam * gam * (Real(1) + vz));
@@ -334,8 +339,9 @@ void Beam::deposit_analytic(const View3D& src) const {
         else fxi = Kokkos::exp(-Real(0.5) * (xi - xi0) * (xi - xi0) / (sxi * sxi));
         if (fxi == Real(0)) return;
         const Real cx = x0 + xs * (xi - xi0), cy = y0 + ys * (xi - xi0);
-        const Real d = Kokkos::sqrt(cx * cx + cy * cy);
-        const Real r = g.r(j);
+        // planar: a sheet beam, Gaussian in x around c_x (r = x - c_x, no Bessel factor)
+        const Real d = planar ? Real(0) : Kokkos::sqrt(cx * cx + cy * cy);
+        const Real r = planar ? g.r(j) - cx : g.r(j);
         const Real z = r * d / s2;
         Real i0, i1;
         bessel_i01_scaled(z, i0, i1);
@@ -373,12 +379,15 @@ void Beam::deposit_analytic_parsed(const View3D& src) const {
                          KOKKOS_LAMBDA(int k, int j) {
         const Real xi = xmin + (k0 + k) * dxi, r = g.r(j);
         Real n0 = 0, nr = 0, ni = 0;
+        if (g.planar) n0 = f(r, Real(0), xi_to_user(xi));   // planar: n(x, 0, xi)
+        else {
         for (int l = 0; l < NQ; ++l) {
             const Real th = Real(2) * Real(PI) * l / NQ, c = Kokkos::cos(th), s = Kokkos::sin(th);
             const Real n = f(r * c, r * s, xi_to_user(xi));   // parsed functions take the user xi
             n0 += n; nr += n * c; ni -= n * s;
         }
         n0 /= NQ; nr /= NQ; ni /= NQ;
+        }
         if (j == 0) { nr = 0; ni = 0; }
         const Real rho0 = q * n0;
         src(k, j, B_RHO0) += rho0;
@@ -469,7 +478,26 @@ void Beam::init_parsed(const Config& cfg) {
     };
 
     std::vector<std::array<double, 3>> shells;   // ra, rb, parity of the azimuthal offset
-    if (drl > 0) {
+    const bool planar = grid_.planar;
+    if (planar && nth != 1) throw std::runtime_error(p + ".ntheta: planar geometry has sheets (ntheta = 1)");
+    const double xlo = std::max(grid_.r[0], -rmax);   // planar: sheets in [max(x_0, -r_max), r_max]
+    if (planar) {
+        if (drl > 0) {
+            for (int j = 0; xlo + j * drl < rmax; ++j)
+                for (int m = 0; m < pr; ++m) {
+                    const double ra = xlo + j * drl + m * drl / pr, rb = std::min(rmax, xlo + j * drl + (m + 1) * drl / pr);
+                    if (rb > ra) shells.push_back({ra, rb, 0.0});
+                }
+        } else {
+            for (int j = 0; j < grid_.N && grid_.r[j] < rmax; ++j) {
+                const double h = grid_.h[j];
+                for (int m = 0; m < pr; ++m) {
+                    const double ra = std::max(xlo, grid_.r[j] + m * h / pr), rb = std::min(rmax, grid_.r[j] + (m + 1) * h / pr);
+                    if (rb > ra) shells.push_back({ra, rb, 0.0});
+                }
+            }
+        }
+    } else if (drl > 0) {
         for (int j = 0; j * drl < rmax; ++j)
             for (int m = 0; m < pr; ++m) {
                 const double ra = j * drl + m * drl / pr, rb = std::min(rmax, j * drl + (m + 1) * drl / pr);
@@ -489,15 +517,15 @@ void Beam::init_parsed(const Config& cfg) {
     const int nxs = std::max(1, static_cast<int>(std::lround((x1 - x0) / dxs)));
     std::vector<double> X, Y, PX, PY, PZ, XI, W;
     auto density = [&](double r, double x, double y, double xi) {
-        if (nth != 1) return dens_(x, y, xi);
+        if (nth != 1 || planar) return dens_(x, y, xi);
         double n = 0;   // axisymmetric run: azimuthal average (m = 0 part of the profile)
         for (int q = 0; q < 16; ++q) n += dens_(r * std::cos(2 * PI * q / 16), r * std::sin(2 * PI * q / 16), xi);
         return n / 16;
     };
     for (const auto& sh : shells) {
         const double ra = sh[0], rb = sh[1];
-        const double r = (2.0 / 3.0) * (rb * rb * rb - ra * ra * ra) / (rb * rb - ra * ra);
-        const double vol = PI * (rb * rb - ra * ra) * (x1 - x0) / nxs / nth;
+        const double r = planar ? 0.5 * (ra + rb) : (2.0 / 3.0) * (rb * rb * rb - ra * ra * ra) / (rb * rb - ra * ra);
+        const double vol = planar ? (rb - ra) * (x1 - x0) / nxs : PI * (rb * rb - ra * ra) * (x1 - x0) / nxs / nth;
         const double off = sh[2] * 0.5;
         if (nrod == 0) {
             for (int k = 0; k < nxs; ++k) {
@@ -572,7 +600,14 @@ void Beam::init_gaussian(const Config& cfg) {
     const double cx0 = cfg.get_double(p + ".x0", 0.0), cy0 = cfg.get_double(p + ".y0", 0.0);
     const double cxs = -cfg.get_double(p + ".x_slope", 0.0), cys = -cfg.get_double(p + ".y_slope", 0.0);
     const double xp0 = cfg.get_double(p + ".xp0", 0.0), yp0 = cfg.get_double(p + ".yp0", 0.0);
-    if (!m1_ && (cx0 != 0 || cy0 != 0 || cxs != 0 || cys != 0 || xp0 != 0 || yp0 != 0))
+    const bool planar = grid_.planar;
+    if (planar) {
+        if (cy0 != 0 || cys != 0 || yp0 != 0) throw std::runtime_error(p + ": planar geometry: offsets in x only (y is uniform)");
+        if ((cx0 != 0 || cxs != 0 || xp0 != 0) && grid_.xb == XBoundary::Symmetric)
+            throw std::runtime_error(p + ": an x offset breaks the symmetry plane x = 0 (grid.x_boundary = wall or periodic)");
+        if (cfg.get_int(p + ".nsym", 1) != 1 || cfg.get_bool(p + ".mirror_y", false))
+            throw std::runtime_error(p + ": nsym / mirror_y are for RZ beams");
+    } else if (!m1_ && (cx0 != 0 || cy0 != 0 || cxs != 0 || cys != 0 || xp0 != 0 || yp0 != 0))
         throw std::runtime_error(p + ": transverse offsets/tilts need azimuthal mode 1 (modes = 1)");
     Np_ = cfg.get_int(p + ".nparticles", 100000);
     // quiet start: every sampled particle is replicated at nsym azimuths around the beam
@@ -593,8 +628,10 @@ void Beam::init_gaussian(const Config& cfg) {
     else if (lprof == "flattop") len = cfg.get_double(p + ".length");
     else throw std::runtime_error(p + ".profile must be gaussian|flattop|file|openpmd|parsed");
 
-    const double Pr = 1.0 - std::exp(-0.5 * cut * cut);
     auto Phi = [](double x) { return 0.5 * (1.0 + std::erf(x / std::sqrt(2.0))); };
+    // transverse integral of n0 exp(-r^2 / 2 sr^2) inside the cut: RZ 2 pi sr^2 Pr, planar (sheets, per unit y)
+    // sqrt(2 pi) sr (2 Phi(cut) - 1)
+    const double Pr = planar ? (2 * Phi(cut) - 1) / (std::sqrt(2 * PI) * sr) : 1.0 - std::exp(-0.5 * cut * cut);
     double wtot;
     if (lprof == "gaussian") {
         const double lo = std::max(-cut, (xcut - xi0) / sxi);
@@ -605,6 +642,7 @@ void Beam::init_gaussian(const Config& cfg) {
         if (lo >= hi) throw std::runtime_error(p + ": xi_cut_head removes the whole beam");
         wtot = n0 * 2 * PI * sr * sr * Pr * (hi - lo);
     }
+    if (planar && grid_.xb == XBoundary::Symmetric) wtot *= 0.5;   // the half x >= 0 of the box
     const double wmac = wtot / Np_;
 
     std::mt19937_64 rng(seed);
@@ -617,6 +655,11 @@ void Beam::init_gaussian(const Config& cfg) {
     std::vector<double> local;
     for (int i0 = 0; i0 < Ntot; i0 += nsym) {
         double x, y;
+        if (planar) {   // sheet: Gaussian in x; the symmetric box holds x >= 0 (the mirror image is implied)
+            do { x = sr * N01(rng); } while (std::abs(x) > cut * sr);
+            y = 0;
+            if (grid_.xb == XBoundary::Symmetric) x = std::abs(x);
+        } else
         do { x = sr * N01(rng); y = sr * N01(rng); } while (x * x + y * y > cut * cut * sr * sr);
         double xi;
         do {
@@ -624,6 +667,8 @@ void Beam::init_gaussian(const Config& cfg) {
             else xi = xi0 + len * (U01(rng) - 0.5);
         } while (xi < xcut);
         double px = spx * N01(rng), py = spx * N01(rng);
+        if (planar) py = 0;   // sheets: no motion along y
+        if (planar && grid_.xb == XBoundary::Symmetric && x == 0) px = std::abs(px);
         const double gam = gamma0 * (1.0 + espread * N01(rng));
         px += gam * xp0;
         py += gam * yp0;
@@ -666,6 +711,11 @@ void Beam::accumulate(RefAcc& a, const double* p) const {
 
 void Beam::finish_init(std::vector<double>& local, const RefAcc& a, bool have_spin) {
     np_global_ = a.n;
+    if (grid_.planar && grid_.xb == XBoundary::Symmetric) {   // the mirror image of x < 0 (files)
+        const size_t nc = have_spin ? 10 : 7;
+        for (size_t i = 0; i + nc <= local.size(); i += nc)
+            if (local[i] < 0) { local[i] = -local[i]; local[i + 2] = -local[i + 2]; }
+    }
     if (spin_ && !have_spin) {   // generators give 7 doubles per particle; append the initial spin
         const size_t n = local.size() / 7;
         std::vector<double> e(10 * n);
@@ -817,9 +867,9 @@ void Beam::deposit(const View3D& src) const {
         const Real wi = w(i);
         if (wi == Real(0)) return;
         const Real X = x(i), Y = y(i);
-        const Real r = Kokkos::sqrt(X * X + Y * Y);
-        if (r > R) return;
-        const Real c = r > Real(0) ? X / r : Real(1), s = r > Real(0) ? Y / r : Real(0);
+        Real r, c, s;
+        g.position(X, Y, r, c, s);
+        if (!g.inside(r)) return;
         const Real sx = (xi(i) - xmin) * idxi;
         // xi shape: linear (CIC) or nearest slice (NGP, slice-local: needed for the xi decomposition)
         const int k = ngp ? static_cast<int>(Kokkos::floor(sx + Real(0.5))) : static_cast<int>(Kokkos::floor(sx));
@@ -842,7 +892,7 @@ void Beam::deposit(const View3D& src) const {
             const int kk = k + a - k0;          // local slice
             if (kk < 0 || kk >= nloc) continue;
             for (int b = 0; b < 2; ++b) {
-                const int jj = j + b;
+                const int jj = b == 0 ? j : g.right(j);
                 const Real d = wi * q * Wk[a] * Wr[b] * g.inv_V(jj) * idxi * fl;
                 Kokkos::atomic_add(&src(kk, jj, B_RT0), d * omvz);
                 Kokkos::atomic_add(&src(kk, jj, B_JZ0), d * vz);
@@ -903,11 +953,14 @@ void Beam::deposit_impact(const View3D& imp) const {
                                  KOKKOS_LAMBDA(int k, int j) {
                 const Real xi = xmin + (k0 + k) * dxi, r = g.r(j);
                 Real n = 0;
+                if (g.planar) n = f(r, Real(0), xi_to_user(xi));
+                else {
                 for (int l = 0; l < NQ; ++l) {
                     const Real th = Real(2) * Real(PI) * l / NQ;
                     n += f(r * Kokkos::cos(th), r * Kokkos::sin(th), xi_to_user(xi));
                 }
                 n /= NQ;
+                }
                 imp(k, j, 0) += c0 * n; imp(k, j, 1) += c1 * n; imp(k, j, 2) += c2 * n;
                 if (dl) { imp(k, j, 3) += c3 * n; imp(k, j, 4) += c4 * n; }
             });
@@ -916,6 +969,7 @@ void Beam::deposit_impact(const View3D& imp) const {
         const Real n0 = an_n0_, s2 = an_sr_ * an_sr_, xi0 = an_xi0_, sxi = an_sxi_, len = an_len_;
         const Real cut = an_cut_head_, x0 = an_x0_, y0 = an_y0_, xs = an_xs_, ys = an_ys_;
         const bool flat = an_flat_;
+        const bool planar = g.planar;
         Kokkos::parallel_for("beam.impact_analytic", Kokkos::MDRangePolicy<ExecSpace, Kokkos::Rank<2>>({0, 0}, {K, M}),
                              KOKKOS_LAMBDA(int k, int j) {
             const Real xi = xmin + (k0 + k) * dxi;
@@ -925,8 +979,8 @@ void Beam::deposit_impact(const View3D& imp) const {
             else fxi = Kokkos::exp(-Real(0.5) * (xi - xi0) * (xi - xi0) / (sxi * sxi));
             if (fxi == Real(0)) return;
             const Real cx = x0 + xs * (xi - xi0), cy = y0 + ys * (xi - xi0);
-            const Real d = Kokkos::sqrt(cx * cx + cy * cy);
-            const Real r = g.r(j);
+            const Real d = planar ? Real(0) : Kokkos::sqrt(cx * cx + cy * cy);
+            const Real r = planar ? g.r(j) - cx : g.r(j);
             Real i0, i1;
             bessel_i01_scaled(r * d / s2, i0, i1);
             const Real n = n0 * fxi * Kokkos::exp(-Real(0.5) * (r - d) * (r - d) / s2) * i0;
@@ -946,8 +1000,9 @@ void Beam::deposit_impact(const View3D& imp) const {
         const Real wi = w(i);
         if (wi == Real(0)) return;
         const Real X = x(i), Y = y(i);
-        const Real r = Kokkos::sqrt(X * X + Y * Y);
-        if (r > R) return;
+        Real r, cdum, sdum;
+        g.position(X, Y, r, cdum, sdum);
+        if (!g.inside(r)) return;
         const Real sx = (xi(i) - xmin) * idxi;
         const int k = ngp ? static_cast<int>(Kokkos::floor(sx + Real(0.5))) : static_cast<int>(Kokkos::floor(sx));
         if (k < k0 - 1 || k >= k0 + nloc) return;
@@ -970,7 +1025,7 @@ void Beam::deposit_impact(const View3D& imp) const {
             const int kk = k + a - k0;
             if (kk < 0 || kk >= nloc) continue;
             for (int b = 0; b < 2; ++b) {
-                const int jj = j + b;
+                const int jj = b == 0 ? j : g.right(j);
                 const Real d = wi * Wk[a] * Wr[b] * g.inv_V(jj) * idxi * fl;
                 Kokkos::atomic_add(&imp(kk, jj, 0), d * c0);
                 Kokkos::atomic_add(&imp(kk, jj, 1), d * c1);
@@ -1091,11 +1146,20 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
     const Real gust = gdu_;
     if (prod && static_cast<int>(conv_.extent(0)) != Np_) conv_ = IView1D(name_ + ".conv", Np_);
     auto conv = conv_;
+    // planar: periodic wrap, mirror at the symmetry plane x = 0; true if the particle left the box (walls)
+    const bool planar = g.planar, xper = g.periodic, xsym = g.planar && !g.periodic && g.R0 == Real(0);
+    const Real xlo = g.R0, xhi = g.R;
+    auto planar_x = [=](Real& xx, Real& ux) -> bool {
+        if (!planar) return false;
+        if (xper) { const Real L = xhi - xlo; if (xx >= xhi) xx -= L; else if (xx < xlo) xx += L; return false; }
+        if (xsym && xx < Real(0)) { xx = -xx; ux = -ux; }
+        return xx >= xhi || xx < xlo;
+    };
     Kokkos::parallel_for("beam.push", Range(i0, Np_), KOKKOS_LAMBDA(int i) {
         if (w(i) == Real(0)) return;
         const Real X = x(i), Y = y(i);
-        const Real r = Kokkos::sqrt(X * X + Y * Y);
-        const Real c = r > Real(0) ? X / r : Real(1), sn = r > Real(0) ? Y / r : Real(0);
+        Real r, c, sn;
+        g.position(X, Y, r, c, sn);
         // --- gather (bilinear in r, xi) of all components, then mode sums at the azimuth
         // local slice index and weight (NGP: the particle's own slice only)
         Real s = (xi(i) - xmin) * idxi - k0;
@@ -1114,9 +1178,10 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
         const int k1 = ngp ? k : k + 1;
         int j; Real t;
         g.weights(r, j, t);
+        const int j1 = g.right(j);
         auto bil = [&](int comp) {
-            return (Real(1) - tk) * ((Real(1) - t) * fld(k, j, comp) + t * fld(k, j + 1, comp)) +
-                   tk * ((Real(1) - t) * fld(k1, j, comp) + t * fld(k1, j + 1, comp));
+            return (Real(1) - tk) * ((Real(1) - t) * fld(k, j, comp) + t * fld(k, j1, comp)) +
+                   tk * ((Real(1) - t) * fld(k1, j, comp) + t * fld(k1, j1, comp));
         };
         Real Ex, Ey, Bx, By, Ez, Bz;
         if (m1) {
@@ -1160,8 +1225,8 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
         push::V3 Fp{Real(0), Real(0), Real(0)};
         if (laser) {
             auto bilp = [&](int comp) {
-                return (Real(1) - tk) * ((Real(1) - t) * pond(k, j, comp) + t * pond(k, j + 1, comp)) +
-                       tk * ((Real(1) - t) * pond(k1, j, comp) + t * pond(k1, j + 1, comp));
+                return (Real(1) - tk) * ((Real(1) - t) * pond(k, j, comp) + t * pond(k, j1, comp)) +
+                       tk * ((Real(1) - t) * pond(k1, j, comp) + t * pond(k1, j1, comp));
             };
             const Real A = bilp(0), dAr = bilp(1), dAxi = bilp(2);
             const Real gb = Kokkos::sqrt(Real(1) + push::dot(u, u) + qm * qm * A);
@@ -1361,12 +1426,13 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
                         }
                         const Real omvzd = (Real(1) + ud.x * ud.x + ud.y * ud.y) / (gd * (gd + ud.z));
                         const Real omvzo = (Real(1) + uo.x * uo.x + uo.y * uo.y) / (go * (go + uo.z));
-                        const Real xd = X + u.x / gam * t1 + ud.x / gd * t2 + uo.x / go * t3;
+                        Real xd = X + u.x / gam * t1 + ud.x / gd * t2 + uo.x / go * t3;
                         const Real yd = Y + u.y / gam * t1 + ud.y / gd * t2 + uo.y / go * t3;
+                        const bool outd = planar_x(xd, uo.x);
                         x(i) = xd; y(i) = yd;
                         px(i) = uo.x; py(i) = uo.y; pz(i) = uo.z;
                         xi(i) += omvz * t1 + omvzd * t2 + omvzo * t3;
-                        if ((flag == 1 || flag == 4) && (xd * xd + yd * yd >= R * R || xi(i) < xmin || xi(i) > xmax))
+                        if ((flag == 1 || flag == 4) && ((planar ? outd : xd * xd + yd * yd >= R * R) || xi(i) < xmin || xi(i) > xmax))
                             flag = flag == 1 ? 3 : 6;                                            // born outside the box
                         conv(i) = flag;                  // the weight stays until take_converted has counted it
                         return;
@@ -1374,11 +1440,13 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
                 }
             }
         }
-        const Real xn = X + u.x / gam * dtd, yn = Y + u.y / gam * dtd;
+        Real xn = X + u.x / gam * dtd;
+        const Real yn = Y + u.y / gam * dtd;
+        const bool outp = planar_x(xn, u.x);
         x(i) = xn; y(i) = yn;
         px(i) = u.x; py(i) = u.y; pz(i) = u.z;
         xi(i) += omvz * dtd;
-        if (xn * xn + yn * yn >= R * R || xi(i) < xmin || xi(i) > xmax) w(i) = Real(0);   // left the box
+        if ((planar ? outp : xn * xn + yn * yn >= R * R) || xi(i) < xmin || xi(i) > xmax) w(i) = Real(0);   // left the box
     });
 }
 

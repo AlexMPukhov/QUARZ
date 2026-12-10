@@ -104,6 +104,7 @@ private:
     View1D la_, lb_, lc_;                   // L0 coefficients
     View1D aa_tmp_;                         // scratch
     View1D cpr_, cpi_, dpr_, dpi_;          // Thomas scratch (complex)
+    View2D sw_;                             // periodic planar box: cyclic solve scratch (M, 8)
     const FieldSolver& solver_;
 };
 

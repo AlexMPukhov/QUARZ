@@ -50,25 +50,27 @@ ABCoeffs make_ab_variable(int order, const double* t, double h) {
 namespace {
 // geometry of one particle: radius, azimuth, hat-function weights
 struct PGeo {
-    Real r, c, s;          // radius, cos/sin of azimuth
+    Real r, c, s;          // radius, cos/sin of azimuth (planar: x, 1, 0)
     int j;                 // cell
-    Real W[2], dW[2], Wor[2];   // W, dW/dr, W/r (W/r := 0 on the axis node)
+    int jn[2];             // its nodes (periodic planar box: cell N-1 ends on node 0)
+    Real W[2], dW[2], Wor[2];   // W, dW/dr, W/r (W/r := 0 on the axis node; planar: 0, no 1/r terms)
 };
 KOKKOS_INLINE_FUNCTION PGeo geometry(const GridD& g, Real x, Real y) {
     PGeo p;
-    p.r = Kokkos::sqrt(x * x + y * y);
-    if (p.r > Real(0)) { p.c = x / p.r; p.s = y / p.r; } else { p.c = Real(1); p.s = Real(0); }
+    g.position(x, y, p.r, p.c, p.s);
     Real t;
     g.weights(p.r, p.j, t);
+    p.jn[0] = p.j; p.jn[1] = g.right(p.j);
     const Real ih = g.inv_h(p.j);
     p.W[0] = Real(1) - t; p.W[1] = t;
     p.dW[0] = -ih; p.dW[1] = ih;
+    if (g.planar) { p.Wor[0] = p.Wor[1] = Real(0); return p; }
     const Real ir = p.r > Real(0) ? Real(1) / p.r : Real(0);
     p.Wor[0] = (p.j == 0) ? Real(0) : p.W[0] * ir;
     p.Wor[1] = (p.j == 0) ? ih : p.W[1] * ir;      // W_1/r = 1/h_0 exactly in the first cell
     return p;
 }
-KOKKOS_INLINE_FUNCTION Real lin(const View1D& f, const PGeo& p) { return p.W[0] * f(p.j) + p.W[1] * f(p.j + 1); }
+KOKKOS_INLINE_FUNCTION Real lin(const View1D& f, const PGeo& p) { return p.W[0] * f(p.jn[0]) + p.W[1] * f(p.jn[1]); }
 
 // fields at a particle
 struct PFields { Real Wx, Wy, Bx, By, Bz, Ez, A, dA; };   // A = <a^2>, dA = d<a^2>/dr (laser)
@@ -144,6 +146,8 @@ PlasmaSpecies::PlasmaSpecies(const Config& cfg, const std::string& name, const R
     ab_ = make_ab(cfg.get_int("pusher.ab_order", 3));
     if (ppc_ < 0 || (ppc_ == 0 && !mobile_)) throw std::runtime_error(name + ".ppc must be >= 1 (0: an initially empty mobile species, e.g. for ionization electrons)");
     if (ntheta_ < 1) throw std::runtime_error(name + ".ntheta must be >= 1");
+    if (grid.planar && ntheta_ != 1) throw std::runtime_error(name + ".ntheta: planar geometry has sheets (ntheta = 1)");
+    if (grid.planar && decl_) throw std::runtime_error(name + ".declustering: not available in planar geometry");
     if (m1_ && ntheta_ < 4)
         throw std::runtime_error(name + ".ntheta must be >= 4 with azimuthal mode 1 (8 recommended)");
 
@@ -191,8 +195,8 @@ double PlasmaSpecies::max_density(double z0, double z1, double R) const {
         const double z = z0 + (z1 - z0) * a / NZ;
         const double fz = prof_.parsed() ? density_factor_ : prof_.longitudinal(z) * density_factor_;
         for (int b = 0; b <= NR; ++b) {
-            const double r = R * b / NR;
-            const double n = fz * (prof_.parsed() ? prof_.eval(r, 0.0, z) : prof_.radial(r));
+            const double r = grid_.planar ? grid_.r[0] + (R - grid_.r[0]) * b / NR : R * b / NR;
+            const double n = fz * (prof_.parsed() ? prof_.eval(r, 0.0, z) : prof_.radial(std::abs(r)));
             nmax = std::max(nmax, n);
         }
     }
@@ -209,6 +213,7 @@ void PlasmaSpecies::load(Real z, unsigned long long seed) {
     std::mt19937_64 rng(seed);
     std::normal_distribution<double> gauss(0.0, 1.0);
     const bool parsed = prof_.parsed();
+    const bool planar = grid_.planar;
     const double fz = parsed ? density_factor_ : prof_.longitudinal(z) * density_factor_;
     double hl = 0, rl = 0;
     int i = 0;
@@ -217,17 +222,20 @@ void PlasmaSpecies::load(Real z, unsigned long long seed) {
         for (int m = 0; m < ppc_; ++m) {
             // sub-ring [ra, rb]; particles at its volume centroid -> exact deposit of a uniform plasma
             const double ra = grid_.r[j] + m * h / ppc_, rb = grid_.r[j] + (m + 1) * h / ppc_;
-            const double r = (2.0 / 3.0) * (rb * rb * rb - ra * ra * ra) / (rb * rb - ra * ra);
-            const double vring = fz * PI * (rb * rb - ra * ra);
+            // planar: sheets at the centre of [ra, rb] (per unit length in y); profiles n(|x|) or n(x, 0, z)
+            const double r = planar ? 0.5 * (ra + rb) : (2.0 / 3.0) * (rb * rb * rb - ra * ra * ra) / (rb * rb - ra * ra);
+            const double vring = planar ? fz * (rb - ra) : fz * PI * (rb * rb - ra * ra);
             // built-in profiles: n(r) f(z);  parsed: ring average (ntheta = 1) or the value at the particle
-            const double wring = parsed ? (ntheta_ == 1 ? prof_.eval_avg(r, z) * vring : vring)
-                                        : prof_.radial(r) * vring;
+            const double wring = planar ? (parsed ? prof_.eval(r, 0.0, z) : prof_.radial(std::abs(r))) * vring
+                                 : parsed ? (ntheta_ == 1 ? prof_.eval_avg(r, z) * vring : vring)
+                                          : prof_.radial(r) * vring;
             const double off = ((j * ppc_ + m) % 2) * 0.5;   // stagger neighbouring rings in azimuth
             for (int l = 0; l < ntheta_; ++l, ++i) {
                 const double th = 2 * PI * (l + off) / ntheta_;
                 double px = 0, py = 0, pz = 0;
                 double ut;
                 if (uth_.is_constant()) ut = uth_(0, 0, z);
+                else if (planar) ut = uth_(r, 0, z);
                 else if (ntheta_ == 1) {   // axisymmetric run: rms average over the ring
                     ut = 0;
                     for (int q = 0; q < 16; ++q) {
@@ -434,7 +442,7 @@ void PlasmaSpecies::deposit(const SliceSources& s, const SliceFields& f) const {
         const Real wq = wi * q;
         const MScalar& dens = neg ? s.ne : s.ni;
         for (int cc = 0; cc < 2; ++cc) {
-            const int jj = p.j + cc;
+            const int jj = p.jn[cc];
             const Real iv = g.inv_V(jj);
             const Real a = wq * p.W[cc] * iv;
             const Real dr = wq * ur * p.dW[cc] * iv;         // d/dxi of the radial weight
@@ -491,7 +499,7 @@ void PlasmaSpecies::deposit_rho(const MScalar& rhot, const MScalar& rho) const {
         if (q == Real(0)) return;
         const PGeo p = geometry(g, x(i), y(i));
         for (int cc = 0; cc < 2; ++cc) {
-            const int jj = p.j + cc;
+            const int jj = p.jn[cc];
             const Real a = wi * q * p.W[cc] * g.inv_V(jj);
             Kokkos::atomic_add(&rhot.a0(jj), a);
             Kokkos::atomic_add(&rho.a0(jj), a);
@@ -535,7 +543,7 @@ void PlasmaSpecies::deposit_S(const SliceFields& f, const MVector& S) const {
         // term_k = [a+ W + u+ u_r W' - i k u+ (u_th/r) W] e^{-i k th}
         auto add_mode = [&](int k, const View1D& Sr, const View1D& Si, Real ck, Real sk) {
             for (int cc = 0; cc < 2; ++cc) {
-                const int jj = p.j + cc;
+                const int jj = p.jn[cc];
                 const Real iv = g.inv_V(jj) * wq;
                 // A = a+ W + u+ u_r W' ;  B = -i k u+ (u_th/r) W = k (u_th/r) W (uy - i ux)
                 Real Ar = ax * p.W[cc] + ux * ur * p.dW[cc];
@@ -648,6 +656,21 @@ void PlasmaSpecies::push(const SliceFields& f, Real dxi) {
             Kokkos::atomic_add(&lost(0), 1);
             return;
         }
+        if (g.planar) {   // planar: periodic wrap, or specular reflection at the walls / the symmetry plane x = 0
+            const Real lo = g.R0;
+            if (g.periodic) {
+                const Real L = R - lo;
+                if (xn >= R) xn -= L; else if (xn < lo) xn += L;
+                if (xn >= R || xn < lo) { w(i) = Real(0); Kokkos::atomic_add(&lost(0), 1); return; }
+            } else if (xn > R || xn < lo) {
+                xn = xn > R ? Real(2) * R - xn : Real(2) * lo - xn;
+                if (xn > R || xn < lo) { w(i) = Real(0); Kokkos::atomic_add(&lost(0), 1); return; }
+                pxn = -pxn;
+                for (int sl = 0; sl < ord; ++sl) { hist(sl, 0, i) = -hist(sl, 0, i); hist(sl, 2, i) = -hist(sl, 2, i); }
+            }
+            x(i) = xn; y(i) = yn; px(i) = pxn; py(i) = pyn; dl(i) = dn;
+            return;
+        }
         const Real rn = Kokkos::sqrt(xn * xn + yn * yn);
         if (rn > R) {                 // specular reflection at the wall, incl. the AB history
             const Real nx = xn / rn, ny = yn / rn;
@@ -692,7 +715,7 @@ void PlasmaSpecies::deposit_eimpact(const View3D& eimp, const EITargets& eit) co
             int b = static_cast<int>(Kokkos::floor(EI_BPO * Kokkos::log2(E / T.par(t, 0))));
             b = b < 0 ? 0 : (b >= EI_NB ? EI_NB - 1 : b);
             for (int cc = 0; cc < 2; ++cc) {
-                const int jj = p.j + cc;
+                const int jj = p.jn[cc];
                 const Real v = r * p.W[cc] * g.inv_V(jj);
                 Kokkos::atomic_add(&eimp(t, 2 * b, jj), v);
                 Kokkos::atomic_add(&eimp(t, 2 * b + 1, jj), v * E);
@@ -715,7 +738,7 @@ void PlasmaSpecies::deposit_targets(const View2D& ntg) const {
         const Real gd = (Real(1) + PX * PX + PY * PY + D * D) / (Real(2) * D * D);   // gamma/Delta
         const PGeo p = geometry(g, x(i), y(i));
         for (int cc = 0; cc < 2; ++cc) {
-            const int jj = p.j + cc;
+            const int jj = p.jn[cc];
             Kokkos::atomic_add(&ntg(t0 + l - z0, jj), wi * gd * p.W[cc] * g.inv_V(jj));
         }
     });
@@ -753,7 +776,7 @@ void PlasmaSpecies::eloss(const View2D& ntg, const EITargets& eit, Real h, bool 
                 const Real sg = ei_sigma(T, t, E), sx = ei_exc_loss(T, t, E);   // ionization, excitation
                 if (!(sg > Real(0)) && !(sx > Real(0))) continue;
                 if (!have) { p = geometry(g, x(i), y(i)); have = true; }
-                const Real n = p.W[0] * ntg(t, p.j) + p.W[1] * ntg(t, p.j + 1);
+                const Real n = p.W[0] * ntg(t, p.j) + p.W[1] * ntg(t, p.jn[1]);
                 L += n * (sg * (T.par(t, 0) + ei_mean_w(T, t, E)) + sx);
             }
             if (!(L > Real(0))) return;
@@ -771,7 +794,7 @@ void PlasmaSpecies::eloss(const View2D& ntg, const EITargets& eit, Real h, bool 
                     for (int j = o; j < o + nx; ++j) st += ei_exc_sigma(T, j, E);
                     if (!(st > Real(0))) continue;
                     if (!have) { p = geometry(g, x(i), y(i)); have = true; }
-                    nu += (p.W[0] * ntg(t, p.j) + p.W[1] * ntg(t, p.j + 1)) * st;
+                    nu += (p.W[0] * ntg(t, p.j) + p.W[1] * ntg(t, p.jn[1])) * st;
                 }
                 nu *= norm * v;
                 if (!(nu > Real(0))) break;
@@ -781,7 +804,7 @@ void PlasmaSpecies::eloss(const View2D& ntg, const EITargets& eit, Real h, bool 
                 // which collision
                 Real u = ion_rand(key, ii, 3 * ev + 1) * nu / (norm * v), c = 0, dE = 0;
                 for (int t = 0; t < NT && dE == Real(0); ++t) {
-                    const Real n = p.W[0] * ntg(t, p.j) + p.W[1] * ntg(t, p.j + 1);
+                    const Real n = p.W[0] * ntg(t, p.j) + p.W[1] * ntg(t, p.jn[1]);
                     const Real si = n * ei_sigma(T, t, E);
                     if (u < c + si) {
                         const Real Ip = T.par(t, 0), J = T.par(t, 11), wm = Real(0.5) * (E - Ip);
@@ -825,6 +848,11 @@ Real PlasmaSpecies::max_cells(Real dxi) const {
         Real t = l2 > Real(0) ? -(X * dx + Y * dy) / l2 : Real(0);
         t = t < Real(0) ? Real(0) : (t > Real(1) ? Real(1) : t);
         const Real xm = X + t * dx, ym = Y + t * dy;
+        if (g.planar) {   // the finer of the two cells at the ends of the path
+            const Real c = Kokkos::fabs(dx) * Kokkos::fmax(g.inv_h(g.locate(X)), g.inv_h(g.locate(X1)));
+            if (c > m) m = c;
+            return;
+        }
         const Real c = Kokkos::sqrt(l2) * g.inv_h(g.locate(Kokkos::sqrt(xm * xm + ym * ym)));
         if (c > m) m = c;
     }, Kokkos::Max<Real>(mx));
@@ -876,7 +904,7 @@ struct IonizeKernel {
         const Real fl = Kokkos::fmax(Real(1) - ws / Wtot, Real(0));
         const Real aa = P.circular ? Aamp * Aamp : Real(0.5) * Aamp * Aamp;
         const Real e = wgt * gfac * ((P.loss_ip ? P.ue[l] * fl : Real(0)) + Real(0.5) * (aa + dp2)) / dxi;
-        for (int cc = 0; cc < 2; ++cc) Kokkos::atomic_add(&ploss(pg.j + cc), e * pg.W[cc] * g.inv_V(pg.j + cc));
+        for (int cc = 0; cc < 2; ++cc) Kokkos::atomic_add(&ploss(pg.jn[cc]), e * pg.W[cc] * g.inv_V(pg.jn[cc]));
     }
 
     // quiet draws: point j of the R_7 low-discrepancy sequence (Roberts), dimension dim, shifted by qs: the
@@ -892,21 +920,21 @@ struct IonizeKernel {
     KOKKOS_INLINE_FUNCTION Real erate(const PGeo& pg, int l) const {
         const int t = P.et0 + l - P.z0;
         Real r = 0;
-        for (int b = 0; b < EI_NB; ++b) r += pg.W[0] * eimp(t, 2 * b, pg.j) + pg.W[1] * eimp(t, 2 * b, pg.j + 1);
+        for (int b = 0; b < EI_NB; ++b) r += pg.W[0] * eimp(t, 2 * b, pg.j) + pg.W[1] * eimp(t, 2 * b, pg.jn[1]);
         return Kokkos::fmax(r, Real(0));
     }
     // electron impact: projectile energy (eV) chosen ~ rate among the bins (u in [0, 1)), its rate-weighted mean
     KOKKOS_INLINE_FUNCTION Real eproj(const PGeo& pg, int l, Real u) const {
         const int t = P.et0 + l - P.z0;
         Real tot = 0;
-        for (int b = 0; b < EI_NB; ++b) tot += pg.W[0] * eimp(t, 2 * b, pg.j) + pg.W[1] * eimp(t, 2 * b, pg.j + 1);
+        for (int b = 0; b < EI_NB; ++b) tot += pg.W[0] * eimp(t, 2 * b, pg.j) + pg.W[1] * eimp(t, 2 * b, pg.jn[1]);
         const Real x = u * tot;
         Real c = 0;
         int b = 0;
         for (; b < EI_NB; ++b) {
-            const Real r = pg.W[0] * eimp(t, 2 * b, pg.j) + pg.W[1] * eimp(t, 2 * b, pg.j + 1);
+            const Real r = pg.W[0] * eimp(t, 2 * b, pg.j) + pg.W[1] * eimp(t, 2 * b, pg.jn[1]);
             if (r > Real(0) && (c + r > x || b == EI_NB - 1)) {
-                return (pg.W[0] * eimp(t, 2 * b + 1, pg.j) + pg.W[1] * eimp(t, 2 * b + 1, pg.j + 1)) / r;
+                return (pg.W[0] * eimp(t, 2 * b + 1, pg.j) + pg.W[1] * eimp(t, 2 * b + 1, pg.jn[1])) / r;
             }
             c += r;
         }
@@ -1021,7 +1049,7 @@ struct IonizeKernel {
         if (P.impact && has_imp && z == 0) {
             for (int c = 0; c < 3; ++c) {
                 const Real s = c == 0 ? P.s0 : (c == 1 ? P.s1 : P.s2);
-                if (s != Real(0)) Rimp += s * (pg.W[0] * imp(kl, pg.j, c) + pg.W[1] * imp(kl, pg.j + 1, c));
+                if (s != Real(0)) Rimp += s * (pg.W[0] * imp(kl, pg.j, c) + pg.W[1] * imp(kl, pg.jn[1], c));
             }
             Rimp = Kokkos::fmax(Rimp, Real(0));
         }
@@ -1280,7 +1308,7 @@ void PlasmaSpecies::deposit_charge_state(const View3D& out, int kl, int comp) co
         const Real gd = (Real(1) + px(i) * px(i) + py(i) * py(i) + D * D) / (Real(2) * D * D);
         const PGeo p = geometry(g, x(i), y(i));
         for (int cc = 0; cc < 2; ++cc)
-            Kokkos::atomic_add(&out(kl, p.j + cc, comp), wz * gd * p.W[cc] * g.inv_V(p.j + cc));
+            Kokkos::atomic_add(&out(kl, p.jn[cc], comp), wz * gd * p.W[cc] * g.inv_V(p.jn[cc]));
     });
 }
 
