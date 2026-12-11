@@ -16,7 +16,7 @@ and the driver then moves with a large time step. That is what makes metres of p
 
 | the problem | code |
 |---|---|
-| beam-driven wakes over long distances (electron, positron, proton drivers; self-modulation of long bunches; witness, beam loading, ion motion, hosing with small offsets), laser wakes where the envelope model holds | **QUARZ** |
+| beam-driven wakes over long distances (electron, positron, proton drivers; self-modulation of long bunches; witness, beam loading, ion motion, hosing with small offsets), laser wakes where the envelope model holds (also lasers offset or tilted from the axis: `laser.m_max`) | **QUARZ** |
 | the laser carrier matters (few-cycle pulses, strong red-shift and depletion, structured light beyond the envelope model, flying focus), radiation or FEL, undulators, dielectric or metal structures | **GEM-PIC-RZ** (github.com/AlexMPukhov/GEM-PIC-RZ): resolves the carrier, keeps the forward radiation; it is not quasi-static |
 | self-injection at the bubble closure, down-ramp injection, backward waves, reflection, solid targets | a full PIC code (FBPIC, WarpX, Smilei, EPOCH) |
 | strongly non-axisymmetric beams (m >= 2: elliptical beams, offsets comparable to the beam size) | a 3D quasi-static code (HiPACE++, QuickPIC) or 3D PIC |

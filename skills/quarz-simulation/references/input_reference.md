@@ -190,6 +190,10 @@ Errors name the position, e.g. `parser: unknown symbol 'q' … at position 2 in 
 | `laser.polarization` | `linear` | `linear` (⟨a²⟩ = \|â\|²/2) or `circular` (⟨a²⟩ = \|â\|²) |
 | `laser.l` | 0 | azimuthal index ℓ of a Laguerre–Gaussian vortex LG₀ℓ: â = a0 N_ℓ (√2 r/w0)^ℓ (1 + is)^{−(ℓ+1)} exp(−r²/(w0²(1 + is))) e^{iℓθ} × the ξ profile, s = −focus/Z_R; N_ℓ = (e/ℓ)^{ℓ/2}, so `laser.a0` is the peak of \|â\| (on the ring r = w0 (ℓ/2)^{1/2}). 0 = Gaussian |
 | `laser.p` | 0 | radial index of the LG mode; only 0 is implemented |
+| `laser.m_max` | 0 | azimuthal modes of the envelope, m = −L … L (L ≤ `grid.m_max`); 0 = axisymmetric envelope (section 1, "Azimuthal modes of the laser") |
+| `laser.x0`, `laser.y0` | 0 | transverse centre of the Gaussian / LG pulse (needs `laser.m_max` ≥ 1) |
+| `laser.angle_x`, `laser.angle_y` | 0 | propagation angles (rad) to the z axis: â × exp(ik₀(θ_x X + θ_y Y)), the centroid moves by θ_x t, θ_y t (paraxial; needs `laser.m_max` ≥ 1) |
+| `laser.picard` | 2 | Jacobi sweeps per slice for the coupling of the laser modes by χ_k, k ≠ 0 |
 | `laser.xi_scheme` | `bdf2` | ξ discretization of the envelope march: `bdf2` (second order, weakly dissipative, as in QuickPIC; default since 2026-11-10), `trapezoid` (neutral, second order; the earlier default), `euler` (first order) |
 | `laser.file` | — | LASY file (instead of `laser.a0`, `w0`, `L0`, `focus`, `polarization`); needs HDF5 ≥ 1.12 and `units.n0_cm3` |
 | `laser.file_z` | 0 | distance from the pulse centre at t = 0 to the file's plane (1/k_p; > 0: the pulse still travels to it) |

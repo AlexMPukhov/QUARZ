@@ -27,8 +27,17 @@
 // with d/dz = -d/dxi.  The ponderomotive potential is evaluated at time level n.
 //
 // Vortex: laser.l = l >= 1 gives an LG_0l pulse a^(r) e^{i l theta}; |a^|^2 stays axisymmetric, grad_perp^2 -> L_l.
-// Limitations: one azimuthal index per run (the laser drives only m = 0 of the plasma, also with modes = 1);
-// the d/dxi discretisation is accurate while the local wavenumber stays close to k0
+//
+// Azimuthal modes (laser.m_max = L >= 1, L <= grid.m_max): a^(r, theta) = sum_{m=-L..L} a_m(r) e^{i m theta}, every
+// a_m complex (a^ is complex, so +m and -m are independent). Each mode obeys the envelope equation with L_|m|
+// (a_m ~ r^|m| on the axis: a_m(0) = 0 for m != 0) and the modes are coupled by the azimuthal parts of chi:
+//     (chi a^)_m = sum_k chi_k a_{m-k},   chi_k = <chi e^{-i k theta}>  (k = -min(2L, M) .. min(2L, M), |m - k| <= L)
+// The diagonal (chi_0) is implicit as for m = 0; the coupling is iterated (Jacobi over the modes, laser.picard
+// sweeps, default 2, starting from the increment X of the previous slice). The ponderomotive potential
+// <a^2> = fac |a^|^2 is a scalar mode field up to min(2L, grid.m_max); plasma and beam particles get its radial and
+// azimuthal gradient. The ionization losses act as an absorbing chi_0 (azimuthal average). laser.m_max = 0: the
+// m = 0 code above, unchanged (bit-identical).
+// Limitations: the d/dxi discretisation is accurate while the local wavenumber stays close to k0
 // (|k - k0| dxi << 1); no second time derivative (no backward-propagating light).
 #pragma once
 
@@ -46,19 +55,23 @@ namespace quarz {
 
 class Laser {
 public:
-    Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solver, const BeamGrid& box, Real t0, Real dt);
+    // nm: grid.m_max (the laser modes laser.m_max must not exceed it)
+    Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solver, const BeamGrid& box, Real t0, Real dt,
+          int nm = 0);
 
     Real k0() const { return k0_; }
+    int modes() const { return nl_; }        // laser.m_max L (0: axisymmetric envelope)
+    int pmodes() const { return np_; }       // modes of <a^2> passed to the particles: min(2L, grid.m_max)
     bool circular() const { return circular_; }
     std::string description() const;
 
     // start of a sweep: the envelope advanced in the previous sweep becomes the current one
     void begin_step();
     // from the upstream rank: a^n of slices k0-2, k0-1, the carry (X, G) of slice k0-1 and the ionization losses of
-    // slice k0-1 (applied at k0): 9 M doubles
+    // slice k0-1 (applied at k0): (8 (2L + 1) + 1) M doubles (9 M for L = 0)
     void set_guard(const double* p);
     void get_guard(std::vector<double>& buf) const;   // the same for the last local slices
-    static size_t guard_size(int M) { return 9 * static_cast<size_t>(M); }
+    size_t guard_size() const { return (8 * static_cast<size_t>(nmod_) + 1) * static_cast<size_t>(grid_.N + 1); }
 
     // laser.ionization_losses (default on): the ionization of slice k adds to loss() the energy per unit volume and
     // unit xi that the laser must give (PlasmaSpecies::ionize); the advance of slice k+1, where the new electrons
@@ -67,22 +80,29 @@ public:
     const View1D& loss() const { return ploss_; }
     bool losses() const { return losses_; }
 
-    // slice kl: <a^2>, d<a^2>/dr (into f.aa, f.daa) and the beam ponderomotive arrays
+    // slice kl: <a^2>, d<a^2>/dr (into f.aa, f.daa; with modes f.lp, f.dlp, f.lpr) and the beam ponderomotive arrays
     void prepare_slice(int kl, SliceFields& f);
-    // slice kl: advance the envelope to the next time level with the plasma susceptibility chi0
-    void advance_slice(int kl, const View1D& chi0);
+    // slice kl: advance the envelope to the next time level with the plasma susceptibility chi (modes 0 .. M)
+    void advance_slice(int kl, const MScalar& chi);
     void end_sweep() { advanced_ = true; }
 
-    // (local slice, node, 3): <a^2>, d<a^2>/dr, d<a^2>/dxi at the current time (beam push)
+    // (local slice, node, comp): L = 0: <a^2>, d<a^2>/dr, d<a^2>/dxi (3 comps) at the current time (beam push);
+    // L >= 1: 4 comps {<a^2>, d/dr, d/dxi, <a^2>/r} for every scalar row of the mode field (row 0, rows 2k-1, 2k)
     const View3D& ponderomotive() const { return pond_; }
-    // (local slice, node, 2): Re, Im of the current envelope
+    // (local slice, node, 2 (2L + 1)): Re, Im of the current envelope modes a_m, m = -L .. L (L = 0: Re, Im of a^)
     const View3D& envelope() const { return a_; }
     // checkpoints: the envelope at the start of the next step (a^n+1 once the sweep is done)
     const View3D& current() const { return advanced_ ? an_ : a_; }
     void restore(const View3D& a) { Kokkos::deep_copy(a_, a); advanced_ = false; }
 
     // per-rank sums for diagnostics: {sum |a|^2 dV, sum |a|^2 xi dV, sum |a|^2 r^2 dV, max |a|, sum |a|^2 xi^2 dV}
-    std::array<double, 5> sums() const;
+    // (|a|^2 averaged over theta); with modes also {sum |a|^2 x dV, sum |a|^2 y dV}
+    std::vector<double> sums() const;
+
+    // implementation of the azimuthal modes (public only because nvcc needs device lambdas in public functions)
+    void init_modes(const Config& cfg, const View3D& a0tmp, bool gaussian);
+    void prepare_slice_modes(int kl, SliceFields& f);
+    void advance_modes(int kl, const MScalar& chi);
 
 private:
     const RadialGrid& grid_;
@@ -105,6 +125,16 @@ private:
     View1D aa_tmp_;                         // scratch
     View1D cpr_, cpi_, dpr_, dpi_;          // Thomas scratch (complex)
     const FieldSolver& solver_;
+    // ---- azimuthal modes (laser.m_max = nl_ >= 1)
+    int nm_ = 0;          // grid.m_max
+    int nl_ = 0;          // laser.m_max
+    int nmod_ = 1;        // 2 nl_ + 1
+    int np_ = 0;          // modes of <a^2>: min(2 nl_, nm_)
+    int picard_ = 2;      // laser.picard: Jacobi sweeps of the chi_k coupling
+    std::vector<std::string> mode_info_;
+    View2D lma_, lmb_, lmc_;                // L_|m| coefficients, rows |m| = 0 .. nl_
+    View2D tcpr_, tcpi_, tdpr_, tdpi_;      // Thomas scratch per mode (nmod, M)
+    View3D xa_;                             // (2, M, 2 nmod): Jacobi iterates of the increment X
 };
 
 } // namespace quarz

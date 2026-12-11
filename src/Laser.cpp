@@ -21,9 +21,20 @@ KOKKOS_INLINE_FUNCTION Cx cdiv(Cx a, Cx b) {
 }
 } // namespace
 
-Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solver, const BeamGrid& box, Real t0, Real dt)
-    : grid_(grid), box_(box), dt_(dt), solver_(solver) {
+Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solver, const BeamGrid& box, Real t0, Real dt,
+             int nm)
+    : grid_(grid), box_(box), dt_(dt), solver_(solver), nm_(nm) {
     const int M = grid.N + 1, KL = box.nloc;
+    // ---- azimuthal modes of the envelope (laser.m_max): a^ = sum_{m=-L..L} a_m e^{i m theta}
+    nl_ = cfg.get_int("laser.m_max", 0);
+    if (nl_ < 0 || nl_ > nm) throw std::runtime_error("laser.m_max must be between 0 and grid.m_max (" + std::to_string(nm) + ")");
+    nmod_ = 2 * nl_ + 1;
+    np_ = std::min(2 * nl_, nm);
+    picard_ = cfg.get_int("laser.picard", 2);
+    if (picard_ < 1) throw std::runtime_error("laser.picard must be >= 1");
+    for (const char* k : {"laser.x0", "laser.y0", "laser.angle_x", "laser.angle_y"})
+        if (cfg.has(k) && nl_ == 0)
+            throw std::runtime_error(std::string(k) + ": an offset or tilted laser needs the azimuthal modes laser.m_max >= 1");
     // ---- carrier: laser.k0 = omega0/omega_p, or laser.lambda0_um with units.n0_cm3
     if (cfg.has("laser.k0")) {
         k0_ = cfg.get_double("laser.k0");
@@ -67,11 +78,25 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
     if (l_ < 0) throw std::runtime_error("laser.l must be >= 0 (the sense of rotation does not change |a|^2)");
     if (cfg.get_int("laser.p", 0) != 0) throw std::runtime_error("laser.p: only radial index p = 0 is implemented");
 
-    a_ = View3D("laser.a", KL, M, 2);
-    an_ = View3D("laser.an", KL, M, 2);
-    pond_ = View3D("laser.pond", KL, M, 3);
-    guard_ = View3D("laser.guard", 4, M, 2);
-    carry_ = View3D("laser.carry", 2, M, 2);
+    if (nl_ > 0 && l_ > nl_) throw std::runtime_error("laser.l must not exceed laser.m_max (the vortex is the mode m = l)");
+    a_ = View3D("laser.a", KL, M, 2 * nmod_);
+    an_ = View3D("laser.an", KL, M, 2 * nmod_);
+    pond_ = View3D("laser.pond", KL, M, nl_ > 0 ? 4 * (2 * np_ + 1) : 3);
+    guard_ = View3D("laser.guard", 4, M, 2 * nmod_);
+    carry_ = View3D("laser.carry", 2, M, 2 * nmod_);
+    if (nl_ > 0) {
+        lma_ = View2D("laser.lma", nl_ + 1, M); lmb_ = View2D("laser.lmb", nl_ + 1, M); lmc_ = View2D("laser.lmc", nl_ + 1, M);
+        for (int m = 0; m <= nl_; ++m) {
+            View1D a, b, c;
+            solver.ln_coefficients(m, a, b, c);
+            Kokkos::deep_copy(Kokkos::subview(lma_, m, Kokkos::ALL), a);
+            Kokkos::deep_copy(Kokkos::subview(lmb_, m, Kokkos::ALL), b);
+            Kokkos::deep_copy(Kokkos::subview(lmc_, m, Kokkos::ALL), c);
+        }
+        tcpr_ = View2D("laser.tcpr", nmod_, M); tcpi_ = View2D("laser.tcpi", nmod_, M);
+        tdpr_ = View2D("laser.tdpr", nmod_, M); tdpi_ = View2D("laser.tdpi", nmod_, M);
+        xa_ = View3D("laser.xa", 2, M, 2 * nmod_);
+    }
     aa_tmp_ = View1D("laser.aa", M);
     losses_ = cfg.get_bool("laser.ionization_losses", true);
     loss_ip_ = cfg.get_bool("laser.ionization_potential_loss", true);
@@ -80,7 +105,10 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
     dpr_ = View1D("laser.dpr", M); dpi_ = View1D("laser.dpi", M);
     solver.ln_coefficients(l_, la_, lb_, lc_);
 
-    auto h = Kokkos::create_mirror_view(a_);
+    // the pulse of the m = 0 code (laser.m_max = 0: directly the envelope; with modes the axisymmetric pulse of a
+    // file or comb, placed into the mode m = 0 by init_modes; the Gaussian is resampled there with offset and angle)
+    const View3D ainit = nl_ > 0 ? View3D("laser.ainit", KL, M, 2) : a_;
+    auto h = Kokkos::create_mirror_view(ainit);
     double head = 0, peak = 0;          // |a^| at the head of the box and the peak (the head must be free of light)
     if (file) {
         // ---- LASY file (LaserFile.hpp): the exact vacuum snapshot of the file's pulse at t = 0
@@ -229,7 +257,12 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
         peak = a0;
         head = a0 * std::exp(-(box.xi_min - xi0) * (box.xi_min - xi0) / (L0 * L0));
     }
-    Kokkos::deep_copy(a_, h);
+    Kokkos::deep_copy(ainit, h);
+    if (nl_ > 0) {
+        if ((file || comb) && (cfg.has("laser.x0") || cfg.has("laser.y0") || cfg.has("laser.angle_x") || cfg.has("laser.angle_y")))
+            throw std::runtime_error("laser.x0, y0, angle_x, angle_y: only for the Gaussian / LG pulse (laser.a0), not with laser.file or laser.comb_a");
+        init_modes(cfg, ainit, !(file || comb));
+    }
     Kokkos::deep_copy(an_, a_);
     // the head of the box must be free of light
     if (box.k0 == 0 && head > 1e-2 * peak)
@@ -242,7 +275,8 @@ std::string Laser::description() const {
     static const char* xsn[] = {"Crank-Nicolson in t, trapezoid in xi", "Crank-Nicolson in t, BDF2 in xi",
                                 "Crank-Nicolson in t, backward Euler in xi"};
     char m[64];
-    if (l_ > 0) std::snprintf(m, sizeof(m), "LG_0%d vortex, a^ e^{i %d theta}", l_, l_);
+    if (nl_ > 0) std::snprintf(m, sizeof(m), "envelope modes m = -%d .. %d", nl_, nl_);
+    else if (l_ > 0) std::snprintf(m, sizeof(m), "LG_0%d vortex, a^ e^{i %d theta}", l_, l_);
     else std::snprintf(m, sizeof(m), "m = 0 envelope");
     std::snprintf(b, sizeof(b), "Laser envelope: k0 = omega0/omega_p = %g, %s polarisation (%s, %s)",
                   k0_, circular_ ? "circular" : "linear", m, xsn[xi_scheme_]);
@@ -252,6 +286,7 @@ std::string Laser::description() const {
                     : "\n  ionization losses: on without Ip (birth quiver and drift energy; laser.ionization_potential_loss = 0)";
     for (const std::string& line : file_info_) s += "\n  laser file: " + line;
     for (const std::string& line : comb_info_) s += "\n  comb " + line;
+    for (const std::string& line : mode_info_) s += "\n  " + line;
     return s;
 }
 
@@ -265,9 +300,10 @@ void Laser::set_guard(const double* p) {
     auto h = Kokkos::create_mirror_view(guard_);
     const int M = grid_.N + 1;
     size_t o = 0;
+    const int nc = 2 * nmod_;
     for (int l = 0; l < 4; ++l)
         for (int j = 0; j < M; ++j)
-            for (int c = 0; c < 2; ++c) h(l, j, c) = p[o++];
+            for (int c = 0; c < nc; ++c) h(l, j, c) = p[o++];
     Kokkos::deep_copy(guard_, h);
     auto hl = Kokkos::create_mirror_view(ploss_);
     for (int j = 0; j < M; ++j) hl(j) = p[o++];
@@ -278,18 +314,19 @@ void Laser::get_guard(std::vector<double>& buf) const {
     // [old KL-2, old KL-1, X(KL-1), G(KL-1)] of this rank = guard of the next rank
     auto ha = Kokkos::create_mirror_view_and_copy(HostSpace(), a_);
     auto hc = Kokkos::create_mirror_view_and_copy(HostSpace(), carry_);
-    const int M = grid_.N + 1, KL = box_.nloc;
+    const int M = grid_.N + 1, KL = box_.nloc, nc = 2 * nmod_;
     for (int d = 2; d >= 1; --d)
         for (int j = 0; j < M; ++j)
-            for (int c = 0; c < 2; ++c) buf.push_back(ha(KL - d, j, c));
+            for (int c = 0; c < nc; ++c) buf.push_back(ha(KL - d, j, c));
     for (int l = 0; l < 2; ++l)
         for (int j = 0; j < M; ++j)
-            for (int c = 0; c < 2; ++c) buf.push_back(hc(l, j, c));
+            for (int c = 0; c < nc; ++c) buf.push_back(hc(l, j, c));
     auto hl = Kokkos::create_mirror_view_and_copy(HostSpace(), ploss_);   // losses of the last local slice
     for (int j = 0; j < M; ++j) buf.push_back(hl(j));
 }
 
 void Laser::prepare_slice(int kl, SliceFields& f) {
+    if (nl_ > 0) { prepare_slice_modes(kl, f); return; }
     const int M = grid_.N + 1;
     auto a = a_; auto g = guard_; auto pond = pond_;
     auto aa = f.aa;
@@ -314,8 +351,10 @@ void Laser::prepare_slice(int kl, SliceFields& f) {
     Kokkos::parallel_for("laser.daa", Range(0, M), KOKKOS_LAMBDA(int j) { pond(kl, j, 1) = daa(j); });
 }
 
-void Laser::advance_slice(int kl, const View1D& chi0) {
+void Laser::advance_slice(int kl, const MScalar& chis) {
     if (!(dt_ > 0)) return;
+    if (nl_ > 0) { advance_modes(kl, chis); return; }
+    const View1D chi0 = chis.a0;
     // Unknown X = a^(n+1) - a^n.  Crank-Nicolson in t of  2 d/dt (i k0 - d/dxi) a^ = -H a^:
     //     2 (i k0 - d/dxi) X / dt = -(1/2) H (X + 2 a^n),   H = L0 - chi,
     // i.e. the ODE in xi   dX/dxi = G,   G = i k0 X + (dt/4) H (X + 2 a^n),
@@ -418,23 +457,308 @@ void Laser::advance_slice(int kl, const View1D& chi0) {
     });
 }
 
-std::array<double, 5> Laser::sums() const {
+std::vector<double> Laser::sums() const {
     auto h = Kokkos::create_mirror_view_and_copy(HostSpace(), a_);
-    std::array<double, 5> S{0, 0, 0, 0, 0};
-    const int M = grid_.N + 1, KL = box_.nloc;
+    std::vector<double> S(nl_ > 0 ? 7 : 5, 0.0);
+    const int M = grid_.N + 1, KL = box_.nloc, nl = nl_;
+    const int nth = 4 * nl + 4;   // azimuths for max |a|
+    std::vector<double> ct(static_cast<size_t>(nth * nmod_)), st(ct.size());
+    for (int i = 0; i < nth; ++i)
+        for (int q = 0; q < nmod_; ++q) {
+            ct[size_t(i * nmod_ + q)] = std::cos(2 * PI * i * (q - nl) / nth);
+            st[size_t(i * nmod_ + q)] = std::sin(2 * PI * i * (q - nl) / nth);
+        }
     for (int kl = 0; kl < KL; ++kl) {
         const double xi = box_.xi_min + (box_.k0 + kl) * box_.dxi;
         for (int j = 0; j < M; ++j) {
-            const double m2 = h(kl, j, 0) * h(kl, j, 0) + h(kl, j, 1) * h(kl, j, 1);
             const double dv = grid_.V[j] * box_.dxi;
+            if (nl == 0) {
+                const double m2 = h(kl, j, 0) * h(kl, j, 0) + h(kl, j, 1) * h(kl, j, 1);
+                S[0] += m2 * dv;
+                S[1] += m2 * xi_to_user(xi) * dv;   // centroid in the user xi
+                S[2] += m2 * grid_.r[j] * grid_.r[j] * dv;
+                S[3] = std::max(S[3], std::sqrt(m2));
+                S[4] += m2 * xi * xi * dv;
+                continue;
+            }
+            // azimuthal average of |a^|^2 = sum |a_m|^2;  (1/2 pi) Int |a^|^2 (cos, sin) = (Re, -Im) sum a_{n+1} conj(a_n)
+            double m2 = 0, s1r = 0, s1i = 0;
+            for (int q = 0; q < nmod_; ++q) {
+                const double ar = h(kl, j, 2 * q), ai = h(kl, j, 2 * q + 1);
+                m2 += ar * ar + ai * ai;
+                if (q + 1 < nmod_) {
+                    const double br = h(kl, j, 2 * q + 2), bi = h(kl, j, 2 * q + 3);   // a_{n+1} conj(a_n)
+                    s1r += br * ar + bi * ai;
+                    s1i += bi * ar - br * ai;
+                }
+            }
+            const double r = grid_.r[j];
             S[0] += m2 * dv;
-            S[1] += m2 * xi_to_user(xi) * dv;   // centroid in the user xi
-            S[2] += m2 * grid_.r[j] * grid_.r[j] * dv;
-            S[3] = std::max(S[3], std::sqrt(m2));
+            S[1] += m2 * xi_to_user(xi) * dv;
+            S[2] += m2 * r * r * dv;
             S[4] += m2 * xi * xi * dv;
+            S[5] += r * s1r * dv;
+            S[6] -= r * s1i * dv;   // <y> = -Im sum a_{n+1} conj(a_n)
+            if (nmod_ * m2 <= S[3] * S[3]) continue;   // cannot exceed the maximum: |a| <= sqrt(nmod sum |a_m|^2)
+            for (int i = 0; i < nth; ++i) {
+                double vr = 0, vi = 0;
+                for (int q = 0; q < nmod_; ++q) {
+                    const double c = ct[size_t(i * nmod_ + q)], s = st[size_t(i * nmod_ + q)];
+                    vr += h(kl, j, 2 * q) * c - h(kl, j, 2 * q + 1) * s;
+                    vi += h(kl, j, 2 * q) * s + h(kl, j, 2 * q + 1) * c;
+                }
+                S[3] = std::max(S[3], std::sqrt(vr * vr + vi * vi));
+            }
         }
     }
     return S;
+}
+
+// ============================================================================ azimuthal modes (laser.m_max >= 1)
+
+void Laser::init_modes(const Config& cfg, const View3D& ainit, bool gaussian) {
+    const int M = grid_.N + 1, KL = box_.nloc, nl = nl_;
+    auto h = Kokkos::create_mirror_view(a_);
+    Kokkos::deep_copy(h, 0.0);
+    if (!gaussian) {   // laser file / comb: axisymmetric, into the mode m = 0
+        auto h0 = Kokkos::create_mirror_view_and_copy(HostSpace(), ainit);
+        for (int kl = 0; kl < KL; ++kl)
+            for (int j = 0; j < M; ++j) { h(kl, j, 2 * nl) = h0(kl, j, 0); h(kl, j, 2 * nl + 1) = h0(kl, j, 1); }
+        mode_info_.push_back("azimuthal modes: the pulse is axisymmetric (mode m = 0); m != 0 grow from the plasma");
+        Kokkos::deep_copy(a_, h);
+        return;
+    }
+    // Gaussian (LG_0l) pulse centred at (x0, y0), propagating at the angles (angle_x, angle_y) to the z axis
+    // (paraxial: a^ times exp(i k0 (angle_x X + angle_y Y)), X = x - x0, Y = y - y0), sampled at nth azimuths on
+    // every radial node and decomposed into the modes m = -L .. L
+    const double a0 = cfg.get_double("laser.a0"), w0 = cfg.get_double("laser.w0"), L0 = cfg.get_double("laser.L0");
+    const double xi0 = xi_from_user(cfg.get_double("laser.xi0")), zf = cfg.get_double("laser.focus", 0.0);
+    const double x0 = cfg.get_double("laser.x0", 0.0), y0 = cfg.get_double("laser.y0", 0.0);
+    const double ax = cfg.get_double("laser.angle_x", 0.0), ay = cfg.get_double("laser.angle_y", 0.0);
+    const double zR = 0.5 * k0_ * w0 * w0, s = -zf / zR;
+    const std::complex<double> is(1.0, s);
+    const double lnorm = l_ > 0 ? std::pow(std::exp(1.0) / l_, 0.5 * l_) : 1.0;
+    const int nth = std::max(64, 16 * (nl + 1));
+    std::vector<std::complex<double>> v(static_cast<size_t>(nth));
+    double etot = 0, ein = 0;
+    for (int kl = 0; kl < KL; ++kl) {
+        const double xi = box_.xi_min + (box_.k0 + kl) * box_.dxi;
+        const double lon = a0 * std::exp(-(xi - xi0) * (xi - xi0) / (L0 * L0));
+        for (int j = 0; j < M - 1; ++j) {   // a^ = 0 at the wall
+            const double r = grid_.r[j];
+            double e = 0;
+            for (int i = 0; i < nth; ++i) {
+                const double th = 2 * PI * i / nth;
+                const double X = r * std::cos(th) - x0, Y = r * std::sin(th) - y0;
+                std::complex<double> u = lon / is * std::exp(-(X * X + Y * Y) / (w0 * w0) / is);
+                if (l_ > 0) u *= lnorm * std::pow(std::sqrt(2.0) * std::complex<double>(X, Y) / w0, l_) * std::pow(is, -l_);
+                u *= std::polar(1.0, k0_ * (ax * X + ay * Y));
+                v[size_t(i)] = u;
+                e += std::norm(u) / nth;
+            }
+            double ek = 0;
+            for (int m = -nl; m <= nl; ++m) {
+                if (j == 0 && m != 0) continue;   // a_m ~ r^|m|
+                std::complex<double> am = 0;
+                for (int i = 0; i < nth; ++i) am += v[size_t(i)] * std::polar(1.0, -2 * PI * m * i / nth);
+                am /= nth;
+                h(kl, j, 2 * (m + nl)) = am.real();
+                h(kl, j, 2 * (m + nl) + 1) = am.imag();
+                ek += std::norm(am);
+            }
+            etot += e * grid_.V[j];
+            ein += ek * grid_.V[j];
+        }
+    }
+    Kokkos::deep_copy(a_, h);
+    char b[300];
+    std::snprintf(b, sizeof(b), "azimuthal modes: pulse centred at (x0, y0) = (%g, %g), angles (%g, %g); part of |a|^2 outside "
+                  "|m| <= %d on this rank: %.2e", x0, y0, ax, ay, nl, etot > 0 ? 1 - ein / etot : 0.0);
+    mode_info_.push_back(b);
+    std::snprintf(b, sizeof(b), "chi coupling: modes |k| <= %d, %d Jacobi sweep(s) per slice (laser.picard); <a^2> to the "
+                  "particles in modes 0 .. %d", std::min(2 * nl, nm_), picard_, np_);
+    mode_info_.push_back(b);
+}
+
+void Laser::prepare_slice_modes(int kl, SliceFields& f) {
+    // <a^2> = fac |a^|^2 = sum_k P_k e^{i k theta},  P_k = fac sum_m a_m conj(a_{m-k}); stored for k = 0 .. np as the
+    // scalar rows (row 0 = P_0, rows 2k-1, 2k = Re, Im P_k), d/dxi by BDF2 from the two previous slices (old level)
+    const int M = grid_.N + 1, nl = nl_, np = np_;
+    auto a = a_; auto g = guard_; auto pond = pond_;
+    auto lp = f.lp;
+    const Real fac = circular_ ? Real(1) : Real(0.5);
+    const Real idxi = Real(1) / box_.dxi;
+    const int kglob = box_.k0 + kl;
+    Kokkos::parallel_for("laser.pmodes", Range(0, M), KOKKOS_LAMBDA(int j) {
+        auto A = [&](int l, int q, int c) -> Real { return l >= 0 ? a(l, j, 2 * q + c) : g(l + 2, j, 2 * q + c); };
+        for (int k = 0; k <= np; ++k) {
+            Real pr[3] = {0, 0, 0}, pi[3] = {0, 0, 0};
+            for (int lev = 0; lev < 3; ++lev) {
+                if (kglob - lev < 0) continue;
+                const int l = kl - lev;
+                for (int m = k - nl > -nl ? k - nl : -nl; m <= nl; ++m) {   // m - k >= -nl
+                    const int q = m + nl, qk = m - k + nl;
+                    const Real ar = A(l, q, 0), ai = A(l, q, 1), br = A(l, qk, 0), bi = A(l, qk, 1);
+                    pr[lev] += ar * br + ai * bi;   // a_m conj(a_{m-k})
+                    pi[lev] += ai * br - ar * bi;
+                }
+                pr[lev] *= fac; pi[lev] *= fac;
+            }
+            const int rr = k == 0 ? 0 : 2 * k - 1, ri = 2 * k;
+            lp(rr, j) = pr[0];
+            pond(kl, j, 4 * rr) = pr[0];
+            pond(kl, j, 4 * rr + 2) = (Real(3) * pr[0] - Real(4) * pr[1] + pr[2]) * Real(0.5) * idxi;
+            if (k > 0) {
+                lp(ri, j) = pi[0];
+                pond(kl, j, 4 * ri) = pi[0];
+                pond(kl, j, 4 * ri + 2) = (Real(3) * pi[0] - Real(4) * pi[1] + pi[2]) * Real(0.5) * idxi;
+            }
+        }
+    });
+    // radial derivative and value / r of every row (angular number k: ~ r^k on the axis)
+    for (int row = 0; row <= 2 * np; ++row) {
+        const int k = (row + 1) / 2;
+        const View1D src = detail::row_alias(f.lp, row), d = detail::row_alias(f.dlp, row), o = detail::row_alias(f.lpr, row);
+        solver_.gradient_n(k, src, d);
+        if (k > 0) solver_.over_r_n(k, src, o);
+        else Kokkos::deep_copy(o, 0.0);   // not used for k = 0
+        Kokkos::parallel_for("laser.pmodes2", Range(0, M), KOKKOS_LAMBDA(int j) {
+            pond(kl, j, 4 * row + 1) = d(j);
+            pond(kl, j, 4 * row + 3) = o(j);
+        });
+    }
+    if (np >= 0) {   // m = 0 aliases for the code that reads only the axisymmetric part (ionization losses)
+        auto aa = f.aa, daa = f.daa, l0 = detail::row_alias(f.lp, 0), d0 = detail::row_alias(f.dlp, 0);
+        Kokkos::parallel_for("laser.pmodes3", Range(0, M), KOKKOS_LAMBDA(int j) { aa(j) = l0(j); daa(j) = d0(j); });
+    }
+}
+
+void Laser::advance_modes(int kl, const MScalar& chis) {
+    // The m = 0 scheme of advance_slice for every mode m, with H_m = L_|m| - chi_0 (+ the absorbing part) on the
+    // diagonal; the coupling  -sum_{k != 0} chi_k (X + 2 a^n)_{m-k}  on the right-hand side from the previous Jacobi
+    // iterate of X (first iterate: X of the previous slice).
+    const int N = grid_.N, nl = nl_, nmod = nmod_;
+    const int nk = std::min(2 * nl, nm_);
+    auto a = a_; auto an = an_; auto g = guard_; auto carry = carry_; auto xa = xa_;
+    auto la = lma_; auto lb = lmb_; auto lc = lmc_;
+    auto chi = chis.c;
+    auto pl = ploss_; auto pond = pond_;
+    const bool lossy = losses_;
+    auto cpr = tcpr_, cpi = tcpi_, dpr = tdpr_, dpi = tdpi_;
+    const Real dxi = box_.dxi, dt = dt_, k0 = k0_;
+    const bool first = (kl == 0);
+    const int scheme = xi_scheme_;
+    const Real cd = scheme == 0 ? Real(4) : (scheme == 1 ? Real(3) : Real(2));
+    const Real c1 = scheme == 0 ? Real(4) : (scheme == 1 ? Real(4) : Real(2));
+    const Real c2 = scheme == 1 ? Real(-1) : Real(0);
+    const Real s0 = Real(2) / (dt * dxi);
+    const Real s1 = cd * s0, s2 = Real(4) / dt;
+    // previous slice: X_{k-1} (carry 0) and G_{k-1} / X_{k-2} (carry 1)
+    Kokkos::parallel_for("laser.m.init", Range(0, N + 1), KOKKOS_LAMBDA(int j) {
+        for (int c = 0; c < 2 * nmod; ++c) xa(0, j, c) = first ? g(2, j, c) : carry(0, j, c);
+    });
+    // coupling term at node j for mode index q:  sum_{k != 0} chi_k Y_{m-k},  Y = X (iterate it) + 2 a^n
+    auto coupling = KOKKOS_LAMBDA(int it, int j, int q, Real& cr, Real& ci) {
+        cr = Real(0); ci = Real(0);
+        const int m = q - nl;
+        for (int k = -nk; k <= nk; ++k) {
+            if (k == 0) continue;
+            const int mk = m - k;
+            if (mk < -nl || mk > nl) continue;
+            const int kk = k > 0 ? k : -k;
+            const Real hr = chi(2 * kk - 1, j), hi = k > 0 ? chi(2 * kk, j) : -chi(2 * kk, j);
+            const int qk = mk + nl;
+            const Real yr = xa(it, j, 2 * qk) + Real(2) * a(kl, j, 2 * qk);
+            const Real yi = xa(it, j, 2 * qk + 1) + Real(2) * a(kl, j, 2 * qk + 1);
+            cr += hr * yr - hi * yi;
+            ci += hr * yi + hi * yr;
+        }
+    };
+    auto Hd = KOKKOS_LAMBDA(int j, Real bj) -> Cx {
+        Real cim = 0;
+        if (lossy && pl(j) > Real(0)) {
+            const Real aa = pond(kl, j, 0);
+            if (aa > Real(1e-30)) cim = pl(j) / (k0 * aa);
+        }
+        return Cx{bj - chi(0, j), cim};
+    };
+    int cur = 0;
+    for (int it = 0; it < picard_; ++it) {
+        const int src = cur, dst = 1 - cur;
+        Kokkos::parallel_for("laser.m.solve", Range(0, nmod), KOKKOS_LAMBDA(int q) {
+            const int m = q - nl, am = m < 0 ? -m : m;
+            auto A = [&](int j) -> Cx { return Cx{a(kl, j, 2 * q), a(kl, j, 2 * q + 1)}; };
+            auto Xp = [&](int j) -> Cx { return first ? Cx{g(2, j, 2 * q), g(2, j, 2 * q + 1)} : Cx{carry(0, j, 2 * q), carry(0, j, 2 * q + 1)}; };
+            auto Gp = [&](int j) -> Cx { return first ? Cx{g(3, j, 2 * q), g(3, j, 2 * q + 1)} : Cx{carry(1, j, 2 * q), carry(1, j, 2 * q + 1)}; };
+            const Cx alpha{s1, -s2 * k0};
+            Cx dprev{0, 0}, cprev{0, 0};
+            for (int j = 0; j < N; ++j) {
+                if (m != 0 && j == 0) {   // a_m = 0 on the axis
+                    cpr(q, 0) = 0; cpi(q, 0) = 0; dpr(q, 0) = 0; dpi(q, 0) = 0;
+                    continue;
+                }
+                const Real aj = j > 0 ? la(am, j) : Real(0), bj = lb(am, j), cj = lc(am, j);
+                const Cx hd = Hd(j, bj);
+                Cx Ha = cmul(hd, A(j));
+                if (j > 0) Ha = cadd(Ha, cscale(aj, A(j - 1)));
+                Ha = cadd(Ha, cscale(cj, A(j + 1)));
+                Real cr, ci;
+                coupling(src, j, q, cr, ci);
+                const Cx hist = scheme == 0 ? cadd(cscale(c1 * s0, Xp(j)), cscale(s2, Gp(j)))
+                                            : cadd(cscale(c1 * s0, Xp(j)), cscale(c2 * s0, Gp(j)));
+                const Cx rhs = csub(cadd(hist, cscale(Real(2), Ha)), Cx{cr, ci});
+                const Cx diag = csub(alpha, hd);
+                const Real low = -aj, up = -cj;
+                const Cx mm = csub(diag, cscale(low, cprev));
+                const Cx cpj = cdiv(Cx{up, Real(0)}, mm);
+                const Cx dpj = cdiv(csub(rhs, cscale(low, dprev)), mm);
+                cpr(q, j) = cpj.re; cpi(q, j) = cpj.im; dpr(q, j) = dpj.re; dpi(q, j) = dpj.im;
+                cprev = cpj; dprev = dpj;
+            }
+            xa(dst, N, 2 * q) = Real(0); xa(dst, N, 2 * q + 1) = Real(0);
+            Cx xn{0, 0};
+            for (int j = N - 1; j >= 0; --j) {
+                const Cx x = csub(Cx{dpr(q, j), dpi(q, j)}, cmul(Cx{cpr(q, j), cpi(q, j)}, xn));
+                xa(dst, j, 2 * q) = x.re; xa(dst, j, 2 * q + 1) = x.im;
+                xn = x;
+            }
+        });
+        cur = dst;
+    }
+    // carry for the next slice and a^(n+1) = a^n + X
+    const int fin = cur;
+    Kokkos::parallel_for("laser.m.carry", Range(0, nmod), KOKKOS_LAMBDA(int q) {
+        const int m = q - nl, am = m < 0 ? -m : m;
+        for (int j = 0; j <= N; ++j) {
+            const Real xr = xa(fin, j, 2 * q), xi = xa(fin, j, 2 * q + 1);
+            if (scheme != 0) {   // bdf2 / euler: carry = (X_k, X_{k-1})
+                const Real pr = first ? g(2, j, 2 * q) : carry(0, j, 2 * q), pim = first ? g(2, j, 2 * q + 1) : carry(0, j, 2 * q + 1);
+                carry(1, j, 2 * q) = pr; carry(1, j, 2 * q + 1) = pim;
+            } else {             // trapezoid: G = i k0 X + (dt/4) H (X + 2 a^n), with the coupling
+                Cx G{0, 0};
+                if (j < N && !(m != 0 && j == 0)) {
+                    auto Y = [&](int jj) -> Cx { return Cx{xa(fin, jj, 2 * q) + Real(2) * a(kl, jj, 2 * q),
+                                                           xa(fin, jj, 2 * q + 1) + Real(2) * a(kl, jj, 2 * q + 1)}; };
+                    const Real aj = j > 0 ? la(am, j) : Real(0), bj = lb(am, j), cj = lc(am, j);
+                    Cx HY = cmul(Hd(j, bj), Y(j));
+                    if (j > 0) HY = cadd(HY, cscale(aj, Y(j - 1)));
+                    HY = cadd(HY, cscale(cj, Y(j + 1)));
+                    Real cr, ci;
+                    coupling(fin, j, q, cr, ci);
+                    HY = csub(HY, Cx{cr, ci});
+                    G = cadd(cmul(Cx{Real(0), k0}, Cx{xr, xi}), cscale(Real(0.25) * dt, HY));
+                }
+                carry(1, j, 2 * q) = G.re; carry(1, j, 2 * q + 1) = G.im;
+            }
+        }
+    });
+    Kokkos::parallel_for("laser.m.update", Range(0, N + 1), KOKKOS_LAMBDA(int j) {
+        for (int c = 0; c < 2 * nmod; ++c) {
+            carry(0, j, c) = xa(fin, j, c);
+            an(kl, j, c) = a(kl, j, c) + xa(fin, j, c);
+        }
+        pl(j) = Real(0);   // consumed; the ionization of this slice fills it for the next one
+    });
 }
 
 } // namespace quarz

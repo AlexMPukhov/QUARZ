@@ -88,7 +88,11 @@ struct SliceFields {
     MVector wp;     // W+ = (E_x - B_y) + i (E_y + B_x) = -(d_x + i d_y) psi
     MVector bp;     // B+ = B_x + i B_y
     MVector bprev;  // right-hand sides of the B+ solve (Picard iteration)
-    View1D aa, daa; // laser: <a^2> (time-averaged, m = 0) and d<a^2>/dr; used when laser = true
+    View1D aa, daa; // laser: <a^2> (time-averaged, m = 0) and d<a^2>/dr; used when laser = true and nlp = 0
+    // laser with azimuthal modes (laser.m_max >= 1): <a^2>, d<a^2>/dr and <a^2>/r as scalar mode rows
+    // (row 0, rows 2k-1, 2k = Re, Im of mode k, k = 1 .. nlp); allocated by the simulation
+    View2D lp, dlp, lpr;
+    int nlp = 0;
     bool laser = false;
     int nm = 0;     // m_max: the modes evaluated at the particles
     // scratch

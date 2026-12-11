@@ -488,15 +488,19 @@ void Simulation::read_checkpoint(const std::string& dir) {
     }
     if (laser_) {
         const int M = grid_->N + 1, KL = box_.nloc, k0 = box_.k0;
-        View3D a("restart.a", KL, M, 2);
+        const int nc = static_cast<int>(laser_->envelope().extent(2));   // 2 (2 laser.m_max + 1)
+        View3D a("restart.a", KL, M, nc);
         auto h = Kokkos::create_mirror_view(a);
-        for (const auto& f : files)
+        for (const auto& f : files) {
+            if (f.env.size() != static_cast<size_t>(f.nloc) * M * nc)
+                throw std::runtime_error("restart: the laser envelope of the checkpoint has another number of modes (laser.m_max)");
             for (int kf = 0; kf < f.nloc; ++kf) {
                 const int kl = f.k0 + kf - k0;
                 if (kl < 0 || kl >= KL) continue;
                 for (int j = 0; j < M; ++j)
-                    for (int c = 0; c < 2; ++c) h(kl, j, c) = f.env[(static_cast<size_t>(kf) * M + j) * 2 + c];
+                    for (int c = 0; c < nc; ++c) h(kl, j, c) = f.env[(static_cast<size_t>(kf) * M + j) * nc + c];
             }
+        }
         Kokkos::deep_copy(a, h);
         laser_->restore(a);
     }

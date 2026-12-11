@@ -324,12 +324,21 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
 
     // ---- laser envelope
     if (cfg.has("laser.a0") || cfg.has("laser.file") || cfg.has("laser.comb_a")) {
-        laser_ = std::make_unique<Laser>(cfg, *grid_, *solver_, box_, t_, dt_);
+        laser_ = std::make_unique<Laser>(cfg, *grid_, *solver_, box_, t_, dt_, nm_);
         fld_.laser = true;
+        if (laser_->modes() > 0) {   // <a^2> as a mode field for the particles
+            const int rows = 2 * laser_->pmodes() + 1;
+            fld_.lp = View2D("f.lp", rows, M);
+            fld_.dlp = View2D("f.dlp", rows, M);
+            fld_.lpr = View2D("f.lpr", rows, M);
+            fld_.nlp = laser_->pmodes();
+        }
         if (comm_.root()) std::cout << laser_->description() << "\n";
         if (P == 1) laserlog_.open(outdir_ + "/laser.txt", std::ios::out | log_mode);
         else laserlog_.open(outdir_ + "/laser.part" + std::to_string(r));
-        if (P == 1 && fresh_laser) laserlog_ << "# step t a_max w_rms xi_centroid L_rms energy (int |a|^2 dV)\n";
+        if (P == 1 && fresh_laser)
+            laserlog_ << "# step t a_max w_rms xi_centroid L_rms energy (int |a|^2 dV)"
+                      << (laser_->modes() > 0 ? " x_centroid y_centroid" : "") << "\n";
         for (int i : ion_sp_) species_[i]->set_laser(laser_->k0(), laser_->circular());
     }
     if (!ion_sp_.empty()) {
@@ -800,7 +809,7 @@ void Simulation::step_fields(const std::vector<double>& msg, size_t& off) {
         off += static_cast<size_t>(b_guard(nm_)) * M;
         if (laser_) {
             laser_->set_guard(msg.data() + off);
-            off += Laser::guard_size(M);
+            off += laser_->guard_size();
         }
     }
 
@@ -812,7 +821,7 @@ void Simulation::step_fields(const std::vector<double>& msg, size_t& off) {
         for (auto& sp : species_)
             if (sp->mobile()) sp->deposit(src_, fld_);
         filter_plasma_sources();
-        if (laser_) laser_->advance_slice(kl, src_.chi.a0);   // envelope of this slice -> time n+1
+        if (laser_) laser_->advance_slice(kl, src_.chi);   // envelope of this slice -> time n+1
         combine_sources(kl);
         solve_slice_fields();
         store_slice(kl);
@@ -1021,14 +1030,26 @@ std::shared_ptr<const FieldTable> Simulation::field_table(const OutputGroup* g) 
             add(mode_name("nz_" + species_[ion_sp_[s]]->name(), m, true), [](int, int) { return 0.0; });
         }
     }
-    if (laser_ && (!g || g->wants("a_re"))) {   // laser envelope a^ (m = 0 only)
+    if (laser_ && (!g || g->wants("a_re"))) {   // laser envelope: Re a^ and Im a^ as real fields with modes
         const auto& env = laser_->envelope();
         T->L = Kokkos::create_mirror_view_and_copy(HostSpace(), env);
-        add("a_re", [t](int k, int j) { return t->L(k, j, 0); });
-        add("a_im", [t](int k, int j) { return t->L(k, j, 1); });
-        for (int m = 1; m <= nm_; ++m)
-            for (const char* n : {"a_re", "a_im"})
-                for (bool sn : {false, true}) add(mode_name(n, m, sn), [](int, int) { return 0.0; });
+        const int nl = laser_->modes();
+        // a^ = sum_{m=-L..L} a_m e^{i m theta}:  Re a^ has the cos / sin amplitudes Re(a_m + a_-m), Im(a_-m - a_m);
+        // Im a^: Im(a_m + a_-m), Re(a_m - a_-m)  (L = 0: comps 0, 1 = Re, Im of a^)
+        add("a_re", [t, nl](int k, int j) { return t->L(k, j, 2 * nl); });
+        add("a_im", [t, nl](int k, int j) { return t->L(k, j, 2 * nl + 1); });
+        for (int m = 1; m <= nm_; ++m) {
+            if (m > nl) {
+                for (const char* n : {"a_re", "a_im"})
+                    for (bool sn : {false, true}) add(mode_name(n, m, sn), [](int, int) { return 0.0; });
+                continue;
+            }
+            const int p = 2 * (nl + m), q = 2 * (nl - m);   // comps of a_m and a_-m
+            add(mode_name("a_re", m, false), [t, p, q](int k, int j) { return t->L(k, j, p) + t->L(k, j, q); });
+            add(mode_name("a_re", m, true), [t, p, q](int k, int j) { return t->L(k, j, q + 1) - t->L(k, j, p + 1); });
+            add(mode_name("a_im", m, false), [t, p, q](int k, int j) { return t->L(k, j, p + 1) + t->L(k, j, q + 1); });
+            add(mode_name("a_im", m, true), [t, p, q](int k, int j) { return t->L(k, j, p) - t->L(k, j, q); });
+        }
     }
     return T;
 }
@@ -1204,31 +1225,36 @@ void Simulation::merge_partial_outputs() {
     namespace fs = std::filesystem;
     // laser.txt: sums over the ranks of every step
     if (laser_) {
-        std::map<int, std::pair<double, std::array<double, 5>>> acc;
+        const size_t ns = laser_->modes() > 0 ? 7 : 5;
+        std::map<int, std::pair<double, std::vector<double>>> acc;
         for (int r = 0; r < P; ++r) {
             const std::string fn = outdir_ + "/laser.part" + std::to_string(r);
             std::ifstream in(fn);
             int n;
             double t;
-            std::array<double, 5> S;
-            while (in >> n >> t >> S[0] >> S[1] >> S[2] >> S[3] >> S[4]) {
+            std::vector<double> S(ns);
+            while (in >> n >> t) {
+                for (size_t i = 0; i < ns; ++i) in >> S[i];
+                if (!in) break;
                 auto it = acc.find(n);
                 if (it == acc.end()) { acc[n] = {t, S}; continue; }
                 auto& A = it->second.second;
-                A[0] += S[0]; A[1] += S[1]; A[2] += S[2]; A[3] = std::max(A[3], S[3]); A[4] += S[4];
+                for (size_t i = 0; i < ns; ++i) A[i] = (i == 3) ? std::max(A[i], S[i]) : A[i] + S[i];
             }
             in.close();
             fs::remove(fn);
         }
         const bool hdr = !restarted_ || !fs::exists(outdir_ + "/laser.txt");
         std::ofstream o(outdir_ + "/laser.txt", restarted_ ? std::ios::app : std::ios::trunc);
-        if (hdr) o << "# step t a_max w_rms xi_centroid L_rms energy (int |a|^2 dV)\n";
+        if (hdr) o << "# step t a_max w_rms xi_centroid L_rms energy (int |a|^2 dV)" << (ns > 5 ? " x_centroid y_centroid" : "") << "\n";
         for (const auto& e : acc) {
             const auto& S = e.second.second;
             const double E = S[0] > 0 ? S[0] : 1;
             const double xc = S[1] / E, L = std::sqrt(std::max(0.0, S[4] / E - xc * xc)), w = std::sqrt(2 * S[2] / E);
             o << e.first << " " << std::setprecision(10) << e.second.first << " " << S[3] << " " << w << " " << xc << " "
-              << L << " " << S[0] << "\n";
+              << L << " " << S[0];
+            if (ns > 5) o << " " << S[5] / E << " " << S[6] / E;
+            o << "\n";
         }
     }
     // ionization.txt: sums over the ranks
@@ -1428,7 +1454,9 @@ void Simulation::write_laser_diag(int n) {
         const double e = S[0] > 0 ? S[0] : 1;
         const double xc = S[1] / e, L = std::sqrt(std::max(0.0, S[4] / e - xc * xc)), w = std::sqrt(2 * S[2] / e);
         laserlog_ << n << " " << std::setprecision(10) << t_ << " " << S[3] << " " << w << " " << xc << " " << L << " "
-                  << S[0] << "\n";
+                  << S[0];
+        if (S.size() > 5) laserlog_ << " " << S[5] / e << " " << S[6] / e;
+        laserlog_ << "\n";
     } else {
         laserlog_ << n << " " << std::setprecision(17) << t_;
         for (double x : S) laserlog_ << " " << x;

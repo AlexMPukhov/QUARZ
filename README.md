@@ -133,10 +133,10 @@ acceleration by W⊥, B_z (and E_z through Δ) plus transport of the current.
 - **modes = 0:** each particle represents a ring, and the fields are
   axisymmetric.
 - **M ≥ 1:** every ring is split into `ntheta` particles at equidistant azimuths (default 4M + 4,
-  at least 2M + 2). Each particle moves in the full 3D field Σ_m and deposits into all modes. Proposal of
-  this version (2026-12-10): plasma particles, not rings carrying mode amplitudes, because in nonlinear hosing
+  at least 2M + 2). Each particle moves in the full 3D field Σ_m and deposits into all modes. Plasma
+  particles (Cartesian), not rings carrying mode amplitudes, because in nonlinear hosing
   the plasma electrons cross the axis and the bubble boundary is sharp in θ; a ring with mode amplitudes would
-  need its own nonlinear closure there.
+  need its own nonlinear closure there. Accepted by Alexander Pukhov on 2026-12-10 ("I'd prefer stay with cartesian particles").
 
 The equations of motion, with q̂ = q/m:
 
@@ -542,7 +542,7 @@ frequency shift (depletion).
   du/dt = −q̂² ∇⟨a²⟩/(2γ̄), with γ̄² = 1 + u² + q̂²⟨a²⟩ and ∂_z = −∂_ξ, is
   applied as two half kicks around the Lorentz push.
 - **MPI:** a rank passes â^n of its last two slices and the ξ-integration
-  carry (X, G) of its last slice to the next rank (8 M numbers per step).
+  carry (X, G) of its last slice to the next rank (8 M numbers per step; 8(2L + 1) M with the modes below).
 - **Vortex lasers** (`laser.l = ℓ ≥ 1`): a Laguerre–Gaussian LG₀ℓ pulse with helical phase,
   a = Re[â(r, ξ, t) e^{iℓθ} e^{−ik₀ξ}]. |â|², hence the ponderomotive force and χ, stay
   axisymmetric (ring-shaped), so the plasma needs only m = 0. The envelope obeys the same
@@ -582,11 +582,34 @@ frequency shift (depletion).
     resolved paraxial beam: 1.4e-4 at the focus, 9.4e-4 one Rayleigh length before it, LG₀₁ 2.2e-3, a cartesian file with
     circular polarization 1.8e-3, electric-field and vector-potential files alike) and validation section 11 (the vacuum
     pulse of `laser_vacuum.in` from a file: through the focus as the built-in pulse, spot size 8.7e-4, peak 1.1e-3).
+- **Azimuthal modes of the laser** (`laser.m_max = L`, 1 ≤ L ≤ `grid.m_max`; added 2026-12-10): the envelope is
+  â(r, θ, ξ, t) = Σ_{m=−L..L} â_m(r, ξ, t) e^{imθ}. Every â_m is complex and +m, −m are independent (â itself is
+  complex). This covers lasers offset from the axis (`laser.x0`, `laser.y0`), tilted (`laser.angle_x`, `laser.angle_y`),
+  their pointing and centroid oscillation in a channel, superpositions of vortices, and the laser hosing / filamentation
+  seeded by an asymmetric plasma:
+  - each mode obeys the envelope equation with ∇⊥² → L_|m| (â_m ~ r^|m|, â_m = 0 on the axis for m ≠ 0), discretized as
+    the m = 0 envelope (one complex tridiagonal solve per mode and slice);
+  - the modes couple through the azimuthal parts of χ: (χâ)_m = Σ_k χ_k â_{m−k}, χ_k = ⟨χ e^{−ikθ}⟩ for
+    |k| ≤ min(2L, M) (χ_{−k} = χ_k*), from the plasma modes of the slice. χ₀ is implicit, as for m = 0; the coupling
+    k ≠ 0 is iterated (`laser.picard` Jacobi sweeps over the modes, default 2, starting from the increment X of the
+    previous slice);
+  - ⟨a²⟩ = fac |â|² has the modes P_k = fac Σ_m â_m â*_{m−k}, k = 0 … min(2L, M); plasma and beam particles get its
+    radial and azimuthal gradient, −q̂²∇⊥⟨a²⟩/(2Δ) and −q̂²∇⟨a²⟩/(2γ̄) as above; the ionization rate uses ⟨a²⟩ at the
+    particle;
+  - the initial Gaussian / LG₀ℓ pulse is centred at (`laser.x0`, `laser.y0`) and multiplied by
+    exp(ik₀(θ_x X + θ_y Y)) (paraxial tilt: the centroid moves by θ_x t, θ_y t); it is sampled at max(64, 16(L + 1))
+    azimuths on every radial node and decomposed into the modes; the summary prints the part of ∫|â|² outside |m| ≤ L.
+    A vortex `laser.l = ℓ` (ℓ ≤ L) goes into the mode m = ℓ; a LASY file or a comb goes into m = 0;
+  - the ionization losses of the laser act as an absorbing χ on every mode with the azimuthal average of the loss;
+  - `laser.m_max = 0` (default) is the m = 0 code above, bit-identical to the results before.
+
+  Cost: the laser modes are cheap next to the plasma modes they need (vacuum test, M = L = 2: 18.4 s against 16.2 s
+  with the axisymmetric laser). The modes needed for an offset x₀ grow with x₀ r/w0²: â ∝ Σ_m I_m(2 r x₀/w0²) e^{imθ}
+  for a Gaussian, so a pulse displaced by a fraction of w0 needs L ≈ 4 – 8 (the summary line shows what is lost).
 - **Limitations:**
-  - only one azimuthal index per run: the m = 0 envelope, or one vortex e^{iℓθ}; no
-    superpositions (Hermite–Gaussian or offset/tilted lasers, which need an envelope coupled
-    to the plasma m ≥ 1 modes); with M ≥ 1 the laser stays axisymmetric (it drives m = 0 only, while
-    the plasma and the beams carry all modes);
+  - without `laser.m_max` the laser stays axisymmetric (one azimuthal index per run: the m = 0 envelope, or one vortex
+    e^{iℓθ}; it drives the plasma m = 0 only); with `laser.m_max` the modes |m| > L of â and |k| > min(2L, M) of χ
+    and ⟨a²⟩ are dropped;
   - no second time derivative, so no backward-propagating light;
   - the ξ discretization assumes the local wavenumber stays close to k₀,
     |k − k₀| Δξ ≪ 1. Strongly depleted, red-shifted pulses need a finer Δξ.
@@ -1219,6 +1242,10 @@ Errors name the position, e.g. `parser: unknown symbol 'q' … at position 2 in 
 | `laser.polarization` | `linear` | `linear` (⟨a²⟩ = \|â\|²/2) or `circular` (⟨a²⟩ = \|â\|²) |
 | `laser.l` | 0 | azimuthal index ℓ of a Laguerre–Gaussian vortex LG₀ℓ: â = a0 N_ℓ (√2 r/w0)^ℓ (1 + is)^{−(ℓ+1)} exp(−r²/(w0²(1 + is))) e^{iℓθ} × the ξ profile, s = −focus/Z_R; N_ℓ = (e/ℓ)^{ℓ/2}, so `laser.a0` is the peak of \|â\| (on the ring r = w0 (ℓ/2)^{1/2}). 0 = Gaussian |
 | `laser.p` | 0 | radial index of the LG mode; only 0 is implemented |
+| `laser.m_max` | 0 | azimuthal modes of the envelope, m = −L … L (L ≤ `grid.m_max`); 0 = axisymmetric envelope (section 1, "Azimuthal modes of the laser") |
+| `laser.x0`, `laser.y0` | 0 | transverse centre of the Gaussian / LG pulse (needs `laser.m_max` ≥ 1) |
+| `laser.angle_x`, `laser.angle_y` | 0 | propagation angles (rad) to the z axis: â × exp(ik₀(θ_x X + θ_y Y)), the centroid moves by θ_x t, θ_y t (paraxial; needs `laser.m_max` ≥ 1) |
+| `laser.picard` | 2 | Jacobi sweeps per slice for the coupling of the laser modes by χ_k, k ≠ 0 |
 | `laser.xi_scheme` | `bdf2` | ξ discretization of the envelope march: `bdf2` (second order, weakly dissipative, as in QuickPIC; default since 2026-11-10), `trapezoid` (neutral, second order; the earlier default), `euler` (first order) |
 | `laser.file` | — | LASY file (instead of `laser.a0`, `w0`, `L0`, `focus`, `polarization`); needs HDF5 ≥ 1.12 and `units.n0_cm3` |
 | `laser.file_z` | 0 | distance from the pulse centre at t = 0 to the file's plane (1/k_p; > 0: the pulse still travels to it) |
@@ -1466,11 +1493,14 @@ frequent small dumps and rare full dumps can be combined (§6):
   and ε_n,x, for hosing studies. Bins are `output.beam_slices` equal bins over
   `output.beam_slices_range` (empty bins are skipped).
 - **Laser runs** add `laser.txt`, one line per step: step, t, max |â|,
-  w_rms = (2⟨r²⟩)^{1/2}, ⟨ξ⟩, L_rms (all weighted with |â|²) and ∫|â|² dV.
+  w_rms = (2⟨r²⟩)^{1/2}, ⟨ξ⟩, L_rms (all weighted with |â|²) and ∫|â|² dV; with `laser.m_max` ≥ 1 also the centroid
+  ⟨x⟩, ⟨y⟩ (then w_rms² = w² + 2(⟨x⟩² + ⟨y⟩²), and max |â| is taken over 4L + 4 azimuths).
   ∫|â|² dV is not conserved in a plasma: during depletion the photon number is
   conserved and the frequency drops. The field files contain the envelope as
   `a_re`, `a_im`, with a = Re[(a_re + i a_im) e^{i k₀ ξ}] in the user ξ = z − t (openPMD: mesh
-  `laserEnvelope`, components `re`, `im`).
+  `laserEnvelope`, components `re`, `im`). With `laser.m_max` ≥ 1, Re â and Im â are written as real fields with the
+  cos / sin modes of the other scalars (`a_re_c`, `a_re_s`, …; m > L are zero): Re â has the amplitudes
+  Re(â_m + â_−m), Im(â_−m − â_m), Im â has Im(â_m + â_−m), Re(â_m − â_−m).
 - **Ionization runs** add `ionization.txt`, one line per step, with four columns per ionizable species:
   - the weight of the electrons born in the sweep, in units of n₀(c/ω_p)² per c/ω_p;
   - the same as electrons per metre of plasma;
@@ -1698,9 +1728,11 @@ A planted bug (π changed by 0.3 %) is caught by the quick mode in 4 of 6 sectio
 | Asymmetric plasma n = 1 + 0.2x with `modes = 1` | n_e0 = 1 to 2·10⁻¹¹; n_e,c = 0.2 r to 6·10⁻⁵; n_e,s ≤ 10⁻¹³ |
 | `modes = 1`: offset beam (x₀ = 0.05) in an ion channel, γ = 1000 | centroid x_c(t) = x₀ cos(t/√(2γ)) to 0.26 %; ⟨y⟩ ≤ 2·10⁻⁷ |
 | `grid.m_max` = 0 and 1 vs QUARZ 2.0 (main, 58a0dac), 1 OpenMP thread: 15 decks (linear wake uniform/stretched, blowout, hosing with Picard 1 and 3, betatron, laser channel, LWFA with ionization, ion motion, Trojan horse, slow particles, MPI slip deck serial and on 3 ranks, gain) | all 98 output files bit-identical |
-| Modes m = 0 … 3: linear wake of an analytic driver displaced by d = σ_r = 0.5 at 37° (cos and sin parts in every mode) vs the Green's function I_m(r<)K_m(r>) of each mode (section 33) | L2 errors of ψ, E_z, W_r, W_θ: uniform dr = 0.01: m = 0 0.06–0.1 %, m = 1 0.08–0.1 %, m = 2 0.13–0.33 %, m = 3 0.19–0.28 %; stretched 0.002 → 0.05: ≤ 0.41 %. M = 5: m = 4 ≤ 0.40 %, m = 5 ≤ 0.62 % (amplitudes 10⁻⁷–10⁻⁸ of a ψ₀ of 3·10⁻⁴). 4·10⁶ macro-particles instead of the analytic beam: m = 0, 1 ≤ 0.5 %, m = 2, 3 1–7 % (sampling noise) |
+| Modes m = 0 … 3: linear wake of an analytic driver displaced by d = σ_r = 0.5 at 37° (cos and sin parts in every mode) vs the Green's function I_m(r<)K_m(r>) of each mode (section 33) | L2 errors of ψ, E_z, W_r, W_θ: uniform dr = 0.01: m = 0 0.06–0.1 %, m = 1 0.08–0.1 %, m = 2 0.13–0.33 %, m = 3 0.19–0.28 %; stretched 0.002 → 0.05: ≤ 0.41 %. M = 5: m = 4 ≤ 0.40 %, m = 5 ≤ 0.62 %; M = 8 (one run, 2026-12-10, not in the suite): m = 6 ≤ 0.94 %, m = 7 ≤ 1.4 %, m = 8 ≤ 2.2 %, lower modes unchanged (amplitudes 10⁻⁷–10⁻⁸ of a ψ₀ of 3·10⁻⁴). 4·10⁶ macro-particles instead of the analytic beam: m = 0, 1 ≤ 0.5 %, m = 2, 3 1–7 % (sampling noise) |
 | Modes, nonlinear: blowout (n_b = 10, σ_r = 0.3) of a driver displaced by d vs the centred (m = 0) run translated by d, first bucket, r < 1.5 (translation invariance) | d = 0.15: M = 1 / 2 / 3 / 4 / 6: ψ 0.50 / 0.16 / 0.069 / 0.042 / 0.020 %, W⊥ 3.0 / 1.4 / 1.0 / 0.8 / 0.5 %, B⊥ 3.1 / 0.7 / 0.4 / 0.3 / 0.2 %. d = σ_r = 0.3: ψ 1.7 / 0.65 / 0.23 / 0.14 / 0.076 %, W⊥ 8.3 / 3.6 / 2.1 / 1.7 / 1.2 %, B⊥ 10.5 / 2.7 / 0.9 / 0.6 / 0.4 %, E_z 4.4 / 2.0 / 1.4 / 1.1 / 0.8 %: converges with M |
-| Modes, linear hosing (section 34): long weak beam (n_b = 0.02, σ_r = 0.5, σ_ξ = 4, γ = 1000, tilt 0.002, 8 rotated copies per particle) vs an independent Cartesian 3D model with a linear plasma fluid (`validation/hose_linear.py`, FFT, shares no code), dt = 10 | t = 400 / 800 / 1200 / 1600 / 2000 (growth 1.0 → 1.8): max\|x_c\| within 0.1 / 2.0 / 3.2 / 3.6 / 3.6 %, L2 of x_c(ξ) 1.9 / 4.0 / 5.5 / 8.0 / 17 %, σ_y(ξ) ≤ 1.7 % up to t = 1600; M = 1 and M = 2 equal to 0.2 %. The model is converged in dt, dx and Δξ; QUARZ moves by a few % with dt (t = 1600: 3.32 / 3.30 / 3.16·10⁻² at dt = 10 / 5 / 2.5, reference 3.44·10⁻²): open |
+| Modes, linear hosing (section 34): long weak beam (n_b = 0.02, σ_r = 0.5, σ_ξ = 4, γ = 1000, tilt 0.002, 8 rotated copies per particle) vs an independent Cartesian 3D model with a linear plasma fluid (`validation/hose_linear.py`, FFT, shares no code), dt = 10 | t = 400 / 800 / 1200 / 1600 / 2000 (growth 1.0 → 1.8): max\|x_c\| within 0.1 / 2.0 / 3.2 / 3.6 / 3.6 %, L2 of x_c(ξ) 1.9 / 4.0 / 5.5 / 8.0 / 17 %, σ_y(ξ) ≤ 1.7 % up to t = 1600; M = 1 and M = 2 equal to 0.2 %. The model is converged in dt, dx and Δξ; QUARZ moves by a few % with dt (t = 1600: 3.32 / 3.30 / 3.16·10⁻² at dt = 10 / 5 / 2.5, reference 3.44·10⁻²). Cause found with section 35: the sampling noise of the offset beam (see there), amplified differently for each dt. With a quasi-random beam (`hose_linear.py gen ... quiet = 1`) QUARZ converges in dt (dt = 5 vs 2.5: 1.8 % at t = 2000) but lies 23 % above the model (5.4 vs 4.39·10⁻²); both changed with the beam realisation, so this 4·10⁵-particle case is still noise-limited: open |
+| Modes, nonlinear (blowout) hosing, convergence in M: `examples/hosing.in`, 3.2·10⁶ beam particles, `nsym` = 8, M = 1 … 7 (ntheta = 4M + 4) and a second seed (one run, 2026-12-10, not in the suite; `validation/check_mscan.py`) | L2 of x_c(ξ) vs M = 3 at steps 40 / 80 / 120 (max\|x_c\| grows 0.006 → 0.048): M = 1 1.7 / 4.8 / 5.8 %, M = 2 0.5 / 1.1 / 0.6 %, M = 4 1.0 / 0.3 / 0.26 %, M = 5 0.5 % (step 40), M = 6 10 / 11 / 5.9 %, M = 7 3.9 % (step 40); σ_x, σ_y within 0.2 % for all M. Another seed of the beam (same M) changes x_c(ξ) by 34 / 24 / 60 %: the hosing grows from the ξ-sampling noise of the beam, and M = 2 is converged far below that spread. The 10 % jump at M = 6 is not understood (Picard 3 → 8 and ntheta 28 → 40 change it by < 0.3 %; the linear wake is right up to M = 8): open |
+| Modes, linear hosing against analytic theory (section 35, `validation/hose_theory.py`): thin matched top-hat (KV) beam, radius a = 0.03 (k_p a ≪ 1, so the force inside the disk is linear and the centroid equations γ x_b'' = −K(ξ) x_b + ½∫ sin(ξ′ − ξ) n_b x_b dξ′ close exactly; solved to 10⁻³ in the ξ grid), n_b = 0.02, σ_ξ = 4, γ = 1000, tilt 2·10⁻⁴, 8.4·10⁶ quasi-random (Sobol) particles in 8 rotated copies, dt = 5 | growth ×9.3 by t = 2000; max\|x_c\| within 0.1 / 3.2 / 3.5 / 2.4 / 1.0 % at t = 400 / 800 / 1200 / 1600 / 2000, L2 of x_c(ξ) 0.8 / 2.4 / 5.2 / 6.2 / 10 %; dt = 10: 0.4 – 7.8 %. 3.4·10⁷ particles: no better (8 – 16 %); the rest comes with some slices leaving the matched radius (σ_y up to 9 % off at t = 1200), outside the rigid-disk theory. With 1.6·10⁶ pseudo-random particles QUARZ deviated by 100 – 200 %: an offset beam with copies rotated about the slice centre puts the radial sampling noise into the mode m = 1 about the axis (tilt 0: x_c stays 10⁻¹⁴), and hosing amplifies it. Quasi-random sampling makes this noise ~ 1/N |
 | Modes, M = 1 … 3, on 2 and 3 MPI ranks and restarts (hosing deck with plasma particles, `beams.xi_shape = ngp`, section 33) | fields and particle dumps bit-identical to the serial run; reduced slice/beam diagnostics differ by ≤ 6·10⁻¹⁰ (summation order); restart serial bit-identical, restart on 3 ranks 4·10⁻²⁴ |
 | Modes on the GPU (RTX 5090, CUDA 13.0, Kokkos 5.2.2): linear wake M = 3 vs the Green's functions; hosing deck M = 1, 2, 3 vs the CPU build | Green's functions as on the CPU (worst 0.33 %); GPU vs CPU ≤ 1.3·10⁻⁸ in all fields, beams and diagnostics (atomic deposit order); compute-sanitizer 0 errors |
 | openPMD output with modes (conda-forge openPMD-api 0.17.1): hosing deck, M = 1 and 3 | `thetaMode`, `geometryParameters = m=<M+1>;imag=+`, 2M + 1 components (E_z of M = 3: 7 × 368 × 601); equal to the native files: 0 on the native radial nodes, 4·10⁻¹⁶ on the uniform grid |
@@ -1730,6 +1762,11 @@ written together with the native files (`output.format = both`) and compared wit
 | Relativistic self-focusing of a long pulse, w0 = 20, over one Z_R | vacuum 1 → 0.707 (exact); P/P_c = 0.5: diffraction compensated (1.00); P/P_c = 2: focusing, a → 1.58 a0 |
 | Ponderomotive kick on a γ = 5 beam inside an a0 = 1 pulse | dp_x/dt and dp_z/dt vs −∇⟨a²⟩/(2γ̄): 4·10⁻⁴, 1.2·10⁻³ |
 | MPI 2, 3 ranks vs serial (LWFA example, laser + witness) | bit-identical, incl. `laser.txt` |
+| Laser modes (`laser.m_max`, section 36, `laser_modes_check.py`): offset (0.5, −0.3) and tilted (0.01, 0.005 rad) Gaussian through the focus in vacuum, L = M = 8 | centroid vs x₀ + θ t: 3·10⁻⁴ w0 (x), 1.4·10⁻⁵ w0 (y); spot size about the centroid 7.7·10⁻⁴, peak 2.9·10⁻³ of the Gaussian beam; ∫\|â\|² 2·10⁻⁶; L = 5 the same (peak 4.4·10⁻³). A centred pulse with L = 2 equals the m = 0 envelope in every printed digit |
+| Laser modes: pulse offset by x₀ = w0/3 in the matched channel n = 1 + 4r²/w0⁴ (k₀ = 10, w0 = 3, L = 4 and 2, one oscillation period) | centroid vs the exact result of the envelope model (Ehrenfest: x₀ cos Ω_κt for every ξ-Fourier component κ, mass k₀ + κ, averaged over the pulse spectrum, Crank–Nicolson in t): 1.3·10⁻², 3.5·10⁻³, 1.5·10⁻³ of x₀ at Δt = 5, 2.5, 1.25 (second order); y stays 10⁻¹⁴; spot about the centroid within 0.8 % of w0. (x₀ cos(2t/(k₀w0²)) alone is off by 5 %: the ξ-spectrum dephases) |
+| Laser modes: linear wake of the pulse at (1, 0.5), a0 = 0.05, w0 = 3, L = 4, M = 8 | ψ vs the local linear theory (∂²_ξ + 1)ψ = ⟨a²⟩/2 at every (x, y), on the half lines θ = 0, π/2, π, 3π/2: 0.9 – 1.7·10⁻³ of ψ_max (centred m = 0 run: 1.6·10⁻³); this needs the azimuthal ponderomotive force on the plasma |
+| Laser modes: ponderomotive push of a beam (γ = 20, σ_r = 0.3, inside an a0 = 0.5 pulse, 20 steps): laser at x₀ = −0.5 (L = 4) with the beam on the axis vs a centred laser (m = 0 code) with the beam at +0.5 | beam displacement 2.2683·10⁻² vs 2.2682·10⁻² (10⁻⁵), γ 5·10⁻¹⁰, σ_x, σ_y 7·10⁻⁵ |
+| Laser modes: MPI and restart (reduced LWFA deck with the witness, a0 = 1.5, laser at x₀ = 0.5, L = M = 2, one OpenMP thread) | 3 ranks and a restart at step 2 bit-identical to the serial run (fields, particle dumps, `beams.txt`, `laser.txt`), as the same deck with the axisymmetric laser; GPU (RTX 5090) = CPU: `laser.txt` in every printed digit, fields 7·10⁻⁹, beam push 10⁻¹¹ |
 | Single solve vs Wake-T 0.9.1 (`validation/laser_vs_waket.py`; same laser, plasma, resolution) | a0 = 0.3, 1: E_z on axis agrees to 10⁻³ and 3·10⁻⁴. a0 = 2: up to 11 % near the bubble closure. a0 = 4: up to 27 % from the laser peak on (both codes converged in Δξ, Δr and ppc). QUARZ's fields satisfy Gauss's law in the laser region to the accuracy of the finite-difference check (e.g. div E = 0.371 vs ρ = 0.369 at the peak, r = 0.5). Wake-T's do not there (−0.014 vs 0.128), which points to the Wake-T side but has not been settled; a full PIC comparison is needed for a0 ≳ 2. |
 
 **LWFA example** (`examples/lwfa_laser.in`, a0 = 4, 100 steps = 10.6 mm, 77 s on 2 cores):
@@ -2126,6 +2163,9 @@ comparison, the blowout on the stretched grid, and the SMI run.
   bubble sizes; the m ≥ 2 content is dropped. For offsets comparable with the beam size (nonlinear
   hosing) raise M until the quantity of interest converges (e.g. the centroid amplitude of the tail).
   Use `nsym` > M or `analytic = 1` beams so that sampling noise does not seed spurious modes.
+  In blowout hosing the beam's ξ-sampling noise seeds the instability: two seeds of the same beam differ by
+  tens of % in the tail centroid, far more than M = 2 and M = 4 differ (≤ 1 %); compare M at a fixed seed and
+  average over seeds for physics results.
 - The wall conditions of the modes m ≥ 1 are Dirichlet, so R should be large compared
   with the bubble.
 - The E_z spike at the closure of a strongly nonlinear bubble is

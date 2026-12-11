@@ -10,7 +10,7 @@ The plasma response of a slice is integrated exactly for a source constant over 
 time stepping is leapfrog. The beam self-field (~ 1/gamma^2) is neglected, as in QUARZ.
 
 usage:
-   python hose_linear.py gen  beam.bin  [n_b sigma_r sigma_xi xi0 xi_min slope gamma emit_n npart seed]
+   python hose_linear.py gen  beam.bin  [n_b sigma_r sigma_xi xi0 xi_min slope gamma emit_n npart seed quiet]
           (defaults 0.02 0.5 4 -12 -24 0.002 1000 0.5 400000 7: emittance near the match to the beam's own
           neutralization focusing, so that the beam does not pinch)
           -> particle file (native QUARZ dump) for QUARZ (driver.profile = file) and for this model
@@ -38,19 +38,32 @@ def bins_of(xi, w, x, lo, hi, y=None):
     return xc, sw, np.sqrt(np.bincount(b, w * y * y, NBIN) / np.where(sw > 0, sw, 1))
 
 
-def gen(fn, nb=0.02, sr=0.5, sx=4.0, xi0=-12.0, ximin=-24.0, slope=0.002, gamma=1000.0, emit=0.5, n=400000, seed=7):
+def gen(fn, nb=0.02, sr=0.5, sx=4.0, xi0=-12.0, ximin=-24.0, slope=0.002, gamma=1000.0, emit=0.5, n=400000, seed=7,
+        quiet=0):
     rng = np.random.default_rng(seed)
     NR = 8                                       # rotated copies (quiet start in the modes m = 1 .. 7)
-    q = n // NR
-    # xi: Gaussian truncated to [ximin, 0]
-    xi = np.empty(0)
-    while xi.size < q:
-        t = rng.normal(xi0, sx, 2 * q)
-        xi = np.concatenate([xi, t[(t > ximin) & (t < 0)]])
-    xi = xi[:q]
-    dx, dy = rng.normal(0, sr, q), rng.normal(0, sr, q)
     su = emit / sr                               # rms of p_perp (normalized emittance = sigma_r * sigma_p)
-    ux, uy = rng.normal(0, su, q), rng.normal(0, su, q)
+    if quiet:
+        # quasi-random (scrambled Sobol) sampling: for an offset beam the copies are rotated about the slice centre,
+        # so the radial noise of the slices enters the mode m = 1 about the axis; Sobol makes it ~ 1/N
+        from scipy.stats import qmc, truncnorm, norm
+        q = 1 << int(np.ceil(np.log2(max(n // NR, 2))))
+        u = np.clip(qmc.Sobol(d=5, scramble=True, seed=seed).random(q), 1e-12, 1 - 1e-12)
+        xi = truncnorm.ppf(u[:, 0], (ximin - xi0) / sx, -xi0 / sx, loc=xi0, scale=sx)
+        rr, ph = sr * np.sqrt(-2 * np.log(u[:, 1])), 2 * np.pi * u[:, 2]   # 2D Gaussian in polar form
+        dx, dy = rr * np.cos(ph), rr * np.sin(ph)
+        rp, pp = su * np.sqrt(-2 * np.log(u[:, 3])), 2 * np.pi * u[:, 4]
+        ux, uy = rp * np.cos(pp), rp * np.sin(pp)
+    else:
+        q = n // NR
+        # xi: Gaussian truncated to [ximin, 0]
+        xi = np.empty(0)
+        while xi.size < q:
+            t = rng.normal(xi0, sx, 2 * q)
+            xi = np.concatenate([xi, t[(t > ximin) & (t < 0)]])
+        xi = xi[:q]
+        dx, dy = rng.normal(0, sr, q), rng.normal(0, sr, q)
+        ux, uy = rng.normal(0, su, q), rng.normal(0, su, q)
     xc = slope * (xi - xi0)                      # centroid tilt (seed); xi = z - t, head at xi = 0
     # NR copies rotated about the slice centroid (positions and momenta by 2 pi k / NR): no sampling noise in the
     # modes m = 1 .. NR - 1 (a mirror alone would leave the full m = 2 noise, seen by QUARZ with M >= 2 only)
@@ -173,6 +186,7 @@ if __name__ == "__main__":
         args = [float(v) for v in sys.argv[3:]]
         if len(args) >= 9: args[8] = int(args[8])
         if len(args) >= 10: args[9] = int(args[9])
+        if len(args) >= 11: args[10] = int(args[10])
         gen(sys.argv[2], *args)
     elif mode == "run":
         dt, steps, every = float(sys.argv[4]), int(sys.argv[5]), int(sys.argv[6])
