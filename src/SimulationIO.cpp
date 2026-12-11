@@ -176,6 +176,9 @@ void Simulation::parse_group(OutputGroup& g, const std::string& pre, bool main) 
     if (fmt != "native" && fmt != "openpmd" && fmt != "both")
         throw std::runtime_error(pre + "format must be native, openpmd or both");
     g.native = (fmt != "openpmd");
+    if (fmt != "native" && grid_->planar)
+        throw std::runtime_error(pre + "format = " + fmt + ": openPMD output is not written in planar geometry yet "
+                                 "(use the native format; tools/quarz_read.py reads it, the coordinate r is x)");
     g.field_files = cfg.get_bool(pre + "field_files", true);
 
     // fields: base names; "all" (default) or "none"

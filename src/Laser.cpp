@@ -103,8 +103,15 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
     ploss_ = View1D("laser.ploss", M);   // stays zero without ionizable species
     cpr_ = View1D("laser.cpr", M); cpi_ = View1D("laser.cpi", M);
     dpr_ = View1D("laser.dpr", M); dpi_ = View1D("laser.dpi", M);
+    if (grid.periodic()) sw_ = View2D("laser.sw", M, 8);
     solver.ln_coefficients(l_, la_, lb_, lc_);
 
+    const bool planar = grid.planar;
+    // nodes where a^ = 0: the wall at the high end (RZ, planar wall / symmetric box) and a planar wall at the low end
+    auto wall_node = [&](int j) {
+        if (grid.periodic()) return false;
+        return j == M - 1 || (planar && grid.xb == XBoundary::Wall && j == 0);
+    };
     // the pulse of the m = 0 code (laser.m_max = 0: directly the envelope; with modes the axisymmetric pulse of a
     // file or comb, placed into the mode m = 0 by init_modes; the Gaussian is resampled there with offset and angle)
     const View3D ainit = nl_ > 0 ? View3D("laser.ainit", KL, M, 2) : a_;
@@ -185,12 +192,13 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
         for (size_t q = 0; q < nl; ++q) {
             pi[q] = static_cast<int>(std::lround(pv[q]));
             if (pi[q] < 0 || std::abs(pv[q] - pi[q]) > 1e-12) throw std::runtime_error("laser.comb_p: radial indices must be integers >= 0");
-            const double om = k0_ + dw[q], K = chi0 + 4 * (2 * pi[q] + 1) / (w * w);
+            // eigenvalue of the mode: LG_p (RZ) 4 (2p + 1)/w^2, HG_n (planar, channel chi0 (1 + x^2/X^2), w^2 = 2 X) 2 (2n + 1)/w^2
+            const double om = k0_ + dw[q], K = chi0 + (planar ? 2.0 : 4.0) * (2 * pi[q] + 1) / (w * w);
             if (!(om * om > 2 * K)) throw std::runtime_error("laser.comb_a: line " + std::to_string(q) + " does not propagate (omega^2 < 2 K)");
             kap[q] = 0.5 * (om + std::sqrt(om * om - 2 * K)) - k0_;
             char b[200];
-            std::snprintf(b, sizeof(b), "line %zu: a = %g, omega = k0 %+.6f, LG_%d, phase %g: wavenumber k0 %+.8f (K = %.6f)", q,
-                          amp[q], dw[q], pi[q], phi[q], kap[q], K);
+            std::snprintf(b, sizeof(b), "line %zu: a = %g, omega = k0 %+.6f, %s_%d, phase %g: wavenumber k0 %+.8f (K = %.6f)", q,
+                          amp[q], dw[q], planar ? "HG" : "LG", pi[q], phi[q], kap[q], K);
             comb_info_.push_back(b);
         }
         char b[200];
@@ -202,6 +210,13 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
             for (int k = 1; k < p; ++k) { const double l2 = ((2 * k + 1 - x) * l1 - k * l0) / (k + 1); l0 = l1; l1 = l2; }
             return l1;
         };
+        // planar: HG_n(x) = H_n(sqrt(2) x / w) e^{-x^2/w^2} / sqrt(2^n n!): the same power per unit y as an HG_0 line of peak a_q
+        auto hermite = [](int n, double y) {   // physicists' H_n(y) / sqrt(2^n n!) (recurrence of the normalized functions)
+            double h0 = 1, h1 = std::sqrt(2.0) * y;
+            if (n == 0) return h0;
+            for (int k = 1; k < n; ++k) { const double h2 = std::sqrt(2.0 / (k + 1)) * y * h1 - std::sqrt(double(k) / (k + 1)) * h0; h0 = h1; h1 = h2; }
+            return h1;
+        };
         for (int kl = 0; kl < KL; ++kl) {
             const double xi = box.xi_min + (box.k0 + kl) * box.dxi, d = xi - xi0;
             const double f = std::exp(-std::pow(std::abs(d) / L, sg));
@@ -209,9 +224,10 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
                 const double r = grid.r[j], x = 2 * r * r / (w * w);
                 std::complex<double> v = 0;
                 for (size_t q = 0; q < nl; ++q)
-                    v += amp[q] * laguerre(pi[q], x) * std::exp(-0.5 * x) * std::polar(1.0, -kap[q] * d + phi[q]);
+                    v += amp[q] * (planar ? hermite(pi[q], std::sqrt(2.0) * r / w) : laguerre(pi[q], x)) * std::exp(-0.5 * x) *
+                         std::polar(1.0, -kap[q] * d + phi[q]);
                 v *= f;
-                if (j == M - 1) v = 0;   // a^ = 0 at the wall
+                if (wall_node(j)) v = 0;   // a^ = 0 at the wall
                 h(kl, j, 0) = v.real(); h(kl, j, 1) = v.imag();
                 peak = std::max(peak, std::abs(v));
                 if (box.k0 == 0 && kl == 0) head = std::max(head, std::abs(v));
@@ -242,9 +258,14 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
                 const double pre_re = 1 / den, pre_im = -s / den;
                 const double ex = std::exp(-r * r / (w0 * w0 * den)), ph = r * r * s / (w0 * w0 * den);
                 const double e_re = ex * std::cos(ph), e_im = ex * std::sin(ph);
-                const double amp = (j == M - 1) ? 0.0 : a0 * lon;   // a^ = 0 at the wall
+                const double amp = wall_node(j) ? 0.0 : a0 * lon;   // a^ = 0 at the wall
                 h(kl, j, 0) = amp * (pre_re * e_re - pre_im * e_im);
                 h(kl, j, 1) = amp * (pre_re * e_im + pre_im * e_re);
+                if (planar) {   // 1D transverse: the Gouy factor is (1 + i s)^(-1/2)
+                    const std::complex<double> v = amp * std::pow(std::complex<double>(1.0, s), -0.5) *
+                                                   std::complex<double>(e_re, e_im);
+                    h(kl, j, 0) = v.real(); h(kl, j, 1) = v.imag();
+                }
                 if (l_ > 0) {   // LG_0l: times N_l (sqrt(2) r / w0)^l / (1 + i s)^l  (Gouy phase (l + 1) atan s)
                     const std::complex<double> f = lnorm * std::pow(std::sqrt(2.0) * r / w0, l_) *
                                                    std::pow(std::complex<double>(1.0, s), -l_) *
@@ -257,6 +278,8 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
         peak = a0;
         head = a0 * std::exp(-(box.xi_min - xi0) * (box.xi_min - xi0) / (L0 * L0));
     }
+    if (grid.periodic())   // node N = node 0
+        for (int kl = 0; kl < KL; ++kl) { h(kl, M - 1, 0) = h(kl, 0, 0); h(kl, M - 1, 1) = h(kl, 0, 1); }
     Kokkos::deep_copy(ainit, h);
     if (nl_ > 0) {
         if ((file || comb) && (cfg.has("laser.x0") || cfg.has("laser.y0") || cfg.has("laser.angle_x") || cfg.has("laser.angle_y")))
@@ -275,7 +298,8 @@ std::string Laser::description() const {
     static const char* xsn[] = {"Crank-Nicolson in t, trapezoid in xi", "Crank-Nicolson in t, BDF2 in xi",
                                 "Crank-Nicolson in t, backward Euler in xi"};
     char m[64];
-    if (nl_ > 0) std::snprintf(m, sizeof(m), "envelope modes m = -%d .. %d", nl_, nl_);
+    if (grid_.planar) std::snprintf(m, sizeof(m), "planar envelope a^(x, xi)");
+    else if (nl_ > 0) std::snprintf(m, sizeof(m), "envelope modes m = -%d .. %d", nl_, nl_);
     else if (l_ > 0) std::snprintf(m, sizeof(m), "LG_0%d vortex, a^ e^{i %d theta}", l_, l_);
     else std::snprintf(m, sizeof(m), "m = 0 envelope");
     std::snprintf(b, sizeof(b), "Laser envelope: k0 = omega0/omega_p = %g, %s polarisation (%s, %s)",
@@ -372,7 +396,9 @@ void Laser::advance_slice(int kl, const MScalar& chis) {
     const Real dxi = box_.dxi, dt = dt_, k0 = k0_;
     const bool first = (kl == 0);
     const int scheme = xi_scheme_;
-    const bool axis0 = (l_ > 0);
+    const bool axis0 = (l_ > 0) || (grid_.planar && grid_.xb == XBoundary::Wall);   // a^ = 0 at a planar wall too
+    const bool per = grid_.periodic();
+    auto sw = sw_;
     Kokkos::parallel_for("laser.advance", Range(0, 1), KOKKOS_LAMBDA(int) {
         // trapezoid: carry = (X_{k-1}, G_{k-1});  bdf2 / euler: carry = (X_{k-1}, X_{k-2})
         auto Xp = [&](int j) -> Cx { return first ? Cx{g(2, j, 0), g(2, j, 1)} : Cx{carry(0, j, 0), carry(0, j, 1)}; };
@@ -395,6 +421,87 @@ void Laser::advance_slice(int kl, const MScalar& chis) {
             }
             return Cx{bj - chi(j), ci};
         };
+        if (per) {
+            // periodic planar box: rows 0..N-1 are cyclic (node N = node 0); Sherman-Morrison with two complex
+            // Thomas sweeps. sw(j, 0..7): diag, rhs, u, then the Thomas scratch
+            auto wrap = [&](int j) { return j < 0 ? j + N : (j >= N ? j - N : j); };
+            for (int j = 0; j < N; ++j) {
+                const Real aj = la(j), bj = lb(j), cj = lc(j);
+                const Cx hd = Hd(j, bj);
+                Cx Ha = cmul(hd, A(j));
+                Ha = cadd(Ha, cscale(aj, A(wrap(j - 1))));
+                Ha = cadd(Ha, cscale(cj, A(wrap(j + 1))));
+                const Cx hist = scheme == 0 ? cadd(cscale(c1 * s0, Xp(j)), cscale(s2, Gp(j)))
+                                            : cadd(cscale(c1 * s0, Xp(j)), cscale(c2 * s0, Gp(j)));
+                const Cx rhs = cadd(hist, cscale(Real(2), Ha));
+                const Cx diag = csub(alpha, hd);
+                sw(j, 0) = diag.re; sw(j, 1) = diag.im; sw(j, 2) = rhs.re; sw(j, 3) = rhs.im;
+            }
+            const Real low0 = -la(0), upN = -lc(N - 1);
+            const Cx gam = Cx{-sw(0, 0), -sw(0, 1)};
+            sw(0, 0) -= gam.re; sw(0, 1) -= gam.im;
+            {
+                const Cx corr = cdiv(Cx{low0 * upN, Real(0)}, gam);
+                sw(N - 1, 0) -= corr.re; sw(N - 1, 1) -= corr.im;
+            }
+            // two right-hand sides: rhs -> y (into an), u = (gam, 0, .., upN) -> z (into sw 4, 5)
+            for (int pass = 0; pass < 2; ++pass) {
+                Cx cprev{0, 0}, dprev{0, 0};
+                for (int j = 0; j < N; ++j) {
+                    const Real low = j > 0 ? -la(j) : Real(0), up = j < N - 1 ? -lc(j) : Real(0);
+                    const Cx d = pass == 0 ? Cx{sw(j, 2), sw(j, 3)} : (j == 0 ? gam : (j == N - 1 ? Cx{upN, Real(0)} : Cx{0, 0}));
+                    const Cx m = csub(Cx{sw(j, 0), sw(j, 1)}, cscale(low, cprev));
+                    const Cx cpj = cdiv(Cx{up, Real(0)}, m);
+                    const Cx dpj = cdiv(csub(d, cscale(low, dprev)), m);
+                    sw(j, 6) = cpj.re; sw(j, 7) = cpj.im; cpr(j) = dpj.re; cpi(j) = dpj.im;
+                    cprev = cpj; dprev = dpj;
+                }
+                Cx xn{0, 0};
+                for (int j = N - 1; j >= 0; --j) {
+                    const Cx x = csub(Cx{cpr(j), cpi(j)}, cmul(Cx{sw(j, 6), sw(j, 7)}, xn));
+                    if (pass == 0) { an(kl, j, 0) = x.re; an(kl, j, 1) = x.im; }
+                    else { sw(j, 4) = x.re; sw(j, 5) = x.im; }
+                    xn = x;
+                }
+            }
+            {
+                const Cx y0{an(kl, 0, 0), an(kl, 0, 1)}, yN{an(kl, N - 1, 0), an(kl, N - 1, 1)};
+                const Cx z0{sw(0, 4), sw(0, 5)}, zN{sw(N - 1, 4), sw(N - 1, 5)};
+                const Cx num = cadd(y0, cdiv(cscale(low0, yN), gam));
+                const Cx den = cadd(cadd(Cx{Real(1), Real(0)}, z0), cdiv(cscale(low0, zN), gam));
+                const Cx fact = cdiv(num, den);
+                for (int j = 0; j < N; ++j) {
+                    const Cx x = csub(Cx{an(kl, j, 0), an(kl, j, 1)}, cmul(fact, Cx{sw(j, 4), sw(j, 5)}));
+                    an(kl, j, 0) = x.re; an(kl, j, 1) = x.im;
+                }
+                an(kl, N, 0) = an(kl, 0, 0); an(kl, N, 1) = an(kl, 0, 1);
+            }
+            auto Y = [&](int j) -> Cx { return Cx{an(kl, j, 0) + Real(2) * a(kl, j, 0), an(kl, j, 1) + Real(2) * a(kl, j, 1)}; };
+            if (scheme != 0) {
+                for (int j = 0; j <= N; ++j) {
+                    const Cx xp = Xp(j);
+                    carry(1, j, 0) = xp.re; carry(1, j, 1) = xp.im;
+                    carry(0, j, 0) = an(kl, j, 0); carry(0, j, 1) = an(kl, j, 1);
+                }
+            } else {
+                for (int j = 0; j < N; ++j) {
+                    const Cx X{an(kl, j, 0), an(kl, j, 1)};
+                    Cx HY = cmul(Hd(j, lb(j)), Y(j));
+                    HY = cadd(HY, cscale(la(j), Y(wrap(j - 1))));
+                    HY = cadd(HY, cscale(lc(j), Y(wrap(j + 1))));
+                    const Cx G = cadd(cmul(Cx{Real(0), k0}, X), cscale(Real(0.25) * dt, HY));
+                    carry(0, j, 0) = X.re; carry(0, j, 1) = X.im;
+                    carry(1, j, 0) = G.re; carry(1, j, 1) = G.im;
+                }
+                for (int c = 0; c < 2; ++c) for (int l = 0; l < 2; ++l) carry(l, N, c) = carry(l, 0, c);
+            }
+            for (int j = 0; j <= N; ++j) {
+                an(kl, j, 0) += a(kl, j, 0);
+                an(kl, j, 1) += a(kl, j, 1);
+                pl(j) = Real(0);
+            }
+            return;
+        }
         Cx dprev{0, 0}, cprev{0, 0};
         for (int j = 0; j < N; ++j) {
             if (axis0 && j == 0) {   // vortex (l >= 1): a^ = 0 on the axis

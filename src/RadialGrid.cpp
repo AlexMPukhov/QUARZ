@@ -86,6 +86,18 @@ std::vector<Real> RadialGrid::read_file(const std::string& filename) {
 
 // ---------------------------------------------------------------------------
 RadialGrid::RadialGrid(const Config& cfg) {
+    const std::string geo = cfg.get_string("grid.geometry", "rz");
+    if (geo == "planar") planar = true;
+    else if (geo != "rz") throw std::runtime_error("grid.geometry must be rz or planar");
+    if (planar) {
+        const std::string xb_s = cfg.get_string("grid.x_boundary", "symmetric");
+        if (xb_s == "symmetric") xb = XBoundary::Symmetric;
+        else if (xb_s == "wall") xb = XBoundary::Wall;
+        else if (xb_s == "periodic") xb = XBoundary::Periodic;
+        else throw std::runtime_error("grid.x_boundary must be symmetric, wall or periodic");
+    } else if (cfg.has("grid.x_boundary")) {
+        throw std::runtime_error("grid.x_boundary: only with grid.geometry = planar");
+    }
     const std::string type = cfg.get_string("grid.type", "uniform");
     std::vector<Real> nodes;
     if (type == "uniform") {
@@ -98,14 +110,34 @@ RadialGrid::RadialGrid(const Config& cfg) {
     } else {
         throw std::runtime_error("grid: unknown grid.type '" + type + "' (uniform|regions|file)");
     }
+    // planar box over [-X, X] (wall, periodic): the generated half grid [0, X] mirrored (a node file may also give
+    // the whole box, starting at a negative x)
+    if (planar && xb != XBoundary::Symmetric && !(nodes.size() > 0 && nodes[0] < 0)) nodes = mirror(nodes);
+    if (planar && xb == XBoundary::Symmetric && !(nodes.size() > 0 && nodes[0] == 0))
+        throw std::runtime_error("grid: the symmetric planar box starts at x = 0");
     finalize(nodes);
 }
 
 RadialGrid::RadialGrid(const std::vector<Real>& nodes) { finalize(nodes); }
 
+std::vector<Real> RadialGrid::mirror(const std::vector<Real>& half) {
+    if (half.empty() || half[0] != 0) throw std::runtime_error("grid: the half grid must start at 0");
+    std::vector<Real> full;
+    for (size_t i = half.size() - 1; i >= 1; --i) full.push_back(-half[i]);
+    full.insert(full.end(), half.begin(), half.end());
+    return full;
+}
+
+std::string RadialGrid::geometry_name() const {
+    if (!planar) return "rz";
+    return xb == XBoundary::Symmetric ? "planar, symmetric (x >= 0, symmetry plane x = 0)"
+         : xb == XBoundary::Wall      ? "planar, conducting walls at both ends"
+                                      : "planar, periodic in x";
+}
+
 void RadialGrid::finalize(const std::vector<Real>& nodes) {
     if (nodes.size() < 3) throw std::runtime_error("grid: need at least 2 cells");
-    if (std::abs(nodes[0]) > 0) throw std::runtime_error("grid: first node must be r=0");
+    if (!planar && std::abs(nodes[0]) > 0) throw std::runtime_error("grid: first node must be r=0");
     for (size_t j = 1; j < nodes.size(); ++j)
         if (!(nodes[j] > nodes[j - 1])) throw std::runtime_error("grid: nodes must be strictly increasing");
 
@@ -127,10 +159,21 @@ void RadialGrid::finalize(const std::vector<Real>& nodes) {
         if (j < N)  v += r[j] * h[j] / 2 + h[j] * h[j] / 6;
         V[j] = 2 * PI * v;
     }
+    if (planar) {   // V_j = Int W_j dx per unit length in y; periodic: nodes 0 and N are one node
+        for (int j = 0; j <= N; ++j) V[j] = 0.5 * ((j > 0 ? h[j - 1] : 0.0) + (j < N ? h[j] : 0.0));
+        if (periodic()) V[0] = V[N] = 0.5 * (h[0] + h[N - 1]);
+    }
 
+    axis = 0;
+    for (int j = 1; j <= N; ++j)
+        if (std::abs(r[j]) < std::abs(r[axis])) axis = j;
+    if (axis == N) axis = N - 1;
     // device copies
     d.N = N;
     d.R = R;
+    d.R0 = r[0];
+    d.planar = planar;
+    d.periodic = periodic();
     d.r = View1D("grid.r", N + 1);
     d.h = View1D("grid.h", N);
     d.inv_h = View1D("grid.inv_h", N);
@@ -156,7 +199,8 @@ Real RadialGrid::max_ratio() const {
 }
 
 void RadialGrid::print_summary(std::ostream& os) const {
-    os << "Radial grid: N = " << N << " cells, R = " << R << ", h_min = " << hmin() << " (at axis h_0 = "
+    if (planar) os << "Planar geometry (x, xi): " << geometry_name() << ", x in [" << r[0] << ", " << R << "]\n";
+    os << (planar ? "Transverse grid: N = " : "Radial grid: N = ") << N << " cells, R = " << R << ", h_min = " << hmin() << " (at axis h_0 = "
        << h[0] << "), h_max = " << hmax() << ", max neighbour ratio = " << max_ratio() << "\n";
     if (max_ratio() > 1.25)
         os << "  WARNING: neighbouring cells differ by more than 25%; accuracy degrades to first order "

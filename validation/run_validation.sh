@@ -2,7 +2,7 @@
 # Validation suite of QUARZ (results quoted in README §7).
 #
 # usage: cd validation && ./run_validation.sh [options] [sections]
-#   sections   numbers 1..35 (default: all)
+#   sections   numbers 1..37 (default: all)
 #   -q         quick mode: reduced sizes, ~2-3 min on 2 cores (regression test after code changes)
 #   -j N       run N sections in parallel (OpenMP threads are split between them)
 #   -c         compare with the stored reference (reference_full.txt / reference_quick.txt):
@@ -15,7 +15,7 @@ cd "$(dirname "$0")"
 QS=../build/quarz; QUICK=0; JOBS=1; CMP=0; UPD=0
 while getopts "qj:cx:u" o; do case $o in q) QUICK=1;; j) JOBS=$OPTARG;; c) CMP=1;; x) QS=$OPTARG;; u) UPD=1;; *) exit 2;; esac; done
 shift $((OPTIND-1))
-SECTIONS=${*:-$(seq 1 36)}
+SECTIONS=${*:-$(seq 1 37)}
 export OMP_PROC_BIND=${OMP_PROC_BIND:-false}
 NCORES=$(nproc); export OMP_NUM_THREADS=${OMP_NUM_THREADS:-$(( NCORES / JOBS > 0 ? NCORES / JOBS : 1 ))}
 MPIRUN=""; if command -v mpirun > /dev/null 2>&1; then MPIRUN="mpirun --oversubscribe -np"; [ "$(id -u)" = "0" ] && MPIRUN="mpirun --allow-run-as-root --oversubscribe -np"; fi
@@ -1095,6 +1095,51 @@ print('  beam displacement %.5e vs %.5e (rel. diff %.1e); gamma %.1e, sigma_x %.
     echo " linear wake of the pulse at (x0, y0) = (1, 0.5) (laser.m_max = 4, grid.m_max = 8) vs the local linear theory:"
     python3 laser_modes_check.py linear out_lm_lin 0.05 3 1.4142135623730951 -4 1 0.5
     rm -rf out_lm_*
+}
+
+sec37() {
+    echo "== 37. planar geometry (x, xi): slab wakes, HG modes, a periodic lattice =="
+    local L="linear.in grid.geometry=planar driver.analytic=1 driver.n0=0.0001 output.fields=all"
+    echo " linear wake of a weak Gaussian sheet beam (n_b = 1e-4) vs the Green's function of (d^2/dx^2 - 1) psi = dn:"
+    $QS $L grid.x_boundary=symmetric output.dir=out_pl_sym > /dev/null
+    echo "  symmetric box [0, 8]:"; NB=0.0001 python3 planar_check.py beam out_pl_sym wall 8
+    $QS $L grid.x_boundary=symmetric grid.type=regions "grid.regions=0.5:0.004 2:0.01 8:0.05" output.dir=out_pl_str > /dev/null
+    echo "  symmetric box, stretched grid 0.004 -> 0.05:"; NB=0.0001 python3 planar_check.py beam out_pl_str wall 8
+    $QS $L grid.x_boundary=wall output.dir=out_pl_wall > /dev/null
+    echo "  walls at x = -8, 8:"; NB=0.0001 python3 planar_check.py beam out_pl_wall wall 8
+    $QS $L grid.x_boundary=periodic output.dir=out_pl_per > /dev/null
+    echo "  periodic, period 16 (the k_x = 0 part from <E_z>):"; NB=0.0001 python3 planar_check.py beam out_pl_per periodic 8
+    $QS $L grid.x_boundary=wall driver.x0=1 "beams=driver pos" pos.analytic=1 pos.n0=0.0001 pos.x0=-1 pos.charge=1 \
+        pos.sigma_r=0.5 pos.sigma_xi=1 pos.xi0=-4 pos.gamma=20000 output.dir=out_pl_odd > /dev/null
+    echo "  odd driver (electron sheet at x = 1, positron sheet at x = -1), walls:"; NB=0.0001 python3 planar_check.py beam out_pl_odd wall 8 1 1
+    $QS planar_laser.in grid.dr=$(q 0.01 0.02) output.dir=out_pl_las > /dev/null
+    echo " linear wake of a laser sheet, comb HG_0 (omega0) + HG_1 (omega0 - omega_p), odd beat, a = 0.01, vs (d^2/dxi^2 + 1) psi = <a^2>/2 at every x:"
+    python3 planar_check.py laser out_pl_las 0 1 -1 2
+    $QS laser_linear.in grid.geometry=planar grid.x_boundary=periodic grid.rmax=1 grid.dr=0.1 laser.w0=1e6 laser.a0=1.5 output.dir=out_pl_1d > /dev/null
+    echo " periodic box, uniform laser (1D limit) vs the nonlinear 1D wake equation:"; python3 planar_check.py onedim out_pl_1d 1.5 1.414
+    $QS planar_hg.in output.dir=out_pl_hg > out_pl_hg.log
+    echo " comb lines in HG_0, HG_1, HG_2 (matched slab):"; python3 planar_check.py hginit out_pl_hg
+    local W="laser.comb_a=1e-4 1e-4" D="laser.comb_dw=-1 1" P="laser.comb_p=0 2" T="time.steps=$(q 40 20) output.every=$(q 4 2)"
+    echo " two weak lines HG_0 (omega0 - omega_p), HG_2 (omega0 + omega_p): phase rates and beat slip vs the discrete dispersion relation:"
+    for s in trapezoid bdf2; do
+        $QS planar_hg.in laser.xi_scheme=$s "$W" "$D" "$P" $T output.dir=out_pl_slab_$s > out_pl_slab_$s.log
+        python3 planar_check.py drift out_pl_slab_$s 13.23 4 9.2 0.15707963267948966 $s -1 0 1 2
+        $QS planar_hg.in laser.xi_scheme=$s "$W" "$D" "$P" $T grid.x_boundary=periodic grid.rmax=20 my_constants.M=1 my_constants.Lam=40 \
+            "plasma.density(x,y,z)=1 + M*sin(pi*x/Lam)^2" laser.w0=5.046 output.dir=out_pl_lat_$s > out_pl_lat_$s.log
+        python3 planar_check.py drift out_pl_lat_$s 13.23 5.046 9.2 0.15707963267948966 $s -1 0 1 2 lattice 1 40
+    done
+    echo " (lattice: periodic box of one period, n = 1 + sin^2(pi x/40); eigenvalues of -u'' + n u from a fine finite-difference solve)"
+    local M="laser_linear.in grid.geometry=planar grid.x_boundary=periodic grid.rmax=6 grid.dr=0.05 laser.a0=1 laser.w0=2 time.dt=5 time.steps=$(q 3 2) beams.xi_shape=ngp"
+    if [ -n "$MPIRUN" ]; then
+        OMP_NUM_THREADS=1 $QS $M output.dir=out_pl_mp1 > /dev/null
+        $MPIRUN 3 -x OMP_NUM_THREADS=1 $QS $M output.dir=out_pl_mp3 > /dev/null 2>&1
+        echo " periodic box with a laser (a0 = 1), 3 MPI ranks vs serial:"; python3 cmp_runs.py out_pl_mp1 out_pl_mp3 0 --exact axis,fields,beamlog 2>/dev/null
+    fi
+    local C="$M beams=w w.n0=0.01 w.sigma_r=0.3 w.sigma_xi=0.3 w.xi0=-10 w.gamma=20 w.nparticles=20000 w.emit_n=0.1 time.steps=4 checkpoint.every=2 checkpoint.keep=0"
+    OMP_NUM_THREADS=1 $QS $C output.dir=out_pl_rsA > /dev/null
+    OMP_NUM_THREADS=1 $QS $C output.dir=out_pl_rsB restart.from=out_pl_rsA/checkpoints/chk_000002 > /dev/null
+    echo " restart (periodic box, laser, particle witness), serial:"; python3 restart_check.py out_pl_rsA out_pl_rsB 0 || true
+    rm -rf out_pl_* out_pl_*.log
 }
 
 MODE=$(q full quick); TMP=$(mktemp -d); T0=$(date +%s)

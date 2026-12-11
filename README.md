@@ -793,6 +793,35 @@ an initially empty species). Three channels:
 - Particles born in a slice, and ions whose charge changed, restart their Adams–Bashforth
   history.
 
+**Planar geometry** (`grid.geometry = planar`). Instead of (r, ξ) the code solves the slab problem (x, ξ),
+uniform in y: plasma and beam macro-particles are sheets (charge per unit length in y), and every transverse operator
+is ∂²/∂x² on the same hat-function finite elements (weight 1 instead of r, no ℓ²/r² terms; node "volume"
+V_j = ∫W_j dx per unit y; non-uniform x grids as for r). The field equations are those of m = 0 with
+r → x: ∂²ψ/∂x² = −(ρ − J_z), the same for E_z with ∂_ξ(ρ − J_z), (∂²/∂x² − χ)B_y = ∂_xJ_z + S_x,
+(∂²/∂x² − χ)B_x = −S_y, ∂²B_z/∂x² = −∂_xJ_y, W_x = E_x − B_y = −∂_xψ; the envelope equation has
+∇⊥² → ∂²/∂x². The output keeps the RZ names: `r` is x, `er` / `eth` / `br` / `bth` are E_x / E_y / B_x / B_y.
+Transverse boundaries (`grid.x_boundary`):
+- `symmetric` (default): x ∈ [0, X], symmetry plane x = 0 (particles are mirrored there; ψ, E_z, B_x, â have zero
+  slope, E_x, B_y, B_z vanish), conducting wall at X (as the RZ wall). Only even configurations: a plasma density
+  cannot be odd, so drivers that are odd in x (e.g. the beat of HG_n and HG_{n+1}) need a full box.
+- `wall`: x ∈ [−X, X] with conducting walls at both ends (the grid generated for [0, X] is mirrored).
+- `periodic`: x ∈ [−X, X), period 2X (a lattice: the box is one period). Node N is the image of node 0; the
+  tridiagonal systems become cyclic (Sherman–Morrison). Without χ the problems for ψ and E_z are singular: the
+  transverse equations fix them only up to their mean over x. The mean of E_z follows from Ampère's law averaged over
+  the period, ∂_ξ⟨E_z⟩ = −⟨J_z⟩ (internal ξ; ⟨(∇×B)_z⟩ = ⟨∂_xB_y⟩ = 0), integrated along the sweep with the
+  trapezoid rule (and handed to the next MPI rank); ⟨ψ⟩ = ∫⟨E_z⟩dξ. This is the 1D (k_x = 0) part of the wake, which
+  a box with walls gets from its boundary layer instead.
+
+Not available in planar geometry (error at start): `grid.m_max` ≥ 1, `laser.m_max` ≥ 1, `laser.l`, `laser.file`, plasma declustering,
+openPMD field output (native output only), two-stage runs (`boundary.read/write`) with a periodic box.
+Comb lines (`laser.comb_a`) are Hermite–Gaussian modes in planar geometry: `laser.comb_p` = n of
+HG_n(x) = H_n(√2x/w)e^{−x²/w²}/(2ⁿn!)^{1/2} (normalized so that a_q is the peak of an HG₀ line of the same power per
+unit y), with the eigenvalue K = χ₀ + 2(2n + 1)/w² of the matched slab χ = χ₀(1 + x²/X²), X = w²/2. The Gaussian pulse
+(`laser.a0`, `w0`) is the 1D-transverse Gaussian beam â = a₀(1 + is)^{−1/2}exp(−x²/(w₀²(1 + is))).
+Beams: Gaussian sheets (`<beam>.sigma_r` is σ_x, `<beam>.n0` the peak density; offsets `x0`, `x_slope`, `xp0` only in
+`wall` / `periodic` boxes; `nsym`, `mirror_y` not used; p_y = 0), parsed beams (`<beam>.density(x, y, xi)` at y = 0),
+files (weights per unit length in y).
+
 ## 2. Numerics on the non-uniform grid
 
 - **Nodes** 0 = r₀ < r₁ < … < r_N = R. All quantities live on the nodes.
@@ -1135,6 +1164,8 @@ bunch driver {
 | `grid.regions` | — | `r_end:h` pairs, e.g. `0.05:0.0005 2.5:0.01 8:0.05`. Spacing h is used for r < r_end. Transitions are geometric. A coarse→fine transition starts early enough to reach the fine spacing at the boundary. In boxes longer than about 300 c/ω_p keep the cells inside the plasma at 0.02–0.03 or below and coarsen only outside it: the field noise of clustering plasma macro-particles grows with the cell size. QUARZ prints a note at the first step when a box longer than 300 has plasma in cells above 0.03. |
 | `grid.max_ratio` | 1.05 | maximum ratio of neighbouring cells |
 | `grid.file` | — | text file with one node radius per line (first 0, last R) |
+| `grid.geometry` | `rz` | `rz` \| `planar`: slab geometry (x, ξ), uniform in y (section 1, "Planar geometry") |
+| `grid.x_boundary` | `symmetric` | planar only: `symmetric` (x ∈ [0, X], symmetry plane x = 0) \| `wall` (x ∈ [−X, X], conducting walls) \| `periodic` (period 2X). `grid.rmax` is X; `wall` / `periodic` mirror the grid generated for [0, X]; a `grid.file` may give the whole box (first node < 0) |
 
 The generated grid is written to `out/grid.txt` (j, r_j, h_j, V_j).
 
@@ -1257,7 +1288,7 @@ Errors name the position, e.g. `parser: unknown symbol 'q' … at position 2 in 
 | `laser.comb_a` | — | comb of lines (instead of `laser.a0`, `L0`, `focus`, `file`): amplitude a_q of each line on the axis (list) |
 | `laser.comb_dw` | — | frequency offsets ω_q − ω₀ in units of ω_p (list; or `laser.comb_lambda_um`) |
 | `laser.comb_lambda_um` | — | wavelengths of the lines in µm (list; needs `units.n0_cm3`) |
-| `laser.comb_p` | 0 … | radial index p of the LG_p mode of each line (list) |
+| `laser.comb_p` | 0 … | radial index p of the LG_p mode of each line (list); planar geometry: n of HG_n(x) |
 | `laser.comb_phase` | 0 … | phase φ_q of each line (rad, list) |
 | `laser.comb_chi0` | 1 | χ on the axis for the line wavenumbers (K = χ₀ + 4(2p + 1)/w²) |
 | `laser.fwhm` | — | comb: intensity FWHM of the envelope (1/k_p) |
@@ -1674,7 +1705,7 @@ All results can be reproduced with `validation/run_validation.sh`:
 
 ```bash
 cd validation
-./run_validation.sh -j 4 -c          # full suite (sections 1-32), compared with reference_full.txt
+./run_validation.sh -j 4 -c          # full suite (sections 1-37), compared with reference_full.txt
 ./run_validation.sh -q -j 4 -c       # quick regression test after code changes (~2 min on 2 cores)
 ./run_validation.sh -c 9 10          # selected sections only
 ```
@@ -2008,6 +2039,23 @@ the PDG, γτ_π = 232.2 ω_p⁻¹; muon lifetime shortened to 400 ω_p⁻¹ in 
 | `decay_products = off` (pion and muon decks) | the same parents decay at the same steps (pions left 27 519, muons left 73 267 as with products); no daughter beams, no `decays.txt` |
 | restart; 2 and 3 MPI ranks vs serial (pions, muons and electrons cross the rank boundary); 2 ranks with steps along z | restart bit-identical; particles and axis files bit-identical (the same parents decay into the same daughters), fields round-off |
 | the decks on an RTX 5090 (CUDA 13) | muon deck: the same numbers as on the CPU in all three variants (126 733 decays; 1251 and 10 698 removed). Pion deck: the same muons (72 473 and 73 570, the same energy limits and angles); the later decays of these muons hit other macro-particles than on the CPU (6213 and 6379 instead of 6232 and 6370; expected 6142.7 and 6357.6; on the GPU too every decayed muon gives its electron: 6213 = 6157 + 56, 6379 = 6310 + 54 + 15), since the hash uses the bits of the muon state, which the boost rounds differently on the GPU; populations and charge balance pass the same checks |
+
+**Planar geometry** (section 37; `planar_check.py`, references coded independently in Python: Green's functions
+of ∂²/∂x² − 1 for walls (sinh; cosh for B_y, whose wall condition is ∂_xB_y = J_z) and for a periodic box (cosh), the local
+linear laser wake, a scipy ODE for the 1D wake, finite-difference eigenvalues of the lattice):
+
+| test | result |
+|---|---|
+| Linear wake of a Gaussian sheet beam (σ_x = 0.5, σ_ξ = 1, n_b = 10⁻⁴, analytic driver), Δx = Δξ = 0.01: symmetric box [0, 8], walls at ±8, periodic with period 16 | E_z 2.5·10⁻⁴, ψ 2.6·10⁻⁴, E_x − B_y 6.5·10⁻⁴, B_y 7.7·10⁻⁵ (all three boxes; the k_x = 0 part of the periodic wake comes from ⟨E_z⟩); B_y against (∂²_x − 1)B_y = ∂_xρ_b of linear theory; at n_b = 10⁻³ the errors are 10× larger (nonlinearity) |
+| Same, stretched grid 0.004 → 0.05 | E_z 3.2·10⁻⁴, ψ 4.0·10⁻⁴, E_x − B_y 1.8·10⁻⁴, B_y 8.9·10⁻⁵ |
+| Odd driver: electron sheet at x = 1, positron sheet at x = −1 (walls) | E_z 3.3·10⁻⁴, ψ 3.3·10⁻⁴, B_y 5.5·10⁻⁵; E_z on the mid-plane 1.1·10⁻⁴ of its maximum (the nonlinear asymmetry of electron and positron drivers) |
+| Laser sheet: comb HG₀ (ω₀) + HG₁ (ω₀ − ω_p), a = 0.01, w = 2: the odd beat drives antiphase lobes; (∂²_ξ + 1)ψ = ⟨a²⟩/2 at every x | E_z at x = 0, ±1, 2 within 1.1·10⁻⁴ … 4.9·10⁻⁴ (Δx = 0.01; 1.5·10⁻³ at Δx = 0.02: transverse discretization, O(Δx²)) |
+| Periodic box, uniform laser a₀ = 1.5 (1D limit) vs ψ'' = [(1 + ⟨a²⟩)/(1 + ψ)² − 1]/2 | mean E_z 6.9·10⁻⁵ (max E_z 0.571); E_z uniform in x to 3·10⁻¹² |
+| Comb lines in HG₀, HG₁, HG₂ (matched slab) | envelope vs the analytic sum 1.5·10⁻¹⁴; power of each line = that of an HG₀ line of amplitude a_q to 10⁻⁶ |
+| Two weak lines HG₀ (ω₀ − ω_p), HG₂ (ω₀ + ω_p) in the slab n = 1 + x²/64 (w = 4, Δx = 0.1): phase rates and beat slip vs the discrete dispersion relation with K = 1 + 2(2n + 1)/w² | slip −1.054·10⁻² vs −1.055·10⁻² ω_p, difference 4·10⁻⁶ (trapezoid and BDF2; 1·10⁻⁶ at Δx = 0.05: the transverse eigenvalue error) |
+| The same two lines in a periodic box of one lattice period, n = 1 + sin²(πx/40), mode projections on the lattice eigenmodes (lines separated by their ξ wavenumbers) | slip −3.968·10⁻³ vs −3.970·10⁻³ ω_p (trapezoid), −3.927·10⁻³ vs −3.929·10⁻³ (BDF2): difference 1.6·10⁻⁶ |
+| Periodic box with a laser (a₀ = 1), 3 MPI ranks vs serial; restart (laser + particle witness) | bit-identical |
+| RZ path: quick suite with the planar code vs main | identical output (sections 12 and 26 differ from their stored references on main already) |
 
 **MPI vs serial** (`validation/cmp_runs.py` compares every output file; serial runs with
 `beams.xi_shape = ngp`, one OpenMP thread per rank, 2 cores; P = 3, 4 oversubscribed):

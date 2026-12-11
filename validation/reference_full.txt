@@ -594,3 +594,31 @@ QUARZ M = 1 (dt = 5):  t   max|x_c| QUARZ / linear 3D   L2 rel. diff x_c(xi)   m
   beam displacement 2.26826e-02 vs 2.26823e-02 (rel. diff 1.0e-05); gamma 5.0e-10, sigma_x 7.1e-05, sigma_y 1.6e-05
  linear wake of the pulse at (x0, y0) = (1, 0.5) (laser.m_max = 4, grid.m_max = 8) vs the local linear theory:
   psi vs the local linear theory, max error / psi_max(axis of the pulse): theta = 0.0 pi: 1.7e-03;  theta = 0.5 pi: 1.2e-03;  theta = 1.0 pi: 8.6e-04;  theta = 1.5 pi: 8.6e-04
+== 37. planar geometry (x, xi): slab wakes, HG modes, a periodic lattice ==
+ linear wake of a weak Gaussian sheet beam (n_b = 1e-4) vs the Green's function of (d^2/dx^2 - 1) psi = dn:
+  symmetric box [0, 8]:
+  max|Ez| 6.6705e-05: rel. error Ez(x=+0.00) 2.54e-04, psi (all x) 2.64e-04, Ex-By(x=+0.50) 6.45e-04, By (all x) 7.69e-05
+  symmetric box, stretched grid 0.004 -> 0.05:
+  max|Ez| 6.6705e-05: rel. error Ez(x=+0.00) 3.19e-04, psi (all x) 4.04e-04, Ex-By(x=+0.50) 1.77e-04, By (all x) 8.93e-05
+  walls at x = -8, 8:
+  max|Ez| 6.6705e-05: rel. error Ez(x=+0.00) 2.54e-04, psi (all x) 2.64e-04, Ex-By(x=+0.50) 6.45e-04, By (all x) 7.69e-05
+  periodic, period 16 (the k_x = 0 part from <E_z>):
+  max|Ez| 6.6705e-05: rel. error Ez(x=+0.00) 2.53e-04, psi (all x) 2.63e-04, Ex-By(x=+0.50) 6.45e-04, By (all x) 7.69e-05
+  odd driver (electron sheet at x = 1, positron sheet at x = -1), walls:
+  max|Ez| 5.3162e-05: rel. error Ez(x=+1.00) 3.34e-04, psi (all x) 3.32e-04, Ex-By(x=+1.50) 8.66e-04, By (all x) 5.45e-05; |Ez(x=0)| / max|Ez| = 1.1e-04
+ linear wake of a laser sheet, comb HG_0 (omega0) + HG_1 (omega0 - omega_p), odd beat, a = 0.01, vs (d^2/dxi^2 + 1) psi = <a^2>/2 at every x:
+  max|Ez| 1.0415e-04; |Ez - ref| / max|Ez|: x=+0.00: 1.13e-04, x=+1.00: 4.86e-04, x=-1.00: 3.60e-04, x=+2.00: 7.10e-05
+ periodic box, uniform laser (1D limit) vs the nonlinear 1D wake equation:
+  a0 = 1.5: max|Ez| 0.5712 (1D ODE), rel. error of the mean Ez 6.87e-05, spread of Ez over x 3.0e-12
+ comb lines in HG_0, HG_1, HG_2 (matched slab):
+  HG comb: envelope vs analytic sum: max error 1.5e-14; line powers / a_q^2 HG_0 power: 1.000000 1.000000 1.000000
+ two weak lines HG_0 (omega0 - omega_p), HG_2 (omega0 + omega_p): phase rates and beat slip vs the discrete dispersion relation:
+  slab trapezoid: phase rates -0.045501 -0.056043  (theory -0.045500 -0.056046); beat slip -1.054e-02 vs -1.055e-02 per 1/omega_p (difference 4.0e-06)
+  lattice trapezoid: phase rates -0.043604 -0.047573  (theory -0.043604 -0.047574); beat slip -3.968e-03 vs -3.970e-03 per 1/omega_p (difference 1.4e-06)
+  slab bdf2: phase rates -0.045527 -0.056024  (theory -0.045526 -0.056027); beat slip -1.050e-02 vs -1.050e-02 per 1/omega_p (difference 4.1e-06)
+  lattice bdf2: phase rates -0.043628 -0.047556  (theory -0.043628 -0.047557); beat slip -3.927e-03 vs -3.929e-03 per 1/omega_p (difference 1.5e-06)
+ (lattice: periodic box of one period, n = 1 + sin^2(pi x/40); eigenvalues of -u'' + n u from a fine finite-difference solve)
+ periodic box with a laser (a0 = 1), 3 MPI ranks vs serial:
+  bit-identical (axis beamlog fields): OK;  within 0 (-): OK
+ restart (periodic box, laser, particle witness), serial:
+  8 output files of the restarted run vs the uninterrupted run: max rel. difference 0.00e+00  OK

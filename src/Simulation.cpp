@@ -72,6 +72,16 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
     else if (tm == "partition") method = TridiagMethod::Partition;
     else if (tm != "auto") throw std::runtime_error("solver.tridiag must be auto|thomas|pcr|partition");
     solver_ = std::make_unique<FieldSolver>(*grid_, method, nm_ + 1);
+    planar_ = grid_->planar;
+    periodic_ = grid_->periodic();
+    if (planar_) {   // planar (x, xi): what the geometry does not have, or is not implemented for it
+        if (m1_) throw std::runtime_error("grid.geometry = planar: grid.m_max must be 0 (no azimuthal modes in planar geometry)");
+        if (cfg.get_int("laser.l", 0) != 0) throw std::runtime_error("laser.l (vortex): RZ only");
+        if (cfg.get_int("laser.m_max", 0) != 0) throw std::runtime_error("laser.m_max: RZ only (planar geometry has no azimuthal modes)");
+        if (cfg.has("laser.file")) throw std::runtime_error("laser.file (LASY input): RZ only so far");
+        if (periodic_ && (cfg.has("boundary.read") || cfg.has("boundary.write")))
+            throw std::runtime_error("boundary.read / boundary.write (two-stage runs): not with a periodic planar box");
+    }
     // radial smoothing of the plasma sources (regularizes the axis caustic at the bubble back)
     smooth_a_ = cfg.get_double("plasma.smooth_length", 0.0);
     if (smooth_a_ < 0) throw std::runtime_error("plasma.smooth_length must be >= 0");
@@ -513,6 +523,14 @@ void Simulation::combine_sources(int kl, Real ds) {
                 s.rho.c(sr, j) += bgr.c(sr, j) + bv(b_rho(m, ri));
             }
     });
+    if (periodic_) {   // periodic box: node N is the image of node 0 (particles deposit into node 0 only)
+        const int N = grid_->N;
+        Kokkos::parallel_for("periodic_image", Range(0, 1), KOKKOS_LAMBDA(int) {
+            const MScalar* sc[7] = {&s.rhot, &s.drho, &s.jz, &s.chi, &s.rho, &s.ne, &s.ni};
+            for (int c = 0; c < 7; ++c) sc[c]->a0(N) = sc[c]->a0(0);
+            s.jp.r1(N) = s.jp.r1(0); s.jp.i1(N) = s.jp.i1(0);
+        });
+    }
 }
 
 void Simulation::set_guard(const double* p) {
@@ -567,12 +585,14 @@ void Simulation::compute_bz() {
     const int M = grid_->N + 1;
     SliceFields f = fld_;
     SliceSources s = src_;
-    solver_->gradient_odd(s.jp.i1, f.t1);
+    // planar: J_y is even at the symmetry plane (its derivative odd); no 1/r term (over_r gives 0)
+    if (planar_) solver_->gradient(s.jp.i1, f.t1);
+    else solver_->gradient_odd(s.jp.i1, f.t1);
     solver_->over_r(s.jp.i1, f.t2);
     Kokkos::parallel_for("bz_rhs0", Range(0, M), KOKKOS_LAMBDA(int j) {
         f.t3(j) = -(f.t1(j) + f.t2(j));                         // -curl_z, mode 0
     });
-    solver_->solve(OpKind::L0, f.t3, f.bz.a0);
+    solver_->solve(planar_ ? OpKind::L1D : OpKind::L0, f.t3, f.bz.a0);   // planar: B_z odd at the symmetry plane
     // scratch: the rows of gz_ (recomputed in solve_bplus)
     const View1D g0 = detail::row_alias(gz_.c, 0), g1 = detail::row_alias(gz_.c, 1), g2 = detail::row_alias(gz_.c, 2),
                  g3 = detail::row_alias(gz_.c, 3), g4 = detail::row_alias(gz_.c, 4), g5 = detail::row_alias(gz_.c, 5);
@@ -666,7 +686,7 @@ void Simulation::solve_bplus(int /*k*/) {
                 rb.c(ki, j) = i;
             }
         });
-        solver_->solve(OpKind::L1D, rb.r1, f.bp.r1, s.chi.a0);                 // B_r0
+        solver_->solve(planar_ ? OpKind::L0 : OpKind::L1D, rb.r1, f.bp.r1, s.chi.a0);   // B_r0 (planar: B_x, even)
         solver_->solve(OpKind::L1F, rb.i1, f.bp.i1, s.chi.a0, s.jz.a0);       // B_theta0, flux wall
         for (int k = 1 - nm; k <= 1 + nm; ++k) {
             if (k == 1) continue;
@@ -726,6 +746,13 @@ void Simulation::step_fields(const std::vector<double>& msg, size_t& off) {
     // ---- beams -> (local xi, r) arrays
     Kokkos::deep_copy(bsrc, 0.0);
     for (const auto& b : beams_) b->deposit(bsrc);
+    if (periodic_) {   // node N = node 0 (output of the beam density)
+        auto b = bsrc;
+        const int N = grid_->N, nc = static_cast<int>(bsrc.extent(2));
+        Kokkos::parallel_for("periodic_bsrc", Range(0, box_.nloc), KOKKOS_LAMBDA(int k) {
+            for (int c = 0; c < nc; ++c) b(k, N, c) = b(k, 0, c);
+        });
+    }
     if (imp_.extent(0) > 0) {
         Kokkos::deep_copy(imp_, 0.0);
         for (const auto& b : beams_) b->deposit_impact(imp_);
@@ -792,6 +819,7 @@ void Simulation::step_fields(const std::vector<double>& msg, size_t& off) {
         }
         Kokkos::deep_copy(bguard, 0.0);
     } else if (comm_.rank() == 0) {
+        ezm_ = jzm_ = psim_ = h_pend_ = 0;   // periodic box: means of E_z, J_z, psi at the head of the box
         // B+ initial guess for the Picard iteration: zero at the head; no beam upstream of the box
         Kokkos::deep_copy(fld_.bp.c, 0.0);
         Kokkos::deep_copy(bguard, 0.0);
@@ -811,6 +839,7 @@ void Simulation::step_fields(const std::vector<double>& msg, size_t& off) {
             laser_->set_guard(msg.data() + off);
             off += laser_->guard_size();
         }
+        if (periodic_) { ezm_ = msg[off]; jzm_ = msg[off + 1]; psim_ = msg[off + 2]; h_pend_ = msg[off + 3]; off += 4; }
     }
 
     const Real dxi = box_.dxi;
@@ -860,6 +889,7 @@ void Simulation::step_fields(const std::vector<double>& msg, size_t& off) {
                 }
                 for (auto& sp : species_)
                     if (sp->mobile()) { sp->push(fld_, h); sp->decluster(h); }
+                h_pend_ = h;   // distance to the next field solve (periodic box: <E_z> integration)
                 for (int s : ei_proj_) species_[s]->eloss(ntg_, eit_, h, ei_discrete_, k, step_, ss);
             }
             nsub_step_ += nsub - 1;
@@ -886,6 +916,20 @@ void Simulation::step_fields(const std::vector<double>& msg, size_t& off) {
 void Simulation::solve_slice_fields() {
     solver_->solve(OpKind::L0, src_.rhot.a0, fld_.psi.a0, View1D(), View1D(), -1.0);
     solver_->solve(OpKind::L0, src_.drho.a0, fld_.ez.a0, View1D(), View1D(), -1.0);
+    if (periodic_) {
+        // periodic planar box: the transverse equations fix psi and E_z only up to their means over x. The mean of
+        // E_z follows from Ampere's law averaged over the period ((curl B)_z = dB_y/dx has zero mean):
+        // d<E_z>/dxi = -<J_z> (internal xi = t - z), integrated with the trapezoid rule over the step h_pend_ since
+        // the last solve; <psi> = int <E_z> dxi (E_z = dpsi/dxi). Without this the 1D (k_x = 0) wake would be lost.
+        const Real jm = solver_->mean(src_.jz.a0);
+        const Real h = h_pend_;
+        const Real ez = ezm_ - h * Real(0.5) * (jzm_ + jm);
+        psim_ += h * Real(0.5) * (ezm_ + ez);
+        ezm_ = ez; jzm_ = jm; h_pend_ = 0;
+        auto pe = fld_.ez.a0, pp = fld_.psi.a0;
+        const Real em = ezm_, pm = psim_;
+        Kokkos::parallel_for("periodic_mean", Range(0, grid_->N + 1), KOKKOS_LAMBDA(int j) { pe(j) += em; pp(j) += pm; });
+    }
     for (int m = 1; m <= nm_; ++m) {   // L_m psi_m = -(rho - J_z)_m,  E_z,m = d psi_m / d xi
         solver_->solve_n(m, src_.rhot.re(m), fld_.psi.re(m), View1D(), -1.0);
         solver_->solve_n(m, src_.rhot.im(m), fld_.psi.im(m), View1D(), -1.0);
@@ -898,7 +942,7 @@ void Simulation::solve_slice_fields() {
         if (sp->mobile()) sp->deposit_S(fld_, src_.S);
     if (solver_->filter_on()) {
         const MVector& S = src_.S;
-        solver_->filter(1, S.r1); solver_->filter(1, S.i1);
+        solver_->filter(1, S.r1); solver_->filter(planar_ ? 0 : 1, S.i1);
         for (int m = 1; m <= nm_; ++m)
             for (int k : {1 - m, 1 + m}) {
                 const int n = k < 0 ? -k : k;
@@ -917,7 +961,7 @@ void Simulation::filter_plasma_sources() {
         solver_->filter(0, m->a0);
         for (int q = 1; q <= nm_; ++q) { solver_->filter(q, m->re(q)); solver_->filter(q, m->im(q)); }
     }
-    solver_->filter(1, s.jp.r1); solver_->filter(1, s.jp.i1);
+    solver_->filter(1, s.jp.r1); solver_->filter(planar_ ? 0 : 1, s.jp.i1);
     for (int q = 1; q <= nm_; ++q)
         for (int k : {1 - q, 1 + q}) {
             const int n = k < 0 ? -k : k;
@@ -958,6 +1002,7 @@ std::vector<double> Simulation::make_message(int n) {
     }
     get_last_rhot(m);
     if (laser_) laser_->get_guard(m);
+    if (periodic_) m.insert(m.end(), {double(ezm_), double(jzm_), double(psim_), double(h_pend_)});
     return m;
 }
 
@@ -1115,7 +1160,8 @@ void Simulation::write_axis(const std::string& fn) const {
         std::string h = "# t = " + std::to_string(t_);
         h.resize(hw / 2 - 1, ' ');
         h += '\n';
-        std::string h2 = "# xi  Ez(0)  psi(0)  ne(0)  rho_beam(0)  (Er-Bth)/r|r1";
+        std::string h2 = grid_->planar ? "# xi  Ez(0)  psi(0)  ne(0)  rho_beam(0)  d(Ex-By)/dx|0   [planar, x = 0]"
+                                       : "# xi  Ez(0)  psi(0)  ne(0)  rho_beam(0)  (Er-Bth)/r|r1";
         if (m1_) h2 += "  Wx(0)  Wy(0)  [W = E_perp + z x B_perp on the axis, from m=1]";
         h2.resize(hw / 2 - 1, ' ');
         h2 += '\n';
@@ -1126,8 +1172,13 @@ void Simulation::write_axis(const std::string& fn) const {
     buf.reserve(static_cast<size_t>(lw) * KL);
     char cell[32];
     for (int k = KL - 1; k >= 0; --k) {   // increasing user xi: the head of the box is the last line
-        double v[8] = {xi_to_user(box_.xi_min + (k0 + k) * box_.dxi), F(k, 0, F_EZ0), D(k, 0, D_PSI0), D(k, 0, D_NE0),
-                       B(k, 0, B_RHO0), (F(k, 1, F_EP1R) - F(k, 1, F_BP1I)) / r1, 0, 0};
+        // planar: the node x = 0 (the middle of a wall / periodic box); slope column dW_x/dx between it and the next node
+        const int a = grid_->axis;
+        double v[8] = {xi_to_user(box_.xi_min + (k0 + k) * box_.dxi), F(k, a, F_EZ0), D(k, a, D_PSI0), D(k, a, D_NE0),
+                       B(k, a, B_RHO0), (F(k, a + 1, F_EP1R) - F(k, a + 1, F_BP1I)) / r1, 0, 0};
+        if (grid_->planar)
+            v[5] = ((F(k, a + 1, F_EP1R) - F(k, a + 1, F_BP1I)) - (F(k, a, F_EP1R) - F(k, a, F_BP1I))) /
+                   (grid_->r[a + 1] - grid_->r[a]);
         if (m1_) { v[6] = F(k, 0, F_EP0R) - F(k, 0, F_BP0I); v[7] = F(k, 0, F_EP0I) + F(k, 0, F_BP0R); }
         for (int c = 0; c < ncol; ++c) {
             std::snprintf(cell, sizeof(cell), "%+.10e%c", v[c], c == ncol - 1 ? '\n' : ' ');
@@ -1156,7 +1207,7 @@ void Simulation::convert_trapped(int n) {
         for (int i = 0; i < nt; ++i) {
             const double* r = &rec[7 * static_cast<size_t>(i)];
             const double xi = xi_head_ + r[5], w = r[6] * dtw / nphi;
-            if (m1_) { p.insert(p.end(), {r[0], r[1], r[2], r[3], r[4], xi, w}); continue; }
+            if (m1_ || grid_->planar) { p.insert(p.end(), {r[0], r[1], r[2], r[3], r[4], xi, w * nphi}); continue; }
             // random azimuth from a hash of the state (independent of the particle index and the rank)
             union { double d; uint64_t u; } b0{r[0]}, b1{r[1]}, b2{r[2]}, b3{r[3]}, b4{r[4]}, b5{xi};
             const uint64_t key = ion_mix(0x7a3dULL ^ ion_mix(static_cast<uint64_t>(n) + 1000003ULL * (s + 1)));
@@ -1250,7 +1301,7 @@ void Simulation::merge_partial_outputs() {
         for (const auto& e : acc) {
             const auto& S = e.second.second;
             const double E = S[0] > 0 ? S[0] : 1;
-            const double xc = S[1] / E, L = std::sqrt(std::max(0.0, S[4] / E - xc * xc)), w = std::sqrt(2 * S[2] / E);
+            const double xc = S[1] / E, L = std::sqrt(std::max(0.0, S[4] / E - xc * xc)), w = std::sqrt((grid_->planar ? 4 : 2) * S[2] / E);   // planar: <x^2> = w^2/4
             o << e.first << " " << std::setprecision(10) << e.second.first << " " << S[3] << " " << w << " " << xc << " "
               << L << " " << S[0];
             if (ns > 5) o << " " << S[5] / E << " " << S[6] / E;
@@ -1452,7 +1503,7 @@ void Simulation::write_laser_diag(int n) {
     const auto S = laser_->sums();
     if (comm_.size() == 1) {
         const double e = S[0] > 0 ? S[0] : 1;
-        const double xc = S[1] / e, L = std::sqrt(std::max(0.0, S[4] / e - xc * xc)), w = std::sqrt(2 * S[2] / e);
+        const double xc = S[1] / e, L = std::sqrt(std::max(0.0, S[4] / e - xc * xc)), w = std::sqrt((grid_->planar ? 4 : 2) * S[2] / e);   // planar: <x^2> = w^2/4
         laserlog_ << n << " " << std::setprecision(10) << t_ << " " << S[3] << " " << w << " " << xc << " " << L << " "
                   << S[0];
         if (S.size() > 5) laserlog_ << " " << S[5] / e << " " << S[6] / e;
