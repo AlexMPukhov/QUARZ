@@ -2,7 +2,7 @@
 # Validation suite of QUARZ (results quoted in README §7).
 #
 # usage: cd validation && ./run_validation.sh [options] [sections]
-#   sections   numbers 1..33 (default: all)
+#   sections   numbers 1..37 (default: all)
 #   -q         quick mode: reduced sizes, ~2-3 min on 2 cores (regression test after code changes)
 #   -j N       run N sections in parallel (OpenMP threads are split between them)
 #   -c         compare with the stored reference (reference_full.txt / reference_quick.txt):
@@ -15,7 +15,7 @@ cd "$(dirname "$0")"
 QS=../build/quarz; QUICK=0; JOBS=1; CMP=0; UPD=0
 while getopts "qj:cx:u" o; do case $o in q) QUICK=1;; j) JOBS=$OPTARG;; c) CMP=1;; x) QS=$OPTARG;; u) UPD=1;; *) exit 2;; esac; done
 shift $((OPTIND-1))
-SECTIONS=${*:-$(seq 1 33)}
+SECTIONS=${*:-$(seq 1 37)}
 export OMP_PROC_BIND=${OMP_PROC_BIND:-false}
 NCORES=$(nproc); export OMP_NUM_THREADS=${OMP_NUM_THREADS:-$(( NCORES / JOBS > 0 ? NCORES / JOBS : 1 ))}
 MPIRUN=""; if command -v mpirun > /dev/null 2>&1; then MPIRUN="mpirun --oversubscribe -np"; [ "$(id -u)" = "0" ] && MPIRUN="mpirun --allow-run-as-root --oversubscribe -np"; fi
@@ -1010,7 +1010,95 @@ sec32() {
 }
 
 sec33() {
-    echo "== 33. planar geometry (x, xi): slab wakes, HG modes, a periodic lattice =="
+    echo "== 33. azimuthal modes m = 0 .. M: linear wake of a displaced driver vs the Green's function of every mode =="
+    # quick mode: the first 8 plasma periods of the box (the head of the wake), no macro-particle run
+    local X="xi.min=-$(q 16 8)"
+    $QS modes.in $X output.dir=out_modes_u > /dev/null
+    python3 check_modes.py out_modes_u "uniform dr = 0.01, analytic driver, M = 3" 0.5 37
+    $QS modes.in $X output.dir=out_modes_s grid.type=regions "grid.regions=0.3:0.002 2:0.02 8:0.05" grid.max_ratio=1.05 > /dev/null
+    python3 check_modes.py out_modes_s "stretched 0.002 -> 0.05, analytic, M = 3" 0.5 37
+    if [ "$QUICK" = 0 ]; then
+        $QS modes.in output.dir=out_modes_p driver.analytic=0 driver.rigid=1 driver.nparticles=4000000 driver.cut=6 > /dev/null
+        python3 check_modes.py out_modes_p "uniform, macro-particles, M = 3 (sampling noise)" 0.5 37
+        $QS modes.in output.dir=out_modes_u5 grid.m_max=5 > /dev/null
+        python3 check_modes.py out_modes_u5 "uniform, analytic, M = 5" 0.5 37
+    fi
+    # M = 3 with plasma particles: 3 MPI ranks vs serial, restart (serial and on 3 ranks) vs the uninterrupted run
+    if [ -n "$MPIRUN" ]; then
+        export OMP_NUM_THREADS=1
+        local H="../examples/hosing.in grid.m_max=3 electrons.ntheta=16 time.steps=6 output.every=3 output.beam_every=3 driver.nparticles=$(q 40000 10000) xi.min=-6 beams.xi_shape=ngp"
+        $QS $H checkpoint.every=3 checkpoint.keep=0 checkpoint.dir=out_modes_chk output.dir=out_modes_A > /dev/null
+        $MPIRUN 3 $QS $H output.dir=out_modes_p3 > /dev/null
+        echo " hosing deck, M = 3, 3 ranks vs serial (expected: fields and particles 0, reduced diagnostics round-off):"
+        python3 cmp_runs.py out_modes_A out_modes_p3 1e-6 || true
+        $QS $H restart.from=out_modes_chk/chk_000003 output.dir=out_modes_B > /dev/null
+        python3 restart_check.py out_modes_A out_modes_B 0 || true
+        $MPIRUN 3 $QS $H restart.from=out_modes_chk/chk_000003 output.dir=out_modes_B3 > /dev/null
+        python3 restart_check.py out_modes_A out_modes_B3 1e-10 || true
+    fi
+    rm -rf out_modes_*
+}
+
+sec34() {
+    echo "== 34. hosing of a long weak beam (linear regime): QUARZ M = 1, 2 vs the independent linear 3D model =="
+    # dt = 10 (deck), t = 2000 (quick: 800); beam with 8 rotated copies (no sampling noise in m = 1 .. 7)
+    local ST=$(q 200 80)
+    python3 hose_linear.py gen out_hose_beam.bin > /dev/null
+    for m in 1 2; do
+        $QS hose_linear.in grid.m_max=$m driver.file=out_hose_beam.bin time.steps=$ST output.dir=out_hose_q$m > /dev/null
+    done
+    python3 hose_linear.py run out_hose_beam.bin out_hose_ref.npz 10 $ST 40 > /dev/null
+    for m in 1 2; do python3 hose_linear.py cmp out_hose_ref.npz out_hose_q$m "QUARZ M = $m"; done
+    rm -rf out_hose_*
+}
+
+sec35() {
+    echo "== 35. hosing of a thin matched top-hat (KV) beam (linear regime): QUARZ vs the closed analytic centroid equations =="
+    # quiet (Sobol) beam, radius a = 0.03, tilt 2e-4, 8.4e6 particles (fewer: sampling noise); full: dt = 5 to t = 2000; quick: dt = 10 to t = 1200
+    local P="0.02 0.03 4 -12 -24 2e-4 1000"
+    python3 hose_theory.py gen out_hth_beam.bin $P 6400000 > /dev/null
+    $QS hose_theory.in driver.file=out_hth_beam.bin time.dt=$(q 5 10) time.steps=$(q 400 120) \
+        output.beam_every=$(q 80 40) output.dir=out_hth_q > /dev/null
+    python3 hose_theory.py run out_hth_ref.npz 400 $(q 5 3) $P > /dev/null
+    python3 hose_linear.py cmp out_hth_ref.npz out_hth_q "QUARZ M = 1 (dt = $(q 5 10))"
+    rm -rf out_hth_*
+}
+
+sec36() {
+    echo "== 36. laser envelope with azimuthal modes (laser.m_max): offset and tilted pulses vs analytic results =="
+    local VAC="laser.x0=0.5 laser.y0=-0.3 laser.angle_x=0.01 laser.angle_y=0.005"
+    local LV=$(q 8 5)
+    $QS laser_vacuum.in grid.m_max=$LV laser.m_max=$LV $VAC output.dir=out_lm_vac > /dev/null
+    echo " offset, tilted Gaussian in vacuum through the focus (laser.m_max = $LV): centroid, spot and peak vs the paraxial beam:"
+    python3 laser_modes_check.py vacuum out_lm_vac 20 2 40 0.1 0.5 -0.3 0.01 0.005
+    $QS laser_vacuum.in grid.m_max=2 laser.m_max=2 output.dir=out_lm_c2 > /dev/null
+    $QS laser_vacuum.in output.dir=out_lm_c0 > /dev/null
+    python3 -c "
+import numpy as np; a = np.loadtxt('out_lm_c2/laser.txt'); b = np.loadtxt('out_lm_c0/laser.txt')
+print(' centred pulse, laser.m_max = 2 vs the m = 0 envelope: a_max, w_rms, energy within %.1e, centroid %.1e' % (max(np.abs(a[:, i] / b[:, i] - 1).max() for i in (2, 3, 6)), np.abs(a[:, 7:9]).max()))"
+    local LC=$(q 4 2)
+    $QS laser_channel.in grid.m_max=$LC laser.m_max=$LC laser.x0=1 time.dt=$(q 5 10) time.steps=$(q 60 30) output.dir=out_lm_ch > /dev/null
+    echo " pulse offset by x0 = 1 in the matched parabolic channel (laser.m_max = $LC): centroid vs x0 cos(2t/(k0 w0^2)) and vs the"
+    echo " exact Ehrenfest result of the envelope model (xi-spectrum average, Crank-Nicolson at this dt):"
+    python3 laser_modes_check.py channel out_lm_ch 10 3 1 $(q 5 10) 2
+    local B="laser_vacuum.in laser.a0=0.5 laser.focus=0 time.steps=20 beams=w w.n0=1e-6 w.sigma_r=0.3 w.sigma_xi=1 w.xi0=-5 w.gamma=20 w.nparticles=20000 w.nsym=4 output.every=0"
+    $QS $B grid.m_max=1 w.x0=0.5 output.dir=out_lm_bA > /dev/null
+    $QS $B grid.m_max=4 laser.m_max=4 laser.x0=-0.5 output.dir=out_lm_bB > /dev/null
+    echo " ponderomotive push of a gamma = 20 beam: laser at x0 = -0.5 (modes), beam on the axis vs centred laser (m = 0), beam at +0.5:"
+    python3 -c "
+import numpy as np
+a = np.loadtxt('out_lm_bA/beams.txt', usecols=(12, 6, 15, 16)); b = np.loadtxt('out_lm_bB/beams.txt', usecols=(12, 6, 15, 16))
+da, db = a[-1, 0] - a[0, 0], b[-1, 0] - b[0, 0]
+print('  beam displacement %.5e vs %.5e (rel. diff %.1e); gamma %.1e, sigma_x %.1e, sigma_y %.1e' % (db, da, abs(db / da - 1),
+      *[np.abs(b[:, i] / a[:, i] - 1).max() for i in (1, 2, 3)]))"
+    $QS laser_linear.in grid.m_max=8 laser.m_max=4 laser.x0=1 laser.y0=0.5 electrons.ppc=$(q 4 2) output.dir=out_lm_lin > /dev/null
+    echo " linear wake of the pulse at (x0, y0) = (1, 0.5) (laser.m_max = 4, grid.m_max = 8) vs the local linear theory:"
+    python3 laser_modes_check.py linear out_lm_lin 0.05 3 1.4142135623730951 -4 1 0.5
+    rm -rf out_lm_*
+}
+
+sec37() {
+    echo "== 37. planar geometry (x, xi): slab wakes, HG modes, a periodic lattice =="
     local L="linear.in grid.geometry=planar driver.analytic=1 driver.n0=0.0001 output.fields=all"
     echo " linear wake of a weak Gaussian sheet beam (n_b = 1e-4) vs the Green's function of (d^2/dx^2 - 1) psi = dn:"
     $QS $L grid.x_boundary=symmetric output.dir=out_pl_sym > /dev/null

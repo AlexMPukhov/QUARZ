@@ -1,7 +1,7 @@
 // Per-slice quasi-static field solver on the non-uniform radial grid, for
 // azimuthal modes.  All equations reduce to scalar radial problems
 //
-//     (L_n - chi0) f = rhs,     L_n f = (1/r)(r f')' - n^2 f / r^2 ,   n = 0, 1, 2
+//     (L_n - chi0) f = rhs,     L_n f = (1/r)(r f')' - n^2 f / r^2 ,   n = 0 .. m_max + 1
 //
 // with the discretisations
 //   n = 0 : lumped-mass linear FEM on the hat functions (conservative, exact Gauss law);
@@ -25,18 +25,24 @@
 #include "RadialGrid.hpp"
 #include "Tridiag.hpp"
 
+#include <vector>
+
 namespace quarz {
 
 enum class OpKind { L0, L1D, L1F, L2D };
 
 class FieldSolver {
 public:
-    FieldSolver(const RadialGrid& grid, TridiagMethod method);
+    // nmax: largest angular number n of the operators (m_max + 1: the vector modes k = 1 +- m_max)
+    FieldSolver(const RadialGrid& grid, TridiagMethod method, int nmax = 2);
+    int nmax() const { return nmax_; }
 
     // (L - chi) f = rhs.  chi may be an empty View (then chi = 0); wall (only for L1F) supplies g = wall(N).
     //  the right-hand side used is scale * rhs.
     void solve(OpKind op, const View1D& rhs, const View1D& f, const View1D& chi = View1D(),
                const View1D& wall = View1D(), Real scale = Real(1)) const;
+    // L_n with Dirichlet rows (n >= 1: f(0) = 0, f(R) = 0;  n = 0: L0, regular axis)
+    void solve_n(int n, const View1D& rhs, const View1D& f, const View1D& chi = View1D(), Real scale = Real(1)) const;
 
     // node derivative df/dr (2nd order on smooth non-uniform grids); df/dr(0) = 0 (even functions)
     void gradient(const View1D& f, const View1D& df) const;
@@ -48,8 +54,12 @@ public:
     Real mean(const View1D& f) const;
     bool planar() const { return grid_.planar; }
     bool periodic() const { return grid_.periodic(); }
+    // for the angular number n: n = 0 gradient (even), n = 1 gradient_odd / over_r, n >= 2 the same with the
+    // axis value 0 (f ~ r^n: f' and f/r vanish on the axis)
+    void gradient_n(int n, const View1D& f, const View1D& df) const;
+    void over_r_n(int n, const View1D& f, const View1D& out) const;
 
-    // Radial smoothing filter  f <- (1 - div a^2 grad)^{-1} f  for angular number n = 0, 1, 2
+    // Radial smoothing filter  f <- (1 - div a^2 grad)^{-1} f  for angular number n = 0 .. nmax
     // (the scalar filter applied to each Cartesian component / azimuthal mode). a2mid: a^2 at the
     // cell mid points (N values). n = 0: lumped FEM with a zero-flux wall (conserves sum V_j f_j and
     // constants); n >= 1: finite volume, the axis and wall values are passed through unchanged
@@ -89,7 +99,9 @@ private:
     const RadialGrid& grid_;
     TridiagSolver tri_;
     Op L0_, L1D_, L1F_, L2D_;
-    Op F_[3];                     // smoothing filter operators, n = 0, 1, 2
+    std::vector<Op> Ln_;          // L_n with Dirichlet rows, n = 0 .. nmax (Ln_[0] = L0_, [1] = L1D_, [2] = L2D_)
+    std::vector<Op> F_;           // smoothing filter operators, n = 0 .. nmax
+    int nmax_ = 2;
     bool filter_on_ = false;
     View1D fw_;                   // filter work array
     Real flux_coef_ = 0;          // coefficient of g in the last row of L1F

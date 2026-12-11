@@ -45,7 +45,7 @@ class OpenPMDWriter {
 public:
     // prefix: key prefix of the output group ("output." or "diag.<name>."); the openpmd_* keys
     // fall back to output.openpmd_*, and <prefix>rmax limits the uniform grid
-    OpenPMDWriter(const Config& cfg, const std::string& outdir, const RadialGrid& grid, const BeamGrid& box, bool mode1,
+    OpenPMDWriter(const Config& cfg, const std::string& outdir, const RadialGrid& grid, const BeamGrid& box, int m_max,
                   double dt, const std::string& prefix = "output.");
     ~OpenPMDWriter();
     static bool available();   // compiled with openPMD-api

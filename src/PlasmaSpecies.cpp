@@ -71,29 +71,61 @@ KOKKOS_INLINE_FUNCTION PGeo geometry(const GridD& g, Real x, Real y) {
     return p;
 }
 KOKKOS_INLINE_FUNCTION Real lin(const View1D& f, const PGeo& p) { return p.W[0] * f(p.jn[0]) + p.W[1] * f(p.jn[1]); }
+KOKKOS_INLINE_FUNCTION Real linr(const View2D& f, int n, const PGeo& p) { return p.W[0] * f(n, p.jn[0]) + p.W[1] * f(n, p.jn[1]); }
 
 // fields at a particle
-struct PFields { Real Wx, Wy, Bx, By, Bz, Ez, A, dA; };   // A = <a^2>, dA = d<a^2>/dr (laser)
-KOKKOS_INLINE_FUNCTION PFields gather(const SliceFields& f, const PGeo& p, bool m1, bool needB) {
+struct PFields { Real Wx, Wy, Bx, By, Bz, Ez, A, dA, dAt; };   // A = <a^2>, dA = d<a^2>/dr, dAt = (1/r) d<a^2>/dtheta
+// laser with azimuthal modes: <a^2>, d<a^2>/dr and (1/r) d<a^2>/dtheta at the particle from the mode rows
+KOKKOS_INLINE_FUNCTION void laser_gather(const SliceFields& f, const PGeo& p, Real& A, Real& dA, Real& dAt) {
+    Real C[MAX_MODES + 2], S[MAX_MODES + 2];
+    const int n = f.nlp;
+    harmonics(p.c, p.s, n, C, S);
+    A = linr(f.lp, 0, p); dA = linr(f.dlp, 0, p); dAt = Real(0);
+    for (int k = 1; k <= n; ++k) {
+        const int rr = 2 * k - 1, ri = 2 * k;
+        A += Real(2) * (linr(f.lp, rr, p) * C[k] - linr(f.lp, ri, p) * S[k]);
+        dA += Real(2) * (linr(f.dlp, rr, p) * C[k] - linr(f.dlp, ri, p) * S[k]);
+        dAt += Real(2 * k) * (-linr(f.lpr, rr, p) * S[k] - linr(f.lpr, ri, p) * C[k]);
+    }
+}
+KOKKOS_INLINE_FUNCTION PFields gather(const SliceFields& f, const PGeo& p, int nm, bool needB) {
     PFields o;
-    eval_vector(lin(f.wp.r0, p), lin(f.wp.i0, p), lin(f.wp.r1, p), lin(f.wp.i1, p), lin(f.wp.r2, p),
-                lin(f.wp.i2, p), p.c, p.s, m1, o.Wx, o.Wy);
-    o.Ez = eval_scalar(lin(f.ez.a0, p), lin(f.ez.ar, p), lin(f.ez.ai, p), p.c, p.s, m1);
-    o.Bz = eval_scalar(lin(f.bz.a0, p), lin(f.bz.ar, p), lin(f.bz.ai, p), p.c, p.s, m1);
-    if (needB)
-        eval_vector(lin(f.bp.r0, p), lin(f.bp.i0, p), lin(f.bp.r1, p), lin(f.bp.i1, p), lin(f.bp.r2, p),
-                    lin(f.bp.i2, p), p.c, p.s, m1, o.Bx, o.By);
-    else
-        o.Bx = o.By = Real(0);
-    if (f.laser) { o.A = lin(f.aa, p); o.dA = lin(f.daa, p); }
-    else o.A = o.dA = Real(0);
+    if (nm <= 1) {
+        const bool m1 = nm == 1;
+        eval_vector(lin(f.wp.r0, p), lin(f.wp.i0, p), lin(f.wp.r1, p), lin(f.wp.i1, p), lin(f.wp.r2, p),
+                    lin(f.wp.i2, p), p.c, p.s, m1, o.Wx, o.Wy);
+        o.Ez = eval_scalar(lin(f.ez.a0, p), lin(f.ez.ar, p), lin(f.ez.ai, p), p.c, p.s, m1);
+        o.Bz = eval_scalar(lin(f.bz.a0, p), lin(f.bz.ar, p), lin(f.bz.ai, p), p.c, p.s, m1);
+        if (needB)
+            eval_vector(lin(f.bp.r0, p), lin(f.bp.i0, p), lin(f.bp.r1, p), lin(f.bp.i1, p), lin(f.bp.r2, p),
+                        lin(f.bp.i2, p), p.c, p.s, m1, o.Bx, o.By);
+        else
+            o.Bx = o.By = Real(0);
+    } else {   // modes m = 0 .. nm: harmonics of the azimuth up to nm + 1 (vector modes k = 1 +- m)
+        Real C[MAX_MODES + 2], S[MAX_MODES + 2];
+        harmonics(p.c, p.s, nm + 1, C, S);
+        const int Ms = f.wp.Ms;
+        auto srow = [](int m, int ri) { return m == 0 ? 0 : srow_re(m) + ri; };
+        eval_vector_m(nm, C, S, [&](int k, int ri) { return linr(f.wp.c, vrow_re(k, Ms) + ri, p); }, o.Wx, o.Wy);
+        o.Ez = eval_scalar_m(nm, C, S, [&](int m, int ri) { return linr(f.ez.c, srow(m, ri), p); });
+        o.Bz = eval_scalar_m(nm, C, S, [&](int m, int ri) { return linr(f.bz.c, srow(m, ri), p); });
+        if (needB)
+            eval_vector_m(nm, C, S, [&](int k, int ri) { return linr(f.bp.c, vrow_re(k, Ms) + ri, p); }, o.Bx, o.By);
+        else
+            o.Bx = o.By = Real(0);
+    }
+    o.dAt = Real(0);
+    if (f.laser) {
+        if (f.nlp == 0) { o.A = lin(f.aa, p); o.dA = lin(f.daa, p); }
+        else laser_gather(f, p, o.A, o.dA, o.dAt);
+    } else o.A = o.dA = Real(0);
     return o;
 }
 } // namespace
 
 PlasmaSpecies::PlasmaSpecies(const Config& cfg, const std::string& name, const RadialGrid& grid,
-                             const DensityProfile& prof, bool mode1)
-    : name_(name), grid_(grid), prof_(prof), m1_(mode1) {
+                             const DensityProfile& prof, int m_max)
+    : name_(name), grid_(grid), prof_(prof), m1_(m_max >= 1), nm_(m_max) {
     {   // species-specific parsed profile <species>.density(x,y,z) overrides the common plasma profile
         Parser tmp;
         if (read_function(cfg, name + ".density", 3, tmp, {"x", "y", "z"})) prof_ = DensityProfile(cfg, name);
@@ -117,7 +149,7 @@ PlasmaSpecies::PlasmaSpecies(const Config& cfg, const std::string& name, const R
     }
     seed_ = static_cast<unsigned long long>(cfg.get_int("plasma.seed", 1));
     ppc_ = cfg.get_int(name + ".ppc", 4);
-    ntheta_ = cfg.get_int(name + ".ntheta", m1_ ? 8 : 1);
+    ntheta_ = cfg.get_int(name + ".ntheta", m1_ ? 4 * nm_ + 4 : 1);
     // thermal spread: a number or a function  <species>.uth(x,y,z)  (z = lab position)
     if (!read_function(cfg, name + ".uth", 3, uth_, {"x", "y", "z"}, true)) uth_ = Parser("0", {});
     density_factor_ = cfg.get_double(name + ".density", 1.0);
@@ -148,8 +180,9 @@ PlasmaSpecies::PlasmaSpecies(const Config& cfg, const std::string& name, const R
     if (ntheta_ < 1) throw std::runtime_error(name + ".ntheta must be >= 1");
     if (grid.planar && ntheta_ != 1) throw std::runtime_error(name + ".ntheta: planar geometry has sheets (ntheta = 1)");
     if (grid.planar && decl_) throw std::runtime_error(name + ".declustering: not available in planar geometry");
-    if (m1_ && ntheta_ < 4)
-        throw std::runtime_error(name + ".ntheta must be >= 4 with azimuthal mode 1 (8 recommended)");
+    if (m1_ && ntheta_ < 2 * nm_ + 2)
+        throw std::runtime_error(name + ".ntheta must be >= 2 m_max + 2 = " + std::to_string(2 * nm_ + 2) +
+                                 " with the azimuthal modes up to m_max = " + std::to_string(nm_) + " (4 m_max + 4 recommended)");
 
     Nload_ = Np_ = grid.N * ppc_ * ntheta_;
     cap_ = std::max(Nload_, 1);
@@ -169,7 +202,7 @@ PlasmaSpecies::PlasmaSpecies(const Config& cfg, const std::string& name, const R
         trap_beam_ = cfg.get_string(name + ".trap_beam", name + "_trapped");
         trap_nphi_ = cfg.get_int(name + ".trap_nphi", 1);
         if (trap_nphi_ < 1) throw std::runtime_error(name + ".trap_nphi must be >= 1");
-        if (m1_ && trap_nphi_ != 1) throw std::runtime_error(name + ".trap_nphi: only with modes = 0 (with modes = 1 the particles keep their azimuth)");
+        if (m1_ && trap_nphi_ != 1) throw std::runtime_error(name + ".trap_nphi: only with m_max = 0 (with m_max >= 1 the particles keep their azimuth)");
         tw_ = View1D(name + ".trap_w", cap_);
         txi_ = View1D(name + ".trap_xi", cap_);
         tpz_ = View1D(name + ".trap_pz", cap_);
@@ -423,7 +456,8 @@ void PlasmaSpecies::deposit(const SliceSources& s, const SliceFields& f) const {
     const bool ionz = ionizable_;
     const Real q0 = q_, qm0 = q_ / m_;
     const bool neg = q_ < 0;
-    const bool m1 = m1_;
+    const int nm = nm_;
+    const int Ms = s.jp.Ms;
     const Real chif = frozen_ ? Real(0) : Real(1);   // immobile ions do not respond: no chi
     Kokkos::parallel_for("plasma.deposit", Range(0, Np_), KOKKOS_LAMBDA(int i) {
         const Real wi = w(i);
@@ -433,7 +467,12 @@ void PlasmaSpecies::deposit(const SliceSources& s, const SliceFields& f) const {
         const Real q = q0 * zi, qm = qm0 * zi;
         const Real PX = px(i), PY = py(i), D = dl(i);
         const PGeo p = geometry(g, x(i), y(i));
-        const Real A = laser ? qm * qm * lin(aa, p) : Real(0);   // ponderomotive: qhat^2 <a^2>
+        Real A = laser ? qm * qm * lin(aa, p) : Real(0);   // ponderomotive: qhat^2 <a^2>
+        if (laser && f.nlp > 0) {
+            Real la, ld, lt;
+            laser_gather(f, p, la, ld, lt);
+            A = qm * qm * la;
+        }
         const Real gam = (Real(1) + PX * PX + PY * PY + A + D * D) / (Real(2) * D);
         const Real invd = Real(1) / D;
         const Real pz = gam - D;
@@ -441,6 +480,8 @@ void PlasmaSpecies::deposit(const SliceSources& s, const SliceFields& f) const {
         const Real ur = p.c * ux + p.s * uy, uth = p.c * uy - p.s * ux;
         const Real wq = wi * q;
         const MScalar& dens = neg ? s.ne : s.ni;
+        Real C[MAX_MODES + 2], S[MAX_MODES + 2];
+        if (nm >= 1) harmonics(p.c, p.s, nm + 1, C, S);
         for (int cc = 0; cc < 2; ++cc) {
             const int jj = p.jn[cc];
             const Real iv = g.inv_V(jj);
@@ -457,29 +498,31 @@ void PlasmaSpecies::deposit(const SliceSources& s, const SliceFields& f) const {
             // J+ mode 1:  u+ e^{-i th} = u_r + i u_th
             Kokkos::atomic_add(&s.jp.r1(jj), a * ur);
             Kokkos::atomic_add(&s.jp.i1(jj), a * uth);
-            if (m1) {
-                const Real c = p.c, sn = p.s;
-                // scalar mode 1: < f e^{-i th} >
-                Kokkos::atomic_add(&s.rhot.ar(jj), a * c);
-                Kokkos::atomic_add(&s.rhot.ai(jj), -a * sn);
-                // d/dxi [W e^{-i th}] = W' u_r e^{-i th} - i (u_th/r) W e^{-i th}
-                const Real th = wq * uth * p.Wor[cc] * iv;
-                Kokkos::atomic_add(&s.drho.ar(jj), dr * c - th * sn);
-                Kokkos::atomic_add(&s.drho.ai(jj), -dr * sn - th * c);
-                Kokkos::atomic_add(&s.jz.ar(jj), vjz * c);
-                Kokkos::atomic_add(&s.jz.ai(jj), -vjz * sn);
-                Kokkos::atomic_add(&s.chi.ar(jj), vchi * c);
-                Kokkos::atomic_add(&s.chi.ai(jj), -vchi * sn);
-                Kokkos::atomic_add(&s.rho.ar(jj), vrho * c);
-                Kokkos::atomic_add(&s.rho.ai(jj), -vrho * sn);
-                Kokkos::atomic_add(&dens.ar(jj), vn * c);
-                Kokkos::atomic_add(&dens.ai(jj), -vn * sn);
-                // J+ mode 0: u+ ;  mode 2: u+ e^{-2i th}
-                Kokkos::atomic_add(&s.jp.r0(jj), a * ux);
-                Kokkos::atomic_add(&s.jp.i0(jj), a * uy);
-                const Real c2 = c * c - sn * sn, s2 = Real(2) * c * sn;
-                Kokkos::atomic_add(&s.jp.r2(jj), a * (ux * c2 + uy * s2));
-                Kokkos::atomic_add(&s.jp.i2(jj), a * (uy * c2 - ux * s2));
+            const Real th = wq * uth * p.Wor[cc] * iv;
+            for (int m = 1; m <= nm; ++m) {
+                const int sr = srow_re(m), si = srow_im(m);
+                const Real c = C[m], sn = S[m];
+                // scalar mode m: < f e^{-i m th} >
+                Kokkos::atomic_add(&s.rhot.c(sr, jj), a * c);
+                Kokkos::atomic_add(&s.rhot.c(si, jj), -a * sn);
+                // d/dxi [W e^{-i m th}] = (dW/dr) u_r e^{-i m th} - i m (u_th/r) W e^{-i m th}
+                const Real thm = Real(m) * th;
+                Kokkos::atomic_add(&s.drho.c(sr, jj), dr * c - thm * sn);
+                Kokkos::atomic_add(&s.drho.c(si, jj), -dr * sn - thm * c);
+                Kokkos::atomic_add(&s.jz.c(sr, jj), vjz * c);
+                Kokkos::atomic_add(&s.jz.c(si, jj), -vjz * sn);
+                Kokkos::atomic_add(&s.chi.c(sr, jj), vchi * c);
+                Kokkos::atomic_add(&s.chi.c(si, jj), -vchi * sn);
+                Kokkos::atomic_add(&s.rho.c(sr, jj), vrho * c);
+                Kokkos::atomic_add(&s.rho.c(si, jj), -vrho * sn);
+                Kokkos::atomic_add(&dens.c(sr, jj), vn * c);
+                Kokkos::atomic_add(&dens.c(si, jj), -vn * sn);
+                // J+ mode k = 1 - m: u+ e^{i (m-1) th};  k = 1 + m: u+ e^{-i (m+1) th}
+                const Real cl = C[m - 1], sl = S[m - 1], ch = C[m + 1], sh = S[m + 1];
+                Kokkos::atomic_add(&s.jp.c(vrow_re(1 - m, Ms), jj), a * (ux * cl - uy * sl));
+                Kokkos::atomic_add(&s.jp.c(vrow_im(1 - m, Ms), jj), a * (uy * cl + ux * sl));
+                Kokkos::atomic_add(&s.jp.c(vrow_re(1 + m, Ms), jj), a * (ux * ch + uy * sh));
+                Kokkos::atomic_add(&s.jp.c(vrow_im(1 + m, Ms), jj), a * (uy * ch - ux * sh));
             }
         }
     });
@@ -491,23 +534,25 @@ void PlasmaSpecies::deposit_rho(const MScalar& rhot, const MScalar& rho) const {
     auto lev = lev_;
     const bool ionz = ionizable_;
     const Real q0 = q_;
-    const bool m1 = m1_;
+    const int nm = nm_;
     Kokkos::parallel_for("plasma.deposit_rho", Range(0, Np_), KOKKOS_LAMBDA(int i) {
         const Real wi = w(i);
         if (wi == Real(0)) return;
         const Real q = q0 * (ionz ? lev(i) : Real(1));
         if (q == Real(0)) return;
         const PGeo p = geometry(g, x(i), y(i));
+        Real C[MAX_MODES + 2], S[MAX_MODES + 2];
+        if (nm >= 1) harmonics(p.c, p.s, nm, C, S);
         for (int cc = 0; cc < 2; ++cc) {
             const int jj = p.jn[cc];
             const Real a = wi * q * p.W[cc] * g.inv_V(jj);
-            Kokkos::atomic_add(&rhot.a0(jj), a);
-            Kokkos::atomic_add(&rho.a0(jj), a);
-            if (m1) {
-                Kokkos::atomic_add(&rhot.ar(jj), a * p.c);
-                Kokkos::atomic_add(&rhot.ai(jj), -a * p.s);
-                Kokkos::atomic_add(&rho.ar(jj), a * p.c);
-                Kokkos::atomic_add(&rho.ai(jj), -a * p.s);
+            Kokkos::atomic_add(&rhot.c(0, jj), a);
+            Kokkos::atomic_add(&rho.c(0, jj), a);
+            for (int m = 1; m <= nm; ++m) {
+                Kokkos::atomic_add(&rhot.c(srow_re(m), jj), a * C[m]);
+                Kokkos::atomic_add(&rhot.c(srow_im(m), jj), -a * S[m]);
+                Kokkos::atomic_add(&rho.c(srow_re(m), jj), a * C[m]);
+                Kokkos::atomic_add(&rho.c(srow_im(m), jj), -a * S[m]);
             }
         }
     });
@@ -520,7 +565,8 @@ void PlasmaSpecies::deposit_S(const SliceFields& f, const MVector& S) const {
     auto lev = lev_;
     const bool ionz = ionizable_;
     const Real q0 = q_, qm0 = q_ / m_;
-    const bool m1 = m1_;
+    const int nm = nm_;
+    const int Ms = S.Ms;
     Kokkos::parallel_for("plasma.deposit_S", Range(0, Np_), KOKKOS_LAMBDA(int i) {
         const Real wi = w(i);
         if (wi == Real(0)) return;
@@ -529,7 +575,7 @@ void PlasmaSpecies::deposit_S(const SliceFields& f, const MVector& S) const {
         const Real q = q0 * zi, qm = qm0 * zi;
         const Real PX = px(i), PY = py(i), D = dl(i);
         const PGeo p = geometry(g, x(i), y(i));
-        const PFields F = gather(f, p, m1, false);
+        const PFields F = gather(f, p, nm, false);
         const Real gam = (Real(1) + PX * PX + PY * PY + qm * qm * F.A + D * D) / (Real(2) * D);
         const Real invd = Real(1) / D;
         const Real fp = -Real(0.5) * qm * qm * F.dA * invd;   // ponderomotive dp_perp/dxi (radial)
@@ -537,11 +583,16 @@ void PlasmaSpecies::deposit_S(const SliceFields& f, const MVector& S) const {
         const Real ur = p.c * ux + p.s * uy, uth = p.c * uy - p.s * ux;
         const Real dD = qm * ((PX * F.Wx + PY * F.Wy) * invd - F.Ez);
         // du+/dxi without the B_perp part (that part is -i chi B+, treated implicitly)
-        const Real ax = (qm * (gam * F.Wx + PY * F.Bz) * invd + fp * p.c) * invd - PX * dD * invd * invd;
-        const Real ay = (qm * (gam * F.Wy - PX * F.Bz) * invd + fp * p.s) * invd - PY * dD * invd * invd;
+        Real ax = (qm * (gam * F.Wx + PY * F.Bz) * invd + fp * p.c) * invd - PX * dD * invd * invd;
+        Real ay = (qm * (gam * F.Wy - PX * F.Bz) * invd + fp * p.s) * invd - PY * dD * invd * invd;
+        if (f.nlp > 0) {   // azimuthal ponderomotive force of a laser with modes
+            const Real ft = -Real(0.5) * qm * qm * F.dAt * invd;
+            ax -= ft * p.s * invd;
+            ay += ft * p.c * invd;
+        }
         const Real wq = wi * q;
         // term_k = [a+ W + u+ u_r W' - i k u+ (u_th/r) W] e^{-i k th}
-        auto add_mode = [&](int k, const View1D& Sr, const View1D& Si, Real ck, Real sk) {
+        auto add_mode = [&](int k, int rr, int ri, Real ck, Real sk) {
             for (int cc = 0; cc < 2; ++cc) {
                 const int jj = p.jn[cc];
                 const Real iv = g.inv_V(jj) * wq;
@@ -554,14 +605,19 @@ void PlasmaSpecies::deposit_S(const SliceFields& f, const MVector& S) const {
                     Ai -= f2 * ux;
                 }
                 // times e^{-i k th} = ck - i sk
-                Kokkos::atomic_add(&Sr(jj), iv * (Ar * ck + Ai * sk));
-                Kokkos::atomic_add(&Si(jj), iv * (Ai * ck - Ar * sk));
+                Kokkos::atomic_add(&S.c(rr, jj), iv * (Ar * ck + Ai * sk));
+                Kokkos::atomic_add(&S.c(ri, jj), iv * (Ai * ck - Ar * sk));
             }
         };
-        add_mode(1, S.r1, S.i1, p.c, p.s);
-        if (m1) {
-            add_mode(0, S.r0, S.i0, Real(1), Real(0));
-            add_mode(2, S.r2, S.i2, p.c * p.c - p.s * p.s, Real(2) * p.c * p.s);
+        add_mode(1, vrow_re(1, Ms), vrow_im(1, Ms), p.c, p.s);
+        if (nm >= 1) {
+            Real C[MAX_MODES + 2], Sn[MAX_MODES + 2];
+            harmonics(p.c, p.s, nm + 1, C, Sn);
+            for (int m = 1; m <= nm; ++m) {
+                // e^{-i k th}:  k = 1 - m: C[m-1] + i S[m-1] (ck, sk = C, -S);  k = 1 + m: C[m+1] - i S[m+1]
+                add_mode(1 - m, vrow_re(1 - m, Ms), vrow_im(1 - m, Ms), C[m - 1], -Sn[m - 1]);
+                add_mode(1 + m, vrow_re(1 + m, Ms), vrow_im(1 + m, Ms), C[m + 1], Sn[m + 1]);
+            }
         }
     });
 }
@@ -602,9 +658,10 @@ void PlasmaSpecies::push(const SliceFields& f, Real dxi) {
     const int slot = k;
     const bool first = first0;
     const Real R = grid_.R;
-    const bool m1 = m1_;
+    const int nm = nm_;
     const bool trap = trap_;
     auto tw = tw_; auto txi = txi_; auto tpz = tpz_; auto ntrap = ntrap_;
+    const bool lmodes = f.laser && f.nlp > 0;
     Kokkos::parallel_for("plasma.push", Range(0, Np_), KOKKOS_LAMBDA(int i) {
         const Real wi = w(i);
         if (wi == Real(0)) return;
@@ -616,7 +673,7 @@ void PlasmaSpecies::push(const SliceFields& f, Real dxi) {
         }
         const Real qm = qm0 * zi;
         const PGeo p = geometry(g, X, Y);
-        const PFields F = gather(f, p, m1, true);
+        const PFields F = gather(f, p, nm, true);
         const Real gam = (Real(1) + PX * PX + PY * PY + qm * qm * F.A + D * D) / (Real(2) * D);
         const Real invd = Real(1) / D;
         const Real fp = -Real(0.5) * qm * qm * F.dA * invd;   // ponderomotive force (laser), radial
@@ -626,6 +683,11 @@ void PlasmaSpecies::push(const SliceFields& f, Real dxi) {
         fv[2] = qm * (gam * F.Wx * invd + F.By + PY * F.Bz * invd) + fp * p.c;
         fv[3] = qm * (gam * F.Wy * invd - F.Bx - PX * F.Bz * invd) + fp * p.s;
         fv[4] = qm * ((PX * F.Wx + PY * F.Wy) * invd - F.Ez);
+        if (lmodes) {   // azimuthal ponderomotive force of a laser with modes
+            const Real ft = -Real(0.5) * qm * qm * F.dAt * invd;
+            fv[2] -= ft * p.s;
+            fv[3] += ft * p.c;
+        }
         if (first || fresh(i)) {      // start (or restart after birth / ionization): first order
             for (int sl = 0; sl < ord; ++sl)
                 for (int v = 0; v < 5; ++v) hist(sl, v, i) = fv[v];
@@ -864,7 +926,7 @@ namespace {
 struct IonizeKernel {
     GridD g;
     SliceFields f;
-    bool m1 = false;
+    int nm = 0;
     IonParams P;
     View3D imp;
     int kl = 0;
@@ -1011,7 +1073,7 @@ struct IonizeKernel {
             if (!P.circular) {
                 // a = |a^| sin(phi) at phi from the field maximum (E ~ cos): drift -a, sign irrelevant
                 const Real pd = Aamp * Kokkos::sin(ph);
-                if (m1) dpx = pd;   // polarisation along x
+                if (nm >= 1) dpx = pd;   // polarisation along x
                 else {              // m = 0 ring: the polarisation direction relative to the ring is random
                     const Real al = Real(2) * Real(PI) * u5;
                     dpx = pd * Kokkos::cos(al); dpy = pd * Kokkos::sin(al);
@@ -1019,7 +1081,7 @@ struct IonizeKernel {
             } else {
                 // |drift| = |a^|, perpendicular to the field at birth
                 const Real sp = Kokkos::sqrt(Ex * Ex + Ey * Ey);
-                const Real th = (m1 && sp > Real(0)) ? Kokkos::atan2(Ey, Ex) + ph : Real(2) * Real(PI) * u5;
+                const Real th = (nm >= 1 && sp > Real(0)) ? Kokkos::atan2(Ey, Ex) + ph : Real(2) * Real(PI) * u5;
                 dpx = Aamp * Kokkos::cos(th + Real(0.5) * Real(PI)); dpy = Aamp * Kokkos::sin(th + Real(0.5) * Real(PI));
             }
         }
@@ -1038,7 +1100,7 @@ struct IonizeKernel {
         const PGeo pg = geometry(g, X, Y);
         Real Ex = 0, Ey = 0, Ez = 0, EL = 0, Aamp = 0;
         if (P.field) {
-            const PFields F = gather(f, pg, m1, true);
+            const PFields F = gather(f, pg, nm, true);
             Ex = (F.Wx + F.By) * P.econv; Ey = (F.Wy - F.Bx) * P.econv; Ez = F.Ez * P.econv;   // E = W + (B_y, -B_x)
             if (P.laser) {
                 Aamp = Kokkos::sqrt(Kokkos::fmax(P.circular ? F.A : Real(2) * F.A, Real(0)));   // |a^|
@@ -1055,10 +1117,10 @@ struct IonizeKernel {
         }
         Real lnwm = 0, kap = 1, pin = 0;   // delta electrons: ln W_max, kappa of the beams at this atom,
         if (P.delta && Rimp > Real(0)) {   // probability of an inner-shell ionization
-            const Real n2 = pg.W[0] * imp(kl, pg.j, 2) + pg.W[1] * imp(kl, pg.j + 1, 2);
+            const Real n2 = pg.W[0] * imp(kl, pg.j, 2) + pg.W[1] * imp(kl, pg.jn[1], 2);
             if (n2 > Real(0)) {
-                lnwm = (pg.W[0] * imp(kl, pg.j, 3) + pg.W[1] * imp(kl, pg.j + 1, 3)) / n2;
-                kap = (pg.W[0] * imp(kl, pg.j, 4) + pg.W[1] * imp(kl, pg.j + 1, 4)) / n2;
+                lnwm = (pg.W[0] * imp(kl, pg.j, 3) + pg.W[1] * imp(kl, pg.jn[1], 3)) / n2;
+                kap = (pg.W[0] * imp(kl, pg.j, 4) + pg.W[1] * imp(kl, pg.jn[1], 4)) / n2;
                 pin = Kokkos::fmin(P.s_in * n2 / Rimp, Real(1));
             }
         }
@@ -1160,7 +1222,7 @@ IonizeResult PlasmaSpecies::ionize(const SliceFields& f, const View3D& imp, int 
     View1D eflag;
     auto make = [&](bool create) {
         IonizeKernel K;
-        K.g = grid_.d; K.f = f; K.m1 = m1_; K.P = ion_.P;
+        K.g = grid_.d; K.f = f; K.nm = nm_; K.P = ion_.P;
         K.imp = imp; K.kl = kl; K.has_imp = imp.extent(0) > 0;
         K.dxi = dxi; K.key = key;
         K.x = x_; K.y = y_; K.px = px_; K.py = py_; K.dl = dl_; K.w = w_; K.lev = lev_; K.wq = wq_;

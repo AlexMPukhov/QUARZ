@@ -138,11 +138,12 @@ CACHE = FieldCache()
 
 
 def fval(rec, name):
-    """field on the plane theta = 0 (m = 1: f0 + f_c)"""
+    """field on the plane theta = 0: f0 + sum over m >= 1 of the cos amplitudes (name_c, name_c2, ...)"""
     c = rec["comps"]
     f = c[name]
-    if name + "_c" in c:
-        f = f + c[name + "_c"]
+    for k, v in c.items():
+        if re.fullmatch(re.escape(name) + r"_c\d*", k):
+            f = f + v
     return f
 
 
@@ -644,7 +645,7 @@ class Handler(BaseHTTPRequestHandler):
             comps, info = [], {}
             if fr:
                 h = field_header(os.path.join(d, f"fields_{fr[-1]:06d}.bin"))
-                comps = [c for c in h[6] if not (c.endswith("_c") or c.endswith("_s"))]
+                comps = [c for c in h[6] if not re.search(r"_[cs]\d*$", c)]
                 info = {"xi": [float(h[5][0]), float(h[5][-1])], "rmax": float(h[4][-1])}
             base = od or R.outdir
             beams = bool(base) and R.fresh(os.path.join(base, "beams.txt"))

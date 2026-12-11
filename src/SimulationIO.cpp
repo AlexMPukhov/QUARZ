@@ -20,6 +20,7 @@
 #include "RadialGrid.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -148,8 +149,13 @@ bool OutputGroup::wants(const std::string& comp) const {
     if (fields.empty()) return true;
     std::string base = comp;
     if (comp == "a_re" || comp == "a_im") base = "a";
-    else if (comp.size() > 2 && (comp.compare(comp.size() - 2, 2, "_c") == 0 || comp.compare(comp.size() - 2, 2, "_s") == 0))
-        base = comp.substr(0, comp.size() - 2);
+    else {   // <base>_c, <base>_s, <base>_c<m>, <base>_s<m>
+        size_t e = comp.size();
+        while (e > 0 && std::isdigit(static_cast<unsigned char>(comp[e - 1]))) --e;
+        if (e > 2 && (comp.compare(e - 2, 2, "_c") == 0 || comp.compare(e - 2, 2, "_s") == 0))
+            base = comp.substr(0, e - 2);
+        if (base == "a_re" || base == "a_im") base = "a";   // modes of the laser envelope
+    }
     return std::find(fields.begin(), fields.end(), base) != fields.end();
 }
 
@@ -223,7 +229,7 @@ void Simulation::parse_group(OutputGroup& g, const std::string& pre, bool main) 
                 throw std::runtime_error(pre + "openpmd_file: a restart needs a file-based series (pattern with %T); "
                                                "a single-file series would be overwritten");
         }
-        g.opmd = std::make_unique<OpenPMDWriter>(cfg, g.dir, *grid_, box_, m1_, dt_, pre);
+        g.opmd = std::make_unique<OpenPMDWriter>(cfg, g.dir, *grid_, box_, nm_, dt_, pre);
     }
 }
 
@@ -334,7 +340,8 @@ void Simulation::write_checkpoint(int N) {
         if (!W.o) throw std::runtime_error("cannot write checkpoint file " + fn);
         W.put(CHK_MAGIC);
         W.put(CHK_VERSION);
-        for (int v : {P, rank, N, box_.nxi, box_.k0, box_.nloc, grid_->N + 1, m1_ ? 1 : 0,
+        for (int v : {P, rank, N, box_.nxi, box_.k0, box_.nloc, grid_->N + 1, nm_,   // m_max (0 / 1: as QUARZ 2.0)
+                     
                       static_cast<int>(beams_.size()), laser_ ? 1 : 0})
             W.put(static_cast<int32_t>(v));
         W.put(static_cast<double>(t_));
@@ -456,7 +463,7 @@ void Simulation::read_checkpoint(const std::string& dir) {
     const ChkFile& c0 = files[0];
     // the box and the grid must be those of the checkpoint
     if (c0.M != grid_->N + 1 || c0.K != box_.nxi || std::abs(c0.dxi - box_.dxi) > 1e-12 * box_.dxi ||
-        std::abs(c0.xi_min - box_.xi_min) > 1e-12 || c0.m1 != (m1_ ? 1 : 0))
+        std::abs(c0.xi_min - box_.xi_min) > 1e-12 || c0.m1 != nm_)
         throw std::runtime_error("restart: the radial grid, the xi box or the modes differ from the checkpoint " + dir);
     if (c0.names.size() != beams_.size()) throw std::runtime_error("restart: the beams differ from the checkpoint");
     for (size_t b = 0; b < beams_.size(); ++b)
@@ -484,15 +491,19 @@ void Simulation::read_checkpoint(const std::string& dir) {
     }
     if (laser_) {
         const int M = grid_->N + 1, KL = box_.nloc, k0 = box_.k0;
-        View3D a("restart.a", KL, M, 2);
+        const int nc = static_cast<int>(laser_->envelope().extent(2));   // 2 (2 laser.m_max + 1)
+        View3D a("restart.a", KL, M, nc);
         auto h = Kokkos::create_mirror_view(a);
-        for (const auto& f : files)
+        for (const auto& f : files) {
+            if (f.env.size() != static_cast<size_t>(f.nloc) * M * nc)
+                throw std::runtime_error("restart: the laser envelope of the checkpoint has another number of modes (laser.m_max)");
             for (int kf = 0; kf < f.nloc; ++kf) {
                 const int kl = f.k0 + kf - k0;
                 if (kl < 0 || kl >= KL) continue;
                 for (int j = 0; j < M; ++j)
-                    for (int c = 0; c < 2; ++c) h(kl, j, c) = f.env[(static_cast<size_t>(kf) * M + j) * 2 + c];
+                    for (int c = 0; c < nc; ++c) h(kl, j, c) = f.env[(static_cast<size_t>(kf) * M + j) * nc + c];
             }
+        }
         Kokkos::deep_copy(a, h);
         laser_->restore(a);
     }
@@ -575,7 +586,7 @@ void Simulation::open_boundary_write() {
         std::fwrite(BMAGIC, 1, 8, bwf_);
         bput<int32_t>(bwf_, 1);
         bput<int32_t>(bwf_, M);
-        bput<int32_t>(bwf_, m1_ ? 1 : 0);
+        bput<int32_t>(bwf_, nm_);   // m_max
         int ns = 0;
         for (auto& s : species_) if (s->mobile()) ++ns;
         bput<int32_t>(bwf_, ns);
@@ -596,15 +607,15 @@ void Simulation::write_boundary(int n) {
     for (auto& sp : species_)
         if (sp->mobile()) sp->pack_state(d);
     const int M = grid_->N + 1;
-    for (View1D v : {fld_.bp.r0, fld_.bp.i0, fld_.bp.r1, fld_.bp.i1, fld_.bp.r2, fld_.bp.i2}) {
-        auto h = Kokkos::create_mirror_view_and_copy(HostSpace(), v);
-        d.insert(d.end(), h.data(), h.data() + M);
+    {   // B+, all vector modes
+        auto h = Kokkos::create_mirror_view_and_copy(HostSpace(), fld_.bp.c);
+        d.insert(d.end(), h.data(), h.data() + h.size());
     }
     // beam charge in the last slice: stage 2 has no beam upstream, so it should be ~0 there
     std::vector<double> g;
     get_last_rhot(g);
     double rb = 0;
-    for (int j = 0; j < M; ++j) rb = std::max(rb, std::abs(g[static_cast<size_t>(B_NC1) * j + B_RT0]));
+    for (int j = 0; j < M; ++j) rb = std::max(rb, std::abs(g[static_cast<size_t>(b_guard(nm_)) * j + B_RT0]));
     bput<double>(bwf_, t_);
     bput<int64_t>(bwf_, n);
     bput<int64_t>(bwf_, static_cast<int64_t>(d.size()));
@@ -632,7 +643,7 @@ void Simulation::open_boundary_read() {
     bool gridok = M == grid_->N + 1;
     for (int j = 0; gridok && j < M; ++j) gridok = std::abs(r[j] - grid_->r[j]) <= 1e-12 * (1 + std::abs(r[j]));
     if (!gridok) throw std::runtime_error("boundary.read: the radial grid differs from the stage-1 grid");
-    if (m1 != (m1_ ? 1 : 0)) throw std::runtime_error("boundary.read: 'modes' differs from stage 1");
+    if (m1 != nm_) throw std::runtime_error("boundary.read: grid.m_max (modes) differs from stage 1");
     if (mine != sp) throw std::runtime_error("boundary.read: the mobile plasma species (or pusher.ab_order) differ from stage 1");
     if (std::abs(dxi - box_.dxi) > 1e-12 * dxi) throw std::runtime_error("boundary.read: xi.step differs from stage 1");
     if (std::abs(box_.xi_min - next) > 1e-9 * (1 + std::abs(next)))

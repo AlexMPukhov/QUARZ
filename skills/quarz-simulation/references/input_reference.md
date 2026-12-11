@@ -92,8 +92,8 @@ The generated grid is written to `out/grid.txt` (j, r_j, h_j, V_j).
 
 | key | default | meaning |
 |---|---|---|
-| `modes` | 0 | 0 = axisymmetric (m = 0), 1 = modes m = 0 and 1 |
-| `solver.picard` | 3 (modes=1) | Picard iterations for the χ₁ mode coupling of B⊥ |
+| `grid.m_max` (alias `modes`) | 0 | highest azimuthal mode M: modes m = 0 … M (0 = axisymmetric; at most 16) |
+| `solver.picard` | 3 (M ≥ 1) | Picard iterations for the χ_m mode coupling of B⊥ |
 | `xi.convention` | — (required) | must be `z-t`: states that the deck uses ξ = z − t (v2.0.0 and later). Decks without it are refused, so that a v1 deck (ξ = t − z) cannot run unnoticed; `tools/convert_deck.py` converts a v1 deck and adds the key |
 | `xi.min`, `xi.max`, `xi.step` | —, 0, — | box (ξ = z − t; the head of the box is at `xi.max`) and slice spacing Δξ. The slices are xi.max, xi.max − Δξ, … |
 | `time.dt`, `time.steps`, `time.start` | 0, 0, 0 | beam time step and number of steps (0 = one quasi-static solve). With `time.adaptive`, `time.dt` (if given) is the largest step |
@@ -159,7 +159,7 @@ Errors name the position, e.g. `parser: unknown symbol 'q' … at position 2 in 
 
 | key | default | meaning |
 |---|---|---|
-| `plasma.density(x,y,z)` | — | parsed density / n₀. It replaces `plasma.radial`, `rmax`, `channel_*` and the tables. z is the lab position of the box head (the plasma entering the box). With `modes = 0` its azimuthal average is used; with `modes = 1` its value at each particle, so its m = 1 part is kept. |
+| `plasma.density(x,y,z)` | — | parsed density / n₀. It replaces `plasma.radial`, `rmax`, `channel_*` and the tables. z is the lab position of the box head (the plasma entering the box). With M = 0 its azimuthal average is used; with M ≥ 1 its value at each particle, so its modes m ≤ M are kept. |
 | `<species>.density(x,y,z)` | — | the same, for one species only (e.g. a different ion profile) |
 | `plasma.species` | `electrons` | list of species names |
 | `plasma.radial` | `uniform` | `uniform` \| `channel` (n = 1 + depth·(r/r_c)²) \| `table` |
@@ -173,8 +173,8 @@ Errors name the position, e.g. `parser: unknown symbol 'q' … at position 2 in 
 | `<species>.mass` | 1 | mass in units of m_e |
 | `<species>.mobile` | 1 | 0 = static background |
 | `<species>.ppc` | 4 | rings per radial cell. Fine cells automatically get more rings per unit volume. 0 = initially empty (mobile species, e.g. to receive ionization electrons). |
-| `<species>.ntheta` | 1 (modes=0), 8 (modes=1) | particles per ring, at equidistant azimuths (≥ 4 with modes = 1) |
-| `<species>.uth` or `<species>.uth(x,y,z)` | 0 | isotropic thermal momentum spread (m_s c): a number or a function of position (z = lab position). With `modes = 0`, the rms over the ring is used. |
+| `<species>.ntheta` | 1 (M = 0), 4M + 4 (M ≥ 1) | particles per ring, at equidistant azimuths (≥ 2M + 2) |
+| `<species>.uth` or `<species>.uth(x,y,z)` | 0 | isotropic thermal momentum spread (m_s c): a number or a function of position (z = lab position). With M = 0, the rms over the ring is used. |
 | `<species>.u_drift` | 0 0 0 | momentum (m_s c) added at loading (tests, e.g. mono-energetic electrons); the stream density is `density`, the lab density density·γ/Δ |
 | `<species>.tail_dump` | 0 | 1 = write the particles at the end of the box to `tail_<species>_<step>.txt` (x y p_x p_y Δ w; last rank) |
 | `<species>.density` | 1 | density multiplier relative to the profile (e.g. 1/Z for ions) |
@@ -192,6 +192,10 @@ Errors name the position, e.g. `parser: unknown symbol 'q' … at position 2 in 
 | `laser.polarization` | `linear` | `linear` (⟨a²⟩ = \|â\|²/2) or `circular` (⟨a²⟩ = \|â\|²) |
 | `laser.l` | 0 | azimuthal index ℓ of a Laguerre–Gaussian vortex LG₀ℓ: â = a0 N_ℓ (√2 r/w0)^ℓ (1 + is)^{−(ℓ+1)} exp(−r²/(w0²(1 + is))) e^{iℓθ} × the ξ profile, s = −focus/Z_R; N_ℓ = (e/ℓ)^{ℓ/2}, so `laser.a0` is the peak of \|â\| (on the ring r = w0 (ℓ/2)^{1/2}). 0 = Gaussian |
 | `laser.p` | 0 | radial index of the LG mode; only 0 is implemented |
+| `laser.m_max` | 0 | azimuthal modes of the envelope, m = −L … L (L ≤ `grid.m_max`); 0 = axisymmetric envelope (section 1, "Azimuthal modes of the laser") |
+| `laser.x0`, `laser.y0` | 0 | transverse centre of the Gaussian / LG pulse (needs `laser.m_max` ≥ 1) |
+| `laser.angle_x`, `laser.angle_y` | 0 | propagation angles (rad) to the z axis: â × exp(ik₀(θ_x X + θ_y Y)), the centroid moves by θ_x t, θ_y t (paraxial; needs `laser.m_max` ≥ 1) |
+| `laser.picard` | 2 | Jacobi sweeps per slice for the coupling of the laser modes by χ_k, k ≠ 0 |
 | `laser.xi_scheme` | `bdf2` | ξ discretization of the envelope march: `bdf2` (second order, weakly dissipative, as in QuickPIC; default since 2026-11-10), `trapezoid` (neutral, second order; the earlier default), `euler` (first order) |
 | `laser.file` | — | LASY file (instead of `laser.a0`, `w0`, `L0`, `focus`, `polarization`); needs HDF5 ≥ 1.12 and `units.n0_cm3` |
 | `laser.file_z` | 0 | distance from the pulse centre at t = 0 to the file's plane (1/k_p; > 0: the pulse still travels to it) |
@@ -244,7 +248,7 @@ dephasing/depletion length. In the tests below, Δt ≤ Z_R/8 was sufficient.
 | `<species>.ionization.product` | `electrons` | species that receives the new electrons (mobile, negative; `ppc = 0` for an initially empty one) |
 | `<species>.trap` | 0 (1 if it receives delta electrons) | 1 = particles of this (mobile, non-ionizable) species that reach the quasi-static limit become beam particles (§1) |
 | `<species>.trap_beam` | `<species>_trapped` | name of that beam (created automatically; set its options under this name) |
-| `<species>.trap_nphi` | 1 | `modes = 0`: beam particles per converted ring (equidistant azimuths, random offset) |
+| `<species>.trap_nphi` | 1 | M = 0: beam particles per converted ring (equidistant azimuths, random offset) |
 | `<species>.ionization.field` | 1 | ADK by the plasma, beam and laser fields |
 | `<species>.ionization.impact` | 1 if a cross-section is known | beam impact ionization 0 → 1 |
 | `<species>.impact.M2`, `<species>.impact.C` | He, Ne, Ar, Kr, Xe, Rb: built in (§1) | Bethe parameters |
@@ -297,9 +301,9 @@ separate species.
 | `<beam>.rigid` | 0 | 1 = frozen beam |
 | `<beam>.passive` | 0 | 1 = test particles: pushed, but no charge or current deposited |
 | `<beam>.analytic` | 0 | 1 = noise-free rigid beam deposited analytically on the grid (gaussian/flattop, offsets and slopes allowed) |
-| `<beam>.x0`, `<beam>.y0` | 0 | transverse centroid offset (modes = 1) |
-| `<beam>.x_slope`, `<beam>.y_slope` | 0 | centroid tilt: x_c(ξ) = x0 + x_slope (ξ − ξ0) (modes = 1) |
-| `<beam>.xp0`, `<beam>.yp0` | 0 | centroid angle, p_x = p_z·xp0 (modes = 1) |
+| `<beam>.x0`, `<beam>.y0` | 0 | transverse centroid offset (M ≥ 1) |
+| `<beam>.x_slope`, `<beam>.y_slope` | 0 | centroid tilt: x_c(ξ) = x0 + x_slope (ξ − ξ0) (M ≥ 1) |
+| `<beam>.xp0`, `<beam>.yp0` | 0 | centroid angle, p_x = p_z·xp0 (M ≥ 1) |
 | `<beam>.nsym` | 1 | quiet start: replicate every particle at nsym azimuths (nparticles must be a multiple) |
 | `<beam>.mirror_y` | 0 | quiet start: also add the mirror image y → −y (keeps an x-only offset/tilt exactly y-symmetric) |
 | `<beam>.file` | | for `profile = file`: a text file with columns x y p_x p_y p_z ξ w, or a native particle dump `beam_<name>_NNNNNN.bin` of a QUARZ run (binary, about 8× faster to read; spins are kept if the beam has `<beam>.spin`). Units in both: x, y, ξ in c/ω_p (ξ = z − t), p in m_s c of the beam's species, w in n₀(c/ω_p)³, i.e. exactly the columns of the native dumps (openPMD particles differ: momentum in m_e c per physical particle, weighting in physical particles). v1.0 files (ξ = t − z; dumps without the `QUARZDMP` header are refused): `tools/convert_deck.py --beam-file` |
@@ -328,7 +332,7 @@ species block by block and keeps its slices. As with native dumps, the momenta o
 | `<beam>.xi_range` | — | ξ interval that is sampled (`lo hi`, lo < hi) |
 | `<beam>.r_max` | — | radius that is sampled |
 | `<beam>.ppc` | `1 1` | sub-rings per radial grid cell, sub-slices per ξ cell |
-| `<beam>.ntheta` | 1 (modes=0), 8 (modes=1) | particles per ring |
+| `<beam>.ntheta` | 1 (M = 0), 4M + 4 (M ≥ 1) | particles per ring (≥ 2M + 2) |
 | `<beam>.rods` | 0 | > 0 (even): *rods*: that many momentum samples per radial position (antithetic pairs ±g, scaled to exact second moments per shell), each kept at every ξ. The transverse mixing of the rods then stays smooth along ξ: no macro-particle noise along the beam, also after the bunch has evolved (the default loader, with independent momenta per particle, is quiet at t = 0 but 10⁴–10⁵ times above the real shot noise after 1 m of drift; section 25). |
 | `<beam>.dr` | grid cells | radial shell width of the loader (default: the cells of the radial grid) |
 | `<beam>.shot_noise` | 0 | amplitude factor of the shot noise of the real particles (1 = physical, needs `units.n0_cm3`): the weight of every macro-particle (N = w n₀ (c/ω_p)³ real particles) is redrawn from Poisson(N) (Gaussian above N = 100). Each phase-space cell then has the count noise of the real beam: the right noise power at every k up to 1/dξ and for every radial kernel (section 25). For the self-modulation instability without a seed. |
@@ -355,7 +359,7 @@ density are skipped.
 | `output.every` | 1 | write fields every n steps (0 = never) |
 | `output.field_files` | 1 | 0: do not write the 2D field files `fields_*.bin` at these steps, only the on-axis data `axis_*.txt` (long runs, fine Δξ) |
 | `output.beam_every` | 0 | write beam particles every n steps |
-| `output.fields` | `all` | field components of the main output: `all`, `none`, or a list of `psi ez er eth br bth bz ne ni rhob nz_<species> a` (`a` = laser envelope; with m = 1 a name includes its `_c`, `_s` parts) |
+| `output.fields` | `all` | field components of the main output: `all`, `none`, or a list of `psi ez er eth br bth bz ne ni rhob nz_<species> a` (`a` = laser envelope; with M ≥ 1 a name includes its mode parts `_c`, `_s`, `_c2`, `_s2`, …) |
 | `output.beams` | `all` | beams whose particles are written: `all`, `none` or a list of names |
 | `output.rmax` | R | write the fields only for r ≤ rmax (up to the first node ≥ rmax); also limits the uniform openPMD grid |
 | `output.xi_stride` | 1 | write every n-th slice, counted from the head (ξ = ξ_max, ξ_max − nΔξ, …) |

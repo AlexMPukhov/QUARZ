@@ -36,7 +36,7 @@ public:
     // qm != nullptr: an initially empty beam with charge qm[0] and mass qm[1] (trapped plasma
     // particles); the pusher, spin and scattering keys of <name> still apply
     // tau_default_s: proper lifetime (s) used if the deck gives no <name>.lifetime (daughter beams)
-    Beam(const Config& cfg, const std::string& name, const RadialGrid& grid, const BeamGrid& bg, bool mode1,
+    Beam(const Config& cfg, const std::string& name, const RadialGrid& grid, const BeamGrid& bg, int m_max,
          const double* qm = nullptr, double tau_default_s = 0);
 
     // add this beam's sources to src(xi, r, comp)  (layout BeamComp)
@@ -168,7 +168,8 @@ private:
     std::string name_;
     const RadialGrid& grid_;
     BeamGrid bg_;
-    bool m1_ = false;
+    bool m1_ = false;   // m_max >= 1
+    int nm_ = 0;        // m_max: azimuthal modes 0 .. nm_
     Real q_ = -1, m_ = 1;
     double gref_ = 0, xiref_ = 0;   // reference values for the moment sums
     void set_reference();

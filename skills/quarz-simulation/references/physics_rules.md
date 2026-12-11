@@ -5,9 +5,9 @@
 - Quasi-static: for every beam time step the plasma is swept slice by slice from the head of the box
   (`xi.max`) to its tail, with the beams frozen. Then the beams are pushed by `time.dt` in the stored fields.
   All slow-time derivatives of the plasma response are dropped.
-- Geometry: (r, theta, xi) with azimuthal modes m = 0 (`modes = 0`, axisymmetric) or m = 0 and 1 (`modes = 1`).
+- Geometry: (r, theta, xi) with azimuthal modes m = 0 .. M (`grid.m_max = M`; 0 = axisymmetric). Every mode uses the same radial grid.
 - Radial grid: any monotone set of nodes (`grid.type = regions`), a conducting wall at `grid.rmax`.
-- Plasma particles are rings (with `modes = 1`: several particles per ring); beams are 3D macro-particles.
+- Plasma particles are rings (with `grid.m_max = M >= 1`: `ntheta` = 4M + 4 particles per ring); beams are 3D macro-particles.
 - Lasers: envelope model (ponderomotive force on the plasma, envelope equation for the pulse).
 - Units: lengths c/omega_p, times 1/omega_p, densities n0, momenta m c of the species, fields m_e c omega_p / e.
   xi = z - ct: the beams move towards +xi, the head is at the largest xi.
@@ -17,7 +17,7 @@
 | can | cannot |
 |---|---|
 | wakes of electron, positron, proton, muon beams; several beams | trapped plasma electrons as plasma (removed, or handed to a beam with `<species>.trap`) |
-| self-modulation, hosing (m = 1), beam loading, ion motion | m >= 2: elliptical beams, offsets comparable to the beam size |
+| self-modulation, hosing (m = 1 .. M), beam loading, ion motion; elliptical beams and offsets comparable to the beam size with M >= 2 (converge in M) | azimuthal structure of the laser envelope (the laser drives m = 0 only) |
 | plasma profiles in r and z, formulas, finite columns | radiation, the laser carrier, backward waves, reflection |
 | laser envelope, Laguerre-Gaussian vortex, LASY files | few-cycle pulses, strong red-shift of a depleted pulse |
 | field and impact ionization, ionization injection into a beam | recombination; laser energy loss to ionization |
@@ -79,7 +79,7 @@
 - Guide values measured with the examples (308 radial cells): 6000 slices, 4 rings per cell: 0.6 s per sweep
   on 8 threads; 20000 slices: 5 s on 16 threads; 64 rings per cell instead of 4 cost 5 times as much;
   20000 slices with 512 radial cells, 4 rings per cell: 5.8 s on 32 threads.
-  `modes = 1`: about ten times more.
+  `grid.m_max = 1`: about ten times more; M = 2: twice M = 1; M = 3: about four times M = 1.
 - A field file: slices x radial nodes x components x 8 bytes (all 10 components of a 20000 x 308 grid: 490 MB).
   `output.fields`, `output.rmax`, `output.xi_stride` reduce it; `output.field_files = 0` keeps only the on-axis
   files.
