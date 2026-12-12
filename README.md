@@ -2059,6 +2059,7 @@ planes), thick-lens matrices, closed formulas.
 | delay against momentum (± 5 %) | closed formula to 2.4·10⁻¹⁵ m; geometric part ∝ p^−2.014 (p⁻² for small bends) |
 | slit of ± 6 mm behind the dogleg, 20 000 pions with ± 5 % momentum | 9384 pass, laboratory-frame integration 9384 (the same particles); dispersion −0.2522 m, band ± 2.38 % |
 | quadrupole triplet (60 T/m, 1 GeV/c ± 2 %, `substeps = 2000`), electrons and positrons | positions and angles against the thick-lens matrices to 1.1·10⁻⁶ and 1.5·10⁻⁶ (relative to the largest); the planes exchange with the charge |
+| sextupole (3000 T/m², 0.2 m) in a line, electrons of 1 GeV/c ± 2 % with offsets of 2 mm | positions and angles against the Lorentz force integrated along the axis (Runge–Kutta) to 2.9·10⁻⁹ and 7.0·10⁻⁹ (relative to the largest); the kicks are those of the thin lens, −(K/2)(x² − y²) and K x y, to 4 % of the largest (3.5 mrad; the rest is the thickness of the magnet) |
 | rectangular dipole (5 m, 0.2 rad): motion across the bend plane against edge lens, drift, edge lens | y to 7·10⁻⁹, y′ to 7·10⁻⁸; in the bend plane the reference leaves on the axis to 5·10⁻¹² c/ω_p |
 | decay in a line: 200 000 pions of 5.58 GeV/c over a drift of 30 m | 181 983 arrive (0.90992; exp(−L/(u c τ)) = 0.90833, 3 σ = 0.0019; two other seeds 0.9075, 0.9076), 18 017 muons arrive in the daughter beam (sum 200 000); muon energy / pion energy: mean 0.7855 (two-body 0.7865), range 0.5732 … 0.9999 (0.5731 … 1) |
 | delay of the pions by their velocity over 30 m | 176.567973 c/ω_p; L (1/β − 1) = 176.568141 |

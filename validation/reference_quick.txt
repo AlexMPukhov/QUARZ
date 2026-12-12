@@ -511,9 +511,10 @@ out_opmd_nat vs out_opmd_p2n: iterations [0, 2], max rel diff 0.00e+00
   kam through the dogleg (radius 5 m, 0.1 rad, leg 2 m): 400 particles, positions and delays against the lab-frame integration: max error 3.8e-10 c/omega_p, momenta 3.0e-14 (relative); delays 0.02187 ... 0.03477 m
   delay against momentum (+-5 %): max error against the closed formula 2.4e-15 m; geometric part 0.01293 m at -5 %, 0.01057 m at +5 % of momentum: ~ p^-2.014 (1/p^2 for small bends)
   slit of +-6 mm behind the dogleg: 9384 of 20000 pass, lab-frame integration 9384; dispersion there -0.2522 m (momentum band passed +-2.379 %)
- (d) quadrupole triplet and rectangular dipole in a line:
+ (d) quadrupole triplet, sextupole and rectangular dipole in a line:
   triplet (60 T/m, 1 GeV/c +- 2 %), electrons: positions against the thick-lens matrices 1.1e-06, angles 1.1e-06 (relative to the largest)
   triplet (60 T/m, 1 GeV/c +- 2 %), positrons (planes exchanged): positions against the thick-lens matrices 1.0e-06, angles 1.5e-06 (relative to the largest)
+  sextupole (3000 T/m^2, 0.2 m, electrons of 1 GeV/c +- 2 %): positions against the integrated Lorentz force 2.9e-09, angles 7.0e-09 (relative to the largest); kicks against the thin lens: 3.9e-02 of the largest kick (3.47 mrad)
   rectangular dipole (5 m, 0.2 rad) across the bend plane against edge lens - drift - edge lens: y 6.6e-09, y' 7.1e-08 (relative; the drift taken along the arc, error of order y'^2)
     in the bend plane: x of the on-axis reference 5.5e-12 c/omega_p, x' 2.8e-17
  (e) decay in flight in a line, the muons arrive in the daughter beam:
