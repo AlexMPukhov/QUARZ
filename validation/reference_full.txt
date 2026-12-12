@@ -97,6 +97,12 @@ out_opmd_nat vs out_opmd_p2n: iterations [0, 2, 4], max rel diff 0.00e+00
     xi - xi0 = +0.00:  code 4.997   exact 4.997
     xi - xi0 = -1.50:  code 5.000   exact 5.000
   mean p_perp^2 of the born electrons: code 1.8390e-04   test particles (p = -a(t_birth)) 1.8754e-04   (ratio 0.981; for comparison <a^2> at the pulse peak 5.0e-03)
+ ionization losses of the laser (H, a0 = 0.012): laser energy vs the sum over the born electrons:
+  losses on:  dW/W = -3.3889e-03, predicted -dt sum w (Ip + p_d^2/2) = -3.3836e-03 (Ip 2.990e-03, drift 3.935e-04; 11528 births): ratio - 1 = +1.57e-03
+  losses off: dW/W = +2.3391e-03, predicted +dt sum w <a^2>/2 = +2.3448e-03: ratio - 1 = -2.43e-03; photon number dN/N = -6.69e-08
+  pre-ionized plasma: dW/W = -2.56e-07, dN/N = -7.48e-09
+  losses without Ip: dW/W = -4.0845e-04, predicted -dt sum w p_d^2/2 = -4.0270e-04: difference / full loss = -1.70e-03
+ionization losses: ok
  impact ionization of Ar by a rigid 400 GeV proton beam (Bethe, M^2 = 4.22, C = 37.93; nsplit = 2000):
   sigma = 1.5896e-18 cm^2,  dP/dxi = 2.6712e-05 n_b
   total ionized charge at the end of the box: code 6.34743e-02   analytic 6.29239e-02   (rel. diff +8.7e-03)
