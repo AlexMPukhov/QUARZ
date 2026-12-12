@@ -480,7 +480,7 @@ to the first step plane at or behind it (exact for a field-free gap), with the d
 Δξ = −(1/β_z − 1) Δz of each particle. No decay is applied over this short drift (less than one
 step).
 
-*3. Transport lines* (blocks `line`, `dipole`, `drift`, `slit`, `aperture`, and `quadrupole`,
+*3. Transport lines* (blocks `line`, `dipole`, `drift`, `slit`, `aperture`, `sextupole`, and `quadrupole`,
 `plasma_lens`, `solenoid` without `z_start`; `<beam>.line = <name>`). A line may bend, so it cannot
 lie on the axis of the box. It is a transport of the beam in the frame of its own reference orbit,
 done once, before the beam is loaded: the particles as generated or read from a file are taken at
@@ -495,6 +495,9 @@ default 0). Each particle is followed singly:
   the thin vertical edge kick Δp_y = ∓ q B tan(e) y (edge focusing).
 - `quadrupole`, `plasma_lens`, `solenoid`: the fields of 1., integrated with `substeps` Boris
   steps per element (default 64).
+- `sextupole` (`length`, `strength` s): B = −s (x y, (x² − y²)/2, 0), integrated like the quadrupole.
+  A particle at the offset x₀ sees the quadrupole gradient s x₀, so a sextupole where the momenta are
+  spread across x (behind a dipole) corrects the chromatic error of the focusing.
 - `slit` (`x_min`, `x_max`, `y_min`, `y_max`) and `aperture` (`radius`) remove the particles
   outside; a slit behind a dipole selects the momentum.
 - Decay in flight with the survival probability exp(−t/(γτ)) over the time of flight of each
@@ -1130,7 +1133,7 @@ both names of one quantity is an error.
 | `<bunch>.species = electron \| positron \| proton \| antiproton \| muon- \| muon+ \| pion- \| pion+` | `<beam>.charge`, `<beam>.mass`, and `<beam>.lifetime` for muons and pions | short forms `e- e+ p pbar mu- mu+ pi- pi+`; any other particle: `particle.mass` and `particle.charge` (and `lifetime` if it decays), see §1 |
 | `<bunch>.particle.mass` (number in m_e, or `m_e m_mu m_pi m_p u MeV/c^2 GeV/c^2 kg`), `<bunch>.particle.charge` (in e, not 0) | `<beam>.mass`, `<beam>.charge` (numbers) | mass and charge of ONE particle, instead of `species` (both together: error) |
 | `<bunch>.decay = on \| off`, `<bunch>.decay_products = on \| off`, `<bunch>.lifetime`, `<bunch>.product_lifetime` | the same keys (`1`, `0`, `remove`, `weight` also accepted for `decay`); `<beam>_mu.lifetime` | decay in flight and its charged products, §1; daughter beams `<name>_mu`, `<name>_e`, `<name>_mu_e` |
-| `quadrupole { … }`, `plasma_lens { … }`, `solenoid { … }` with `z_start`, `length`, `gradient` / `field` | the same blocks, optionally named | magnetic elements on the axis; `line`, `dipole`, `drift`, `slit`, `aperture`, `<beam>.line`, `<beam>.z_start`: §1, names for the whole VLPL family |
+| `quadrupole { … }`, `plasma_lens { … }`, `solenoid { … }` with `z_start`, `length`, `gradient` / `field` | the same blocks, optionally named | magnetic elements on the axis; `line`, `dipole`, `sextupole`, `drift`, `slit`, `aperture`, `<beam>.line`, `<beam>.z_start`: §1, names for the whole VLPL family |
 | `<bunch>.charge` **with a unit** (`fC pC nC`) | `<beam>.n0` | total charge of a `gaussian` or `flattop` bunch (inside its cut); needs the reference density. A plain number stays the charge number of the particles |
 | `<bunch>.energy` (`eV … TeV`) | `<beam>.gamma` | kinetic energy: γ = 1 + E/(m c²) |
 | `<bunch>.energy_spread` | `<beam>.espread` | |
@@ -1415,6 +1418,7 @@ may be omitted for an element on the axis; lengths with a unit or in c/ω_p)
 | `slit <name> { x_min; x_max; y_min; y_max }` | open | particles outside are removed (x in the bend plane) |
 | `aperture <name> { radius }` | | particles with r > `radius` are removed |
 | `quadrupole`, `plasma_lens`, `solenoid` in a line | | the same keys without `z_start`: an element named in the `elements` of a line belongs to the line and is placed by its order |
+| `sextupole <name> { length; strength }` | | in a line only: B = −s (x y, (x² − y²)/2, 0), x in the bend plane; `strength` s = ∂²B_y/∂x² in `T/m^2`, `T/cm^2`, `T/mm^2`, `kT/m^2` (needs `units.n0`) or normalized. At the offset x₀ it acts as a quadrupole of gradient s x₀: behind a dipole, where x₀ = D δ, it corrects the dependence of the focusing on the momentum |
 
 Decks of GEM-PIC-RZ with `quadrupole { … }`, `plasma_lens { … }`, `solenoid { … }` on the axis
 use the same block and key names. Differences, with their reasons: QUARZ has no sub-stepping of the beam push

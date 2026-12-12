@@ -139,11 +139,12 @@ def make(d):
     # sextupole: electrons of 1 GeV/c +- 2 %, offsets of 2 mm, angles of 1 mrad
     q, m = SPEC["e"]
     n = 300
-    p = 1000.0 * (1 + 0.02 * rng.uniform(-1, 1, n))
-    ax = 1e-3 * rng.normal(size=n); ay = 1e-3 * rng.normal(size=n)
+    r8 = np.random.default_rng(8)                       # (its own generator: the files below stay as they were)
+    p = 1000.0 * (1 + 0.02 * r8.uniform(-1, 1, n))
+    ax = 1e-3 * r8.normal(size=n); ay = 1e-3 * r8.normal(size=n)
     uz = p / ME / np.sqrt(1 + ax**2 + ay**2)
-    write(os.path.join(d, "sx.txt"), np.column_stack([2e-3 * KP * rng.normal(size=n), 2e-3 * KP * rng.normal(size=n), uz * ax, uz * ay, uz,
-                                                       rng.uniform(-3, -1, n), np.full(n, 1e-6)]))
+    write(os.path.join(d, "sx.txt"), np.column_stack([2e-3 * KP * r8.normal(size=n), 2e-3 * KP * r8.normal(size=n), uz * ax, uz * ay, uz,
+                                                       r8.uniform(-3, -1, n), np.full(n, 1e-6)]))
     # bend: the reference pion with offsets and angles across the bend plane
     q, m = SPEC["pim"]
     y0 = np.array([0, 1e-3, -2e-3, 1e-3, 0]) * KP; yp0 = np.array([0, 0, 0, 1e-3, -1e-3])
