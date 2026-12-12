@@ -82,7 +82,7 @@ Config::Config(const std::string& filename) {
                     // beam-line elements and lines (BeamLine.hpp): "quadrupole {" (several blocks of a kind are
                     // allowed, as in GEM-PIC-RZ: the 2nd is named quadrupole#2, ...) or "quadrupole <name> {"
                     static const char* const kinds[] = {"quadrupole", "plasma_lens", "solenoid", "dipole", "drift",
-                                                        "slit", "aperture"};
+                                                        "slit", "aperture", "sextupole"};
                     bool element = false;
                     if (outer.empty() && !w.empty())
                         for (const char* k : kinds) element = element || w[0] == k;
@@ -114,7 +114,7 @@ Config::Config(const std::string& filename) {
                     } else
                         err("block header '" + trim(s.substr(0, br)) + " {': expected '<name> {' or, at the top level, "
                             "'bunch <name> {', 'species <name> {', 'diag <name> {', 'line <name> {', or a beam-line "
-                            "element 'quadrupole|plasma_lens|solenoid|dipole|drift|slit|aperture [<name>] {'");
+                            "element 'quadrupole|sextupole|plasma_lens|solenoid|dipole|drift|slit|aperture [<name>] {'");
                     opened.push_back(lineno);
                     s = trim(s.substr(br + 1));
                     continue;

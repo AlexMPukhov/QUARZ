@@ -60,6 +60,16 @@ double read_gradient(const Config& cfg, const std::string& key) {
     return v * 1.75882001076e11 / wp * 2.99792458e8 / wp;
 }
 
+// sextupole strength s = d^2 B_y / dx^2: T/m^2 T/cm^2 T/mm^2 kT/m^2 -> normalized field per (c/omega_p)^2
+double read_strength(const Config& cfg, const std::string& key) {
+    static const char* const names[] = {"T/m^2", "T/cm^2", "T/mm^2", "kT/m^2"};
+    static const double fac[] = {1.0, 1e4, 1e6, 1e3};
+    double v;
+    if (!unit_value(cfg.get_string(key), names, fac, 4, v, key)) return v;
+    const double wp = omega_p(cfg, key), d = 2.99792458e8 / wp;
+    return v * 1.75882001076e11 / wp * d * d;
+}
+
 // momentum: eV/c ... TeV/c -> p / (m c) of a particle of mass m (m_e); plain number: already p / (m c)
 double read_momentum(const Config& cfg, const std::string& key, double m) {
     static const char* const names[] = {"eV/c", "keV/c", "MeV/c", "GeV/c", "TeV/c"};
@@ -71,7 +81,7 @@ double read_momentum(const Config& cfg, const std::string& key, double m) {
 
 std::string kind_of(const Config& cfg, const std::string& name, const std::string& user) {
     if (!cfg.has(name + ".element"))
-        throw std::runtime_error(user + ": there is no beam-line element '" + name + "' (blocks quadrupole, plasma_lens, "
+        throw std::runtime_error(user + ": there is no beam-line element '" + name + "' (blocks quadrupole, sextupole, plasma_lens, "
                                  "solenoid, dipole, drift, slit, aperture, each '<kind> <name> { ... }')");
     return cfg.get_string(name + ".element");
 }
@@ -99,7 +109,7 @@ std::vector<BoxElement> read_box_elements(const Config& cfg) {
         }
         if (kind != "quadrupole" && kind != "plasma_lens" && kind != "solenoid")
             throw std::runtime_error("element '" + n + "' (" + kind + ") is not part of a line. On the axis of the run only "
-                                     "quadrupole, plasma_lens and solenoid act (with z_start); dipole, drift, slit and aperture "
+                                     "quadrupole, plasma_lens and solenoid act (with z_start); dipole, sextupole, drift, slit and aperture "
                                      "belong to a line (line <name> { elements = ... })");
         BoxElement e;
         e.name = n;
@@ -220,6 +230,11 @@ BeamLine::BeamLine(const Config& cfg, const std::string& name, double q, double 
                 e.ramp = cfg.get_double(n + ".ramp", 0.0);
                 if (e.ramp < 0 || 2 * e.ramp > e.L) throw std::runtime_error(n + ".ramp: need 0 <= 2 ramp <= length");
             }
+        } else if (kind == "sextupole") {
+            e.kind = Sext;
+            e.L = cfg.get_double(n + ".length");
+            if (!(e.L > 0)) throw std::runtime_error(n + ".length must be positive");
+            e.B = read_strength(cfg, n + ".strength");
         } else if (kind == "slit") {
             e.kind = Slit;
             const bool hx = cfg.has(n + ".x_min") || cfg.has(n + ".x_max"), hy = cfg.has(n + ".y_min") || cfg.has(n + ".y_max");
@@ -277,7 +292,7 @@ bool BeamLine::through(LineParticle& s, Element& e, double f0, double f1) const 
         return f1 < 1 || (s.x > e.xlo && s.x < e.xhi && s.y > e.ylo && s.y < e.yhi);
     case Aperture:
         return f1 < 1 || s.x * s.x + s.y * s.y < e.rad2;
-    case Quad: case Lens: case Solenoid: {
+    case Quad: case Lens: case Solenoid: case Sext: {
         const int kind = e.kind == Quad ? EXT_QUAD : (e.kind == Lens ? EXT_LENS : EXT_SOLENOID);
         const int i0 = static_cast<int>(std::lround(f0 * e.nsub)), i1 = static_cast<int>(std::lround(f1 * e.nsub));
         const double h = e.L / e.nsub, qm = s.q / s.m;
@@ -287,8 +302,12 @@ bool BeamLine::through(LineParticle& s, Element& e, double f0, double f1) const 
             double dt = 0.5 * h * gg / s.us;
             s.x += s.ux / gg * dt; s.y += s.uy / gg * dt; s.t += dt;
             Real Bx = 0, By = 0, Bz = 0;
-            ext_field(kind, Real(0), Real(e.L), Real(e.B), Real(e.R2), Real(e.ramp), Real(i * h), Real((i + 1) * h),
-                      Real(s.x), Real(s.y), Bx, By, Bz);
+            if (e.kind == Sext) {
+                Bx = Real(-e.B * s.x * s.y);
+                By = Real(-0.5 * e.B * (s.x * s.x - s.y * s.y));
+            } else
+                ext_field(kind, Real(0), Real(e.L), Real(e.B), Real(e.R2), Real(e.ramp), Real(i * h), Real((i + 1) * h),
+                          Real(s.x), Real(s.y), Bx, By, Bz);
             // Boris rotation over the time of the sub-step
             const double tk = h * gg / s.us;
             const double tx = 0.5 * qm * Bx * tk / gg, ty = 0.5 * qm * By * tk / gg, tz = 0.5 * qm * Bz * tk / gg;
@@ -445,7 +464,7 @@ std::string BeamLine::describe() const {
     o << std::setprecision(8);
     o << "line '" << name_ << "': reference particle charge " << q0_ << " e, mass " << m0_ << " m_e, p = " << u0_
       << " m c; " << el_.size() << " elements\n";
-    static const char* const kn[] = {"drift", "dipole", "quadrupole", "plasma lens", "solenoid", "slit", "aperture"};
+    static const char* const kn[] = {"drift", "dipole", "quadrupole", "plasma lens", "solenoid", "slit", "aperture", "sextupole"};
     for (const auto& e : el_) {
         o << "    " << std::setw(11) << kn[e.kind] << " '" << e.name << "': length " << e.L;
         if (e.kind == Dipole)

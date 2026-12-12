@@ -9,7 +9,8 @@
 //     orbit of the line. For beam lines that leave the axis of the run (dipoles: doglegs, chicanes, spectrometers).
 //     Elements of a line follow each other along the reference orbit (their order in `elements`, their `length`):
 //     drift, dipole (hard edge, exact arcs of a circle for every momentum, mass and charge), quadrupole, plasma_lens,
-//     solenoid (thick, integrated in sub-steps), slit and aperture (thin). Decay in flight and the decay products
+//     solenoid, sextupole (thick, integrated in sub-steps; sextupole: B_x = -s x y, B_y = -(s / 2) (x^2 - y^2), the
+//     quadrupole of gradient s x0 at the offset x0), slit and aperture (thin). Decay in flight and the decay products
 //     are followed along the line.
 #pragma once
 
@@ -115,12 +116,12 @@ public:
     std::string describe() const;
 
 private:
-    enum Kind { Drift, Dipole, Quad, Lens, Solenoid, Slit, Aperture };
+    enum Kind { Drift, Dipole, Quad, Lens, Solenoid, Slit, Aperture, Sext };
     struct Element {
         Kind kind = Drift;
         std::string name;
         double L = 0;          // length along the reference orbit
-        double B = 0;          // dipole: field (normalized); others: gradient / field
+        double B = 0;          // dipole: field (normalized); others: gradient / field / sextupole strength
         bool rect = false;     // dipole: rectangular magnet (parallel faces), else sector
         double rho0 = 0;       // dipole: signed radius of the reference orbit
         double ae = 0;         // dipole: direction angle of the reference orbit at the exit (entrance: 0)
