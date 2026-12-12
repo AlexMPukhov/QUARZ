@@ -1041,9 +1041,10 @@ sec33() {
     for n in pim pip kam; do python3 transport_check.py dogleg out_tr_line out_tr_src $n; done
     python3 transport_check.py mono out_tr_line out_tr_src
     python3 transport_check.py slit out_tr_line out_tr_src
-    echo " (d) quadrupole triplet and rectangular dipole in a line:"
+    echo " (d) quadrupole triplet, sextupole and rectangular dipole in a line:"
     python3 transport_check.py triplet out_tr_line out_tr_src e
     python3 transport_check.py triplet out_tr_line out_tr_src p
+    python3 transport_check.py sext out_tr_line out_tr_src
     python3 transport_check.py bend out_tr_line out_tr_src
     echo " (e) decay in flight in a line, the muons arrive in the daughter beam:"
     python3 transport_check.py decay out_tr_line out_tr_src

@@ -33,6 +33,8 @@ quadrupole Q1 { length = 0.1 m; gradient = 60 T/m }
 quadrupole Q2 { length = 0.2 m; gradient = -60 T/m }
 quadrupole Q3 { length = 0.1 m; gradient = 60 T/m }
 line tri  { species = electron; momentum = 1 GeV/c; elements = t0 Q1 t1 Q2 t2 Q3 t3; substeps = 2000 }
+sextupole SX { length = 0.2 m; strength = 3000 T/m^2 }
+line sxl  { species = electron; momentum = 1 GeV/c; elements = t0 SX t3; substeps = 2000 }
 
 dipole BR { length = 0.9983341664682815 m; angle = 0.2; shape = rectangular }
 line bl   { momentum = 5.58 GeV/c; elements = BR }
@@ -47,6 +49,7 @@ beam sl  { species = pion-; profile = file; file = out_tr_src/slit.txt; line = d
 beam mo  { species = pion-; profile = file; file = out_tr_src/slit.txt; line = dog;  decay = 0; passive = 1; scattering = 0 }
 beam e   { species = electron; profile = file; file = out_tr_src/tri_e.txt; line = tri; passive = 1; scattering = 0 }
 beam p   { species = positron; profile = file; file = out_tr_src/tri_p.txt; line = tri; passive = 1; scattering = 0 }
+beam sx  { species = electron; profile = file; file = out_tr_src/sx.txt; line = sxl; passive = 1; scattering = 0 }
 beam bd  { species = pion-; profile = file; file = out_tr_src/bd.txt; line = bl; decay = 0; passive = 1; scattering = 0 }
 beam pd  { species = pion-; profile = file; file = out_tr_src/dec.txt; line = dl; passive = 1; scattering = 0 }
 pd_mu.decay = 0

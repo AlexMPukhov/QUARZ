@@ -8,6 +8,7 @@
                                               laboratory frame (field slabs normal to z)
   transport_check.py slit OUT DIR             transmission of the momentum slit behind the dogleg
   transport_check.py triplet OUT DIR NAME     quadrupole triplet against the thick-lens matrices
+  transport_check.py sext OUT DIR             sextupole against the Lorentz force integrated along the axis
   transport_check.py bend OUT DIR             rectangular dipole across the bend plane against the textbook matrix
   transport_check.py decay OUT DIR            decay in a drift: survivors, muons, their energies
 """
@@ -135,6 +136,14 @@ def make(d):
         write(os.path.join(d, "tri_" + name + ".txt"),
               np.column_stack([2e-4 * KP * rng.normal(size=n), 2e-4 * KP * rng.normal(size=n), uz * ax, uz * ay, uz,
                                rng.uniform(-3, -1, n), np.full(n, 1e-6)]))
+    # sextupole: electrons of 1 GeV/c +- 2 %, offsets of 2 mm, angles of 1 mrad
+    q, m = SPEC["e"]
+    n = 300
+    p = 1000.0 * (1 + 0.02 * rng.uniform(-1, 1, n))
+    ax = 1e-3 * rng.normal(size=n); ay = 1e-3 * rng.normal(size=n)
+    uz = p / ME / np.sqrt(1 + ax**2 + ay**2)
+    write(os.path.join(d, "sx.txt"), np.column_stack([2e-3 * KP * rng.normal(size=n), 2e-3 * KP * rng.normal(size=n), uz * ax, uz * ay, uz,
+                                                       rng.uniform(-3, -1, n), np.full(n, 1e-6)]))
     # bend: the reference pion with offsets and angles across the bend plane
     q, m = SPEC["pim"]
     y0 = np.array([0, 1e-3, -2e-3, 1e-3, 0]) * KP; yp0 = np.array([0, 0, 0, 1e-3, -1e-3])
@@ -275,6 +284,36 @@ def triplet(out, d, name):
           % ("electrons" if name == "e" else "positrons (planes exchanged)", err, era))
 
 
+def sext(out, d):
+    """sextupole B = -s (x y, (x^2 - y^2) / 2, 0), 0.2 m, 3000 T/m^2, between drifts of 0.3 and 0.5 m: against the Lorentz
+    force integrated along the axis (Runge-Kutta), and the thin-lens kick"""
+    q, m = SPEC["e"]
+    src = np.loadtxt(os.path.join(d, "sx.txt"))
+    b = read_beam(os.path.join(out, "beam_sx_000000.bin"))
+    S, L = 3000.0, 0.2
+    sn = tesla(S) / KP**2                              # normalized field per (c/omega_p)^2
+    x, y, ux, uy, uz = src[:, :5].T.copy()
+    x = x + ux / uz * 0.3 * KP; y = y + uy / uz * 0.3 * KP
+    x0, y0, a0, b0 = x.copy(), y.copy(), ux / uz, uy / uz
+
+    def f(Y):
+        Bx, By = -sn * Y[0] * Y[1], -0.5 * sn * (Y[0]**2 - Y[1]**2)
+        return np.array([Y[2] / Y[4], Y[3] / Y[4], -(q / m) * By, (q / m) * Bx, (q / m) * (Y[2] * By - Y[3] * Bx) / Y[4]])
+    x, y, ux, uy, uz = rk4(f, np.array([x, y, ux, uy, uz]), L * KP / 2000, 2000)
+    x = x + ux / uz * 0.5 * KP; y = y + uy / uz * 0.5 * KP
+    sc = max(np.abs(x).max(), np.abs(y).max())
+    err = max(np.abs(b["x"] - x).max(), np.abs(b["y"] - y).max()) / sc
+    era = max(np.abs(b["px"] / b["pz"] - ux / uz).max(), np.abs(b["py"] / b["pz"] - uy / uz).max()) / max(np.abs(ux / uz).max(), np.abs(uy / uz).max())
+    # thin lens at the middle of the magnet: kicks -(K / 2) (x^2 - y^2) and K x y with K = -q s L / (B rho)
+    K = -q * S * L / brho(np.hypot(np.hypot(src[:, 2], src[:, 3]), src[:, 4]) * m * ME)
+    xm, ym = (x0 + a0 * 0.5 * L * KP) / KP, (y0 + b0 * 0.5 * L * KP) / KP
+    ka, kb = b["px"] / b["pz"] - a0, b["py"] / b["pz"] - b0
+    ta, tb = -0.5 * K * (xm**2 - ym**2), K * xm * ym
+    print("  sextupole (3000 T/m^2, 0.2 m, electrons of 1 GeV/c +- 2 %%): positions against the integrated Lorentz force %.1e, "
+          "angles %.1e (relative to the largest); kicks against the thin lens: %.1e of the largest kick (%.2f mrad)"
+          % (err, era, max(np.abs(ka - ta).max(), np.abs(kb - tb).max()) / np.abs(ta).max(), np.abs(ta).max() * 1e3))
+
+
 def bend(out, d):
     # rectangular magnet, radius 5 m, bend 0.2 rad: across the bend plane two thin lenses 1/f = tan(TH/2) / RHO around
     # a drift of the arc length
@@ -328,5 +367,6 @@ if __name__ == "__main__":
     elif a[1] == "slit": slit(a[2], a[3])
     elif a[1] == "mono": mono(a[2], a[3])
     elif a[1] == "triplet": triplet(a[2], a[3], a[4])
+    elif a[1] == "sext": sext(a[2], a[3])
     elif a[1] == "bend": bend(a[2], a[3])
     elif a[1] == "decay": decay(a[2], a[3])
