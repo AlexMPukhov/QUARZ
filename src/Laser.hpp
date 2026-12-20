@@ -48,6 +48,8 @@
 #include "SliceData.hpp"
 
 #include <array>
+#include <complex>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -100,7 +102,8 @@ public:
     std::vector<double> sums() const;
 
     // implementation of the azimuthal modes (public only because nvcc needs device lambdas in public functions)
-    void init_modes(const Config& cfg, const View3D& a0tmp, bool gaussian);
+    void init_modes(const Config& cfg, const View3D& a0tmp, bool gaussian,
+                    const std::function<std::complex<double>(int, double, double)>& comb = {});
     void prepare_slice_modes(int kl, SliceFields& f);
     void advance_modes(int kl, const MScalar& chi);
 

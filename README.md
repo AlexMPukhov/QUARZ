@@ -599,7 +599,12 @@ frequency shift (depletion).
   - the initial Gaussian / LG₀ℓ pulse is centred at (`laser.x0`, `laser.y0`) and multiplied by
     exp(ik₀(θ_x X + θ_y Y)) (paraxial tilt: the centroid moves by θ_x t, θ_y t); it is sampled at max(64, 16(L + 1))
     azimuths on every radial node and decomposed into the modes; the summary prints the part of ∫|â|² outside |m| ≤ L.
-    A vortex `laser.l = ℓ` (ℓ ≤ L) goes into the mode m = ℓ; a LASY file or a comb goes into m = 0;
+    A vortex `laser.l = ℓ` (ℓ ≤ L) goes into the mode m = ℓ; a LASY file goes into m = 0;
+  - a comb (`laser.comb_a`) goes into m = 0, unless `laser.x0`, `laser.y0`, `laser.angle_x` or `laser.angle_y` is
+    given (added 2026-12-20): then it is sampled and decomposed like the Gaussian, every line q tilted with its own
+    wavenumber, â_q × exp(i(k₀ + κ_q)(θ_x X + θ_y Y)), so that every line leaves at the angles θ_x, θ_y (pointing and
+    offset of a ladder drive with respect to the channel axis; the lines then oscillate about the axis at their own
+    frequencies 2/((k₀ + κ_q)w²) and separate transversely);
   - the ionization losses of the laser act as an absorbing χ on every mode with the azimuthal average of the loss;
   - `laser.m_max = 0` (default) is the m = 0 code above, bit-identical to the results before.
 
@@ -1274,8 +1279,8 @@ Errors name the position, e.g. `parser: unknown symbol 'q' … at position 2 in 
 | `laser.l` | 0 | azimuthal index ℓ of a Laguerre–Gaussian vortex LG₀ℓ: â = a0 N_ℓ (√2 r/w0)^ℓ (1 + is)^{−(ℓ+1)} exp(−r²/(w0²(1 + is))) e^{iℓθ} × the ξ profile, s = −focus/Z_R; N_ℓ = (e/ℓ)^{ℓ/2}, so `laser.a0` is the peak of \|â\| (on the ring r = w0 (ℓ/2)^{1/2}). 0 = Gaussian |
 | `laser.p` | 0 | radial index of the LG mode; only 0 is implemented |
 | `laser.m_max` | 0 | azimuthal modes of the envelope, m = −L … L (L ≤ `grid.m_max`); 0 = axisymmetric envelope (section 1, "Azimuthal modes of the laser") |
-| `laser.x0`, `laser.y0` | 0 | transverse centre of the Gaussian / LG pulse (needs `laser.m_max` ≥ 1) |
-| `laser.angle_x`, `laser.angle_y` | 0 | propagation angles (rad) to the z axis: â × exp(ik₀(θ_x X + θ_y Y)), the centroid moves by θ_x t, θ_y t (paraxial; needs `laser.m_max` ≥ 1) |
+| `laser.x0`, `laser.y0` | 0 | transverse centre of the Gaussian / LG pulse or of the comb (needs `laser.m_max` ≥ 1) |
+| `laser.angle_x`, `laser.angle_y` | 0 | propagation angles (rad) to the z axis: â × exp(ik₀(θ_x X + θ_y Y)) (comb: every line with its wavenumber k₀ + κ_q), the centroid moves by θ_x t, θ_y t (paraxial; needs `laser.m_max` ≥ 1) |
 | `laser.picard` | 2 | Jacobi sweeps per slice for the coupling of the laser modes by χ_k, k ≠ 0 |
 | `laser.xi_scheme` | `bdf2` | ξ discretization of the envelope march: `bdf2` (second order, weakly dissipative, as in QuickPIC; default since 2026-11-10), `trapezoid` (neutral, second order; the earlier default), `euler` (first order) |
 | `laser.file` | — | LASY file (instead of `laser.a0`, `w0`, `L0`, `focus`, `polarization`); needs HDF5 ≥ 1.12 and `units.n0_cm3` |
@@ -1795,6 +1800,7 @@ written together with the native files (`output.format = both`) and compared wit
 | MPI 2, 3 ranks vs serial (LWFA example, laser + witness) | bit-identical, incl. `laser.txt` |
 | Laser modes (`laser.m_max`, section 36, `laser_modes_check.py`): offset (0.5, −0.3) and tilted (0.01, 0.005 rad) Gaussian through the focus in vacuum, L = M = 8 | centroid vs x₀ + θ t: 3·10⁻⁴ w0 (x), 1.4·10⁻⁵ w0 (y); spot size about the centroid 7.7·10⁻⁴, peak 2.9·10⁻³ of the Gaussian beam; ∫\|â\|² 2·10⁻⁶; L = 5 the same (peak 4.4·10⁻³). A centred pulse with L = 2 equals the m = 0 envelope in every printed digit |
 | Laser modes: pulse offset by x₀ = w0/3 in the matched channel n = 1 + 4r²/w0⁴ (k₀ = 10, w0 = 3, L = 4 and 2, one oscillation period) | centroid vs the exact result of the envelope model (Ehrenfest: x₀ cos Ω_κt for every ξ-Fourier component κ, mass k₀ + κ, averaged over the pulse spectrum, Crank–Nicolson in t): 1.3·10⁻², 3.5·10⁻³, 1.5·10⁻³ of x₀ at Δt = 5, 2.5, 1.25 (second order); y stays 10⁻¹⁴; spot about the centroid within 0.8 % of w0. (x₀ cos(2t/(k₀w0²)) alone is off by 5 %: the ξ-spectrum dephases) |
+| Laser modes: comb of three lines (LG₀, LG₁, LG₂ at k₀ − 1, k₀, k₀ + 1, k₀ = 10, w = 3, a = 0.02, 0.015, 0.01), offset (0.5, −0.3) and tilted (0.004, 0.002 rad) in the matched channel, L = M = 3, one oscillation period (section 36, `comb_channel.in`) | centroid vs the evolution of every line in the Hermite–Gauss eigenmodes of the channel (Python, mass k₀ + κ_q + κ, averaged over the pulse spectrum and the lines): with the Crank–Nicolson phases of the run 1.8·10⁻³ / 1.6·10⁻³ of \|(x₀, y₀)\| at Δt = 4 / 2; exact in t 0.26 / 0.070 (second order: the high radial modes of LG₁, LG₂ make the time step matter); ∫\|â\|² 4·10⁻⁴. A centred comb (laser.x0 = 0, sampled into L = 2) equals the m = 0 comb in every printed digit |
 | Laser modes: linear wake of the pulse at (1, 0.5), a0 = 0.05, w0 = 3, L = 4, M = 8 | ψ vs the local linear theory (∂²_ξ + 1)ψ = ⟨a²⟩/2 at every (x, y), on the half lines θ = 0, π/2, π, 3π/2: 0.9 – 1.7·10⁻³ of ψ_max (centred m = 0 run: 1.6·10⁻³); this needs the azimuthal ponderomotive force on the plasma |
 | Laser modes: ponderomotive push of a beam (γ = 20, σ_r = 0.3, inside an a0 = 0.5 pulse, 20 steps): laser at x₀ = −0.5 (L = 4) with the beam on the axis vs a centred laser (m = 0 code) with the beam at +0.5 | beam displacement 2.2683·10⁻² vs 2.2682·10⁻² (10⁻⁵), γ 5·10⁻¹⁰, σ_x, σ_y 7·10⁻⁵ |
 | Laser modes: MPI and restart (reduced LWFA deck with the witness, a0 = 1.5, laser at x₀ = 0.5, L = M = 2, one OpenMP thread) | 3 ranks and a restart at step 2 bit-identical to the serial run (fields, particle dumps, `beams.txt`, `laser.txt`), as the same deck with the axisymmetric laser; GPU (RTX 5090) = CPU: `laser.txt` in every printed digit, fields 7·10⁻⁹, beam push 10⁻¹¹ |
