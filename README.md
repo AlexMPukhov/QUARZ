@@ -817,11 +817,23 @@ Transverse boundaries (`grid.x_boundary`):
   trapezoid rule (and handed to the next MPI rank); ⟨ψ⟩ = ∫⟨E_z⟩dξ. This is the 1D (k_x = 0) part of the wake, which
   a box with walls gets from its boundary layer instead.
 
-Not available in planar geometry (error at start): `grid.m_max` ≥ 1, `laser.m_max` ≥ 1, `laser.l`, `laser.file`, plasma declustering,
+Not available in planar geometry (error at start): `grid.m_max` ≥ 1, `laser.m_max` ≥ 1, `laser.l`, plasma declustering,
 openPMD field output (native output only), two-stage runs (`boundary.read/write`) with a periodic box.
 Comb lines (`laser.comb_a`) are Hermite–Gaussian modes in planar geometry: `laser.comb_p` = n of
 HG_n(x) = H_n(√2x/w)e^{−x²/w²}/(2ⁿn!)^{1/2} (normalized so that a_q is the peak of an HG₀ line of the same power per
-unit y), with the eigenvalue K = χ₀ + 2(2n + 1)/w² of the matched slab χ = χ₀(1 + x²/X²), X = w²/2. The Gaussian pulse
+unit y), with the eigenvalue K = χ₀ + 2(2n + 1)/w² of the matched slab χ = χ₀(1 + x²/X²), X = w²/2.
+Lines with any transverse profile (both geometries, added 2026-12-20): `laser.comb_file` is a text table with the columns
+x (planar; r in RZ) in 1/k_p and one real profile per column; line q uses the column `laser.comb_p` = c (0 = the first
+profile column), times a_q, interpolated linearly, zero outside the table, and `laser.comb_K` gives its eigenvalue K_q
+(which sets its wavenumber as above). The exact eigenmodes of any channel, e.g. the supermodes of coupled channels or the
+modes of a lattice, so launched stay in their mode (section 38). `tools/make_comb_profiles.py OUT "n(x)" X [--boundary
+wall|periodic] [--modes 0,1,..] [--w W]` writes such a table from a finite-difference solve of −u'' + n(x)u = Ku and prints
+the deck lines (with `--w` the profile has the power per unit y of an HG₀ line of width W and unit peak, so a_q has the
+meaning it has for HG lines).
+LASY files (`laser.file`, added 2026-12-20) in planar geometry: a cartesian file (t, y, x), cut at y = 0 (one y node, or
+linear interpolation to y = 0); every (ω, k_x) plane wave is propagated exactly in vacuum (a 1D Fourier transform in x
+instead of the Hankel transform), with the placement keys of RZ. A symmetric box keeps the even part only (the share of the
+file that is odd in x is reported; a warning above 10⁻³); odd pulses need `wall` or `periodic` boxes. The Gaussian pulse
 (`laser.a0`, `w0`) is the 1D-transverse Gaussian beam â = a₀(1 + is)^{−1/2}exp(−x²/(w₀²(1 + is))).
 Beams: Gaussian sheets (`<beam>.sigma_r` is σ_x, `<beam>.n0` the peak density; offsets `x0`, `x_slope`, `xp0` only in
 `wall` / `periodic` boxes; `nsym`, `mirror_y` not used; p_y = 0), parsed beams (`<beam>.density(x, y, xi)` at y = 0),
@@ -1296,6 +1308,8 @@ Errors name the position, e.g. `parser: unknown symbol 'q' … at position 2 in 
 | `laser.comb_p` | 0 … | radial index p of the LG_p mode of each line (list); planar geometry: n of HG_n(x) |
 | `laser.comb_phase` | 0 … | phase φ_q of each line (rad, list) |
 | `laser.comb_chi0` | 1 | χ on the axis for the line wavenumbers (K = χ₀ + 4(2p + 1)/w²) |
+| `laser.comb_file` | — | text table x (or r) and one transverse profile per column; line q uses column `comb_p` (needs `laser.comb_K`) |
+| `laser.comb_K` | — | eigenvalue K_q of each tabulated line (list; sets the wavenumber), e.g. from `tools/make_comb_profiles.py` |
 | `laser.fwhm` | — | comb: intensity FWHM of the envelope (1/k_p) |
 | `laser.sg` | 2 | comb: order of the super-Gaussian field envelope exp(−\|(ξ − ξ₀)/L\|^sg) |
 | `units.n0_cm3` | — | plasma density (needed with `laser.lambda0_um`; also gives SI units in openPMD output) |
@@ -1710,7 +1724,7 @@ All results can be reproduced with `validation/run_validation.sh`:
 
 ```bash
 cd validation
-./run_validation.sh -j 4 -c          # full suite (sections 1-37), compared with reference_full.txt
+./run_validation.sh -j 4 -c          # full suite (sections 1-38), compared with reference_full.txt
 ./run_validation.sh -q -j 4 -c       # quick regression test after code changes (~2 min on 2 cores)
 ./run_validation.sh -c 9 10          # selected sections only
 ```
@@ -2062,6 +2076,15 @@ linear laser wake, a scipy ODE for the 1D wake, finite-difference eigenvalues of
 | The same two lines in a periodic box of one lattice period, n = 1 + sin²(πx/40), mode projections on the lattice eigenmodes (lines separated by their ξ wavenumbers) | slip −3.968·10⁻³ vs −3.970·10⁻³ ω_p (trapezoid), −3.927·10⁻³ vs −3.929·10⁻³ (BDF2): difference 1.6·10⁻⁶ |
 | Periodic box with a laser (a₀ = 1), 3 MPI ranks vs serial; restart (laser + particle witness) | bit-identical |
 | RZ path: quick suite with the planar code vs main | identical output (sections 12 and 26 differ from their stored references on main already) |
+
+**Planar laser inputs** (section 38, `planar_file_check.py`; added 2026-12-20):
+
+| test | result |
+|---|---|
+| HG₀ pulse (k₀ = 20, w₀ = 2, a₀ = 0.1) from a cartesian LASY file written at the focus, file plane 40 ahead, symmetric box, through the focus vs the 1D Gaussian beam | spot size 9.7·10⁻⁴, peak (1 + s²)^(−1/4) 9.2·10⁻⁴, profile x⁰q^(−1/2)e^(−x²/(w₀²q)) at s = 1: 1.4·10⁻³ (as the RZ file test, section 11) |
+| HG₁ (odd) from a LASY file, walls at ±14 | spot size 9.2·10⁻⁴, peak 1.2·10⁻³, profile x q^(−3/2)e^(−x²/(w₀²q)): 1.6·10⁻³ |
+| Eigenmodes of the slab 1 + x²/64 from `make_comb_profiles.py` as tabulated lines (`laser.comb_file`, K = 1.125, 1.375, 1.625 from the solve) vs HG₀, HG₁, HG₂ (`laser.comb_p`) | envelope identical to 5.1·10⁻⁷ |
+| Lattice n = 1 + sin²(πx/40): two weak lines in the exact eigenmodes 0 and 2 (tabulated) vs HG₀, HG₂ of w = 5.046 | share of each line in its eigenmode 0.999997 (tabulated) vs 0.9998 / 0.9911 (HG); beat slip −3.966·10⁻³ vs −3.968·10⁻³ ω_p from the eigenvalues |
 
 **MPI vs serial** (`validation/cmp_runs.py` compares every output file; serial runs with
 `beams.xi_shape = ngp`, one OpenMP thread per rank, 2 cores; P = 3, 4 oversubscribed):

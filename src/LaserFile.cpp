@@ -91,8 +91,11 @@ std::vector<double> hankel_weights(int nu, double kap, double dr, int nr) {
 struct FileMode {
     int nu = 0, nr = 0;
     double u0 = 0, du = 1, dr = 1;
+    bool planar = false;                    // planar: transverse nodes x0 + j dr (cut y = 0), else r = j dr
+    double x0 = 0;
     std::vector<cd> e;                      // [n * nr + j]
     cd& at(int n, int j) { return e[size_t(n) * nr + j]; }
+    double wgt(int j) const { return planar ? dr : std::max(j * dr, 0.25 * dr); }   // transverse measure (dx or r dr)
 };
 
 #ifdef QUARZ_USE_HDF5
@@ -178,7 +181,7 @@ herr_t collect(hid_t, const char* name, const H5L_info2_t*, void* op) {
 
 // reads the file's mode l (the envelope times the dominant polarization component) in QUARZ units
 FileMode read_mode(const LaserFileInput& in, double& omegaL, cd& px, cd& py, bool& vecpot, double& mode_loss,
-                   std::vector<std::string>& info) {
+                   double& odd_share, std::vector<std::string>& info) {
     const double wp = 5.64146e4 * std::sqrt(in.n0_cm3), kp = wp / c_si, Ep = me_si * c_si * wp / e_si;
     (void)eps0_si;
     const std::string where = in.path + ": ";
@@ -204,6 +207,8 @@ FileMode read_mode(const LaserFileInput& in, double& omegaL, cd& px, cd& py, boo
     const std::string geo = attr_string(ds.id, "geometry");
     const bool cart = geo == "cartesian";
     if (!cart && geo != "thetaMode") throw std::runtime_error(where + "geometry " + geo + " (cartesian or thetaMode)");
+    if (in.planar && !cart)
+        throw std::runtime_error(where + "planar geometry needs a cartesian LASY file (t, y, x); QUARZ uses its cut y = 0");
     std::vector<std::string> lab = attr_strings(ds.id, "axisLabels");
     std::vector<double> sp = attr_vec(ds.id, "gridSpacing"), off = attr_vec(ds.id, "gridGlobalOffset");
     std::vector<double> pos = has_attr(ds.id, "position") ? attr_vec(ds.id, "position") : std::vector<double>(lab.size(), 0.0);
@@ -255,7 +260,52 @@ FileMode read_mode(const LaserFileInput& in, double& omegaL, cd& px, cd& py, boo
     m.u0 = (off[at] + pos[at] * sp[at]) * gu * wp;
     const int L = in.l;
     double all = 0, kept = 0;
-    if (!cart) {
+    if (cart && in.planar) {
+        // planar: the cut y = 0 of the file on its own x nodes
+        const size_t ax = axis("x"), ay = axis("y");
+        const int nx = int(dims[ax]), ny = int(dims[ay]);
+        const double dx = sp[ax] * gu * kp, dy = sp[ay] * gu * kp;
+        const double x0 = (off[ax] + pos[ax] * sp[ax]) * gu * kp, y0 = (off[ay] + pos[ay] * sp[ay]) * gu * kp;
+        const size_t st[3] = {size_t(dims[1] * dims[2]), size_t(dims[2]), 1};
+        if (nx < 2) throw std::runtime_error(where + "planar geometry needs at least two x nodes in the file");
+        int iy = 0;
+        double wy = 0;
+        if (ny > 1) {
+            const double fy = -y0 / dy;
+            if (fy < -1e-9 || fy > ny - 1 + 1e-9) throw std::runtime_error(where + "the file's y range does not contain y = 0 (planar: the cut y = 0 is used)");
+            iy = std::min(std::max(int(std::floor(fy)), 0), ny - 2);
+            wy = std::min(1.0, std::max(0.0, fy - iy));
+        }
+        m.planar = true;
+        m.dr = dx;
+        m.x0 = x0;
+        m.nu = int(dims[at]);
+        m.nr = nx;
+        m.e.assign(size_t(m.nu) * m.nr, cd(0));
+        for (int n = 0; n < m.nu; ++n)
+            for (int j = 0; j < nx; ++j) {
+                auto E = [&](int k) { return R(n * st[at] + j * st[ax] + k * st[ay]); };
+                m.at(n, j) = unit * (ny > 1 ? (1 - wy) * E(iy) + wy * E(iy + 1) : E(0));
+            }
+        // share of the cut that is odd in x: sum |e(x) - e(-x)|^2 / 4 over sum |e|^2 (mirror by linear interpolation)
+        double ea = 0, eo = 0;
+        for (int n = 0; n < m.nu; ++n)
+            for (int j = 0; j < nx; ++j) {
+                const cd v = m.at(n, j);
+                const double f = (-(x0 + j * dx) - x0) / dx;
+                cd w = 0;
+                if (f >= -1e-9 && f <= nx - 1 + 1e-9) {
+                    const int i = std::min(std::max(int(std::floor(f)), 0), nx - 2);
+                    const double t = std::min(1.0, std::max(0.0, f - i));
+                    w = (1 - t) * m.at(n, i) + t * m.at(n, i + 1);
+                }
+                ea += std::norm(v);
+                eo += 0.25 * std::norm(v - w);
+            }
+        odd_share = ea > 0 ? eo / ea : 0.0;
+        info.push_back(fmt("cartesian file: %.0f x %.0f x %.0f (t, y, x); planar geometry: the cut y = 0", m.nu, ny, nx) +
+                       fmt(", x from %.6g to %.6g (1/k_p)", x0, x0 + (nx - 1) * dx) + fmt(", odd in x: %.2g of the energy", odd_share));
+    } else if (!cart) {
         const size_t ar = axis("r");
         const int nc = int(dims[0]), K = (nc - 1) / 2;
         m.nu = int(dims[1 + at]);
@@ -347,7 +397,7 @@ LaserFileResult laser_from_file(const LaserFileInput& in, const std::vector<doub
     LaserFileResult out;
     cd px, py;
     bool vecpot;
-    FileMode m = read_mode(in, out.omegaL, px, py, vecpot, out.mode_loss, out.info);
+    FileMode m = read_mode(in, out.omegaL, px, py, vecpot, out.mode_loss, out.odd_share, out.info);
     // polarization: a linear (real up to a phase) or circular (|p_x| = |p_y|, 90 degrees) vector; the scalar envelope of
     // QUARZ is the dominant component (circular: a_x = Re[a^ e^{...}], <a^2> = |a^|^2)
     const double cross = std::abs((std::conj(px) * py).imag()), lin = std::abs((std::conj(px) * py).real());
@@ -363,7 +413,7 @@ LaserFileResult laser_from_file(const LaserFileInput& in, const std::vector<doub
         for (int j = 0; j < m.nr; ++j) {
             const double a = std::norm(m.at(n, j));
             peak = std::max(peak, std::sqrt(a));
-            const double wr = std::max(j * m.dr, 0.25 * m.dr);
+            const double wr = m.wgt(j);
             w += a * wr; wt += a * wr * (m.u0 + n * m.du);
         }
     if (!(peak > 0)) throw std::runtime_error(in.path + ": the envelope (mode l = " + std::to_string(in.l) + ") is zero");
@@ -379,7 +429,7 @@ LaserFileResult laser_from_file(const LaserFileInput& in, const std::vector<doub
     }
     std::vector<double> pw(static_cast<size_t>(nt2), 0.0);
     for (int j = 0; j < m.nr; ++j)
-        for (int q = 0; q < nt2; ++q) pw[size_t(q)] += std::norm(F[size_t(j) * nt2 + q]) * std::max(j * m.dr, 0.25 * m.dr);
+        for (int q = 0; q < nt2; ++q) pw[size_t(q)] += std::norm(F[size_t(j) * nt2 + q]) * m.wgt(j);
     const double pmax = *std::max_element(pw.begin(), pw.end());
     int qlo = nt2, qhi = -nt2;
     for (int q = 0; q < nt2; ++q) {
@@ -408,6 +458,72 @@ LaserFileResult laser_from_file(const LaserFileInput& in, const std::vector<doub
         }
     const double scale = in.a0 > 0 ? in.a0 / apk : 1.0;
     out.peak_file = apk * scale;
+    if (m.planar) {
+        // ---- planar: a(x) = int dk/(2 pi) G(k) e^{i k x}, G(k) = int A(x) e^{-i k x} dx (trapezoid on the file's nodes);
+        //   k on a grid of spacing dk: the reconstruction repeats every 2 pi / dk = 4 (Xf + Xn), far from the nodes used
+        double xn = 0;
+        for (double x : r) xn = std::max(xn, std::abs(x));
+        const double xf = std::max(std::abs(m.x0), std::abs(m.x0 + (m.nr - 1) * m.dr));
+        const double dk = 2 * PI_ / (4 * (xf + xn) + 4 * m.dr);
+        const double wmax = out.omegaL + qhi * dOm, kmax = std::min(PI_ / m.dr, wmax);
+        const int nh = std::max(1, int(std::floor(kmax / dk))), nk = 2 * nh + 1;
+        std::vector<cd> G(size_t(nq) * nk, cd(0));
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic)
+#endif
+        for (int p = 0; p < nk; ++p) {
+            const double k = (p - nh) * dk;
+            for (int q = 0; q < nq; ++q) {
+                cd s = 0;
+                for (int j = 0; j < m.nr; ++j)
+                    s += A[size_t(j) * nq + q] * std::polar((j == 0 || j == m.nr - 1) ? 0.5 : 1.0, -k * (m.x0 + j * m.dr));
+                G[size_t(q) * nk + p] = s * m.dr * dk / (2 * PI_) * scale;
+            }
+        }
+        std::vector<double> beta(size_t(nq) * nk, 0.0);
+        std::vector<char> prop(size_t(nq) * nk, 0);
+        double e_all = 0, e_kept = 0;
+        for (int q = 0; q < nq; ++q) {
+            const double om = out.omegaL + (qlo + q) * dOm;
+            for (int p = 0; p < nk; ++p) {
+                const double k = (p - nh) * dk, kz2 = om * om - k * k, e = std::norm(G[size_t(q) * nk + p]);
+                e_all += e;
+                if (kz2 > 0) { beta[size_t(q) * nk + p] = std::sqrt(kz2) - om; prop[size_t(q) * nk + p] = 1; e_kept += e; }
+            }
+        }
+        const int nx = int(xi.size()), nrq = int(r.size());
+        out.a.assign(size_t(nx) * nrq, cd(0));
+        std::vector<cd> X(size_t(nrq) * nk);
+        for (int j = 0; j < nrq; ++j)
+            for (int p = 0; p < nk; ++p) X[size_t(j) * nk + p] = std::polar(1.0, (p - nh) * dk * r[size_t(j)]);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic)
+#endif
+        for (int k = 0; k < nx; ++k) {
+            const double dz = -(in.file_z + xi[size_t(k)] - in.xi0), u = xi[size_t(k)] - in.xi0 + tc;
+            std::vector<cd> S(static_cast<size_t>(nk), cd(0));
+            for (int q = 0; q < nq; ++q) {
+                const double om = out.omegaL + (qlo + q) * dOm;
+                const cd ph = std::polar(1.0, -om * u);
+                for (int p = 0; p < nk; ++p)
+                    if (prop[size_t(q) * nk + p]) S[size_t(p)] += G[size_t(q) * nk + p] * ph * std::polar(1.0, beta[size_t(q) * nk + p] * dz);
+            }
+            const cd car = std::polar(1.0, out.k0 * xi[size_t(k)]);
+            for (int j = 0; j < nrq; ++j) {
+                cd s = 0;
+                const cd* Xj = &X[size_t(j) * nk];
+                for (int p = 0; p < nk; ++p) s += S[size_t(p)] * Xj[p];
+                out.a[size_t(k) * nrq + j] = car * s;
+            }
+        }
+        out.info.push_back(fmt("omega_L / omega_p = %.6g, ", out.omegaL) + (vecpot ? "vector potential, " : "electric field, ") +
+                           std::string(out.circular ? "circular" : "linear") + " polarization");
+        out.info.push_back(fmt("peak |a^| at the file plane %.4g, t_center %.6g (1/omega_p) of the file at xi0", out.peak_file, tc) +
+                           fmt(", file plane %.6g (1/k_p) ahead of the pulse centre", in.file_z));
+        out.info.push_back(fmt("exact vacuum propagation per (omega, k_x): FFT %.0f (%.0f frequencies), %.0f transverse wavenumbers", nt2, nq, nk) +
+                           fmt(", %.2g of the energy evanescent, dropped", e_all > 0 ? 1 - e_kept / e_all : 0.0));
+        return out;
+    }
     // Hankel transform of order |l| with the inverse weights kappa dk folded in
     const int ord = std::abs(in.l);
     double rmax = 0;

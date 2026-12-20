@@ -78,7 +78,6 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
         if (m1_) throw std::runtime_error("grid.geometry = planar: grid.m_max must be 0 (no azimuthal modes in planar geometry)");
         if (cfg.get_int("laser.l", 0) != 0) throw std::runtime_error("laser.l (vortex): RZ only");
         if (cfg.get_int("laser.m_max", 0) != 0) throw std::runtime_error("laser.m_max: RZ only (planar geometry has no azimuthal modes)");
-        if (cfg.has("laser.file")) throw std::runtime_error("laser.file (LASY input): RZ only so far");
         if (periodic_ && (cfg.has("boundary.read") || cfg.has("boundary.write")))
             throw std::runtime_error("boundary.read / boundary.write (two-stage runs): not with a periodic planar box");
     }

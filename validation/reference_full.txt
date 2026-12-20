@@ -635,3 +635,15 @@ QUARZ M = 1 (dt = 5):  t   max|x_c| QUARZ / linear 3D   L2 rel. diff x_c(xi)   m
   bit-identical (axis beamlog fields): OK;  within 0 (-): OK
  restart (periodic box, laser, particle witness), serial:
   8 output files of the restarted run vs the uninterrupted run: max rel. difference 0.00e+00  OK
+== 38. planar laser inputs: LASY file (cut y = 0, exact 1D propagation), comb lines with tabulated profiles ==
+ HG_0 pulse from a cartesian LASY file (k0 = 20, w0 = 2, file plane 40 ahead), symmetric box, through the focus:
+  HG_0: spot size w_rms/(w sqrt(2n+1)) 9.7e-04, peak amplitude 9.2e-04, int |a|^2 conserved to 9.5e-07; profile at t = 80 (s = +1.00): rel. error 1.4e-03
+ HG_1 pulse (odd) from a LASY file, walls at x = -14, 14:
+  HG_1: spot size w_rms/(w sqrt(2n+1)) 9.2e-04, peak amplitude 1.2e-03, int |a|^2 conserved to 2.9e-06; profile at t = 80 (s = +1.00): rel. error 1.6e-03
+ slab eigenmodes as tabulated lines (laser.comb_file, K = 1.1249999756 1.3749998779 1.6249996826) vs HG lines (laser.comb_p):
+  max |a(comb_file) - a(comb_p)| / max |a| over 1 outputs: 5.1e-07
+ lattice, lines in the exact eigenmodes 0 and 2 (tabulated, K = 1.0769654441 1.3714058650):
+  share of each line in its eigenmode (first / last output): mode 0: 0.999997 / 0.999997  mode 2: 0.999997 / 0.999997
+  lattice trapezoid: phase rates -0.043604 -0.047570  (theory -0.043604 -0.047571); beat slip -3.966e-03 vs -3.968e-03 per 1/omega_p (difference 1.5e-06)
+ the same lines as HG_0, HG_2 (w = 5.046, laser.comb_p): not eigenmodes of the lattice
+  share of each line in its eigenmode (first / last output): mode 0: 0.999811 / 0.999717  mode 2: 0.991130 / 0.991282

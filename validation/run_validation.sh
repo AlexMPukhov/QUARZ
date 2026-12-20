@@ -15,7 +15,7 @@ cd "$(dirname "$0")"
 QS=../build/quarz; QUICK=0; JOBS=1; CMP=0; UPD=0
 while getopts "qj:cx:u" o; do case $o in q) QUICK=1;; j) JOBS=$OPTARG;; c) CMP=1;; x) QS=$OPTARG;; u) UPD=1;; *) exit 2;; esac; done
 shift $((OPTIND-1))
-SECTIONS=${*:-$(seq 1 37)}
+SECTIONS=${*:-$(seq 1 38)}
 export OMP_PROC_BIND=${OMP_PROC_BIND:-false}
 NCORES=$(nproc); export OMP_NUM_THREADS=${OMP_NUM_THREADS:-$(( NCORES / JOBS > 0 ? NCORES / JOBS : 1 ))}
 MPIRUN=""; if command -v mpirun > /dev/null 2>&1; then MPIRUN="mpirun --oversubscribe -np"; [ "$(id -u)" = "0" ] && MPIRUN="mpirun --allow-run-as-root --oversubscribe -np"; fi
@@ -1151,6 +1151,39 @@ sec37() {
     OMP_NUM_THREADS=1 $QS $C output.dir=out_pl_rsB restart.from=out_pl_rsA/checkpoints/chk_000002 > /dev/null
     echo " restart (periodic box, laser, particle witness), serial:"; python3 restart_check.py out_pl_rsA out_pl_rsB 0 || true
     rm -rf out_pl_* out_pl_*.log
+}
+
+sec38() {
+    echo "== 38. planar laser inputs: LASY file (cut y = 0, exact 1D propagation), comb lines with tabulated profiles =="
+    local V="laser_vacuum_file.in grid.geometry=planar output.every=40 output.fields=a"
+    if python3 ../tools/make_lasy_gaussian.py out_plf0.h5 20 2 1.5 0.1 --planar 0 2> /dev/null && $QS $V laser.file=out_plf0.h5 output.dir=out_plf0 > /dev/null 2>&1; then
+        echo " HG_0 pulse from a cartesian LASY file (k0 = 20, w0 = 2, file plane 40 ahead), symmetric box, through the focus:"
+        python3 planar_file_check.py vacuum out_plf0 20 2 40 0.1 0
+        python3 ../tools/make_lasy_gaussian.py out_plf1.h5 20 2 1.5 0.1 --planar 1 2> /dev/null
+        $QS $V laser.file=out_plf1.h5 grid.x_boundary=wall output.dir=out_plf1 > /dev/null
+        echo " HG_1 pulse (odd) from a LASY file, walls at x = -14, 14:"; python3 planar_file_check.py vacuum out_plf1 20 2 40 0.1 1
+    else echo " LASY file in planar geometry: skipped (no h5py, or a build without HDF5)"; fi
+    # comb lines with tabulated profiles: the eigenmodes of the matched slab 1 + x^2/64 from a finite-difference solve are
+    # HG_0, HG_1, HG_2 of w = 4 with K = 1 + 2 (2n + 1)/16: the same envelope as laser.comb_p (validation section 37)
+    local K=$(python3 ../tools/make_comb_profiles.py out_plf_hg.txt "1 + x**2/64" 24 --modes 0,1,2 --w 4 | sed -n "s/^laser.comb_K = //p")
+    $QS planar_hg.in laser.comb_file=out_plf_hg.txt "laser.comb_K=$K" "laser.comb_p=0 1 2" output.dir=out_plf_hgt > out_plf_hgt.log
+    $QS planar_hg.in output.dir=out_plf_hgp > /dev/null
+    echo " slab eigenmodes as tabulated lines (laser.comb_file, K = $K) vs HG lines (laser.comb_p):"
+    python3 planar_file_check.py same out_plf_hgt out_plf_hgp
+    # lattice n = 1 + sin^2(pi x/40): two weak lines in the exact eigenmodes 0 and 2 (tabulated) vs HG_0, HG_2 of w = 5.046
+    local W="laser.comb_a=1e-4 1e-4" D="laser.comb_dw=-1 1" T="time.steps=$(q 40 20) output.every=$(q 4 2)"
+    local LAT="grid.x_boundary=periodic grid.rmax=20 my_constants.M=1 my_constants.Lam=40"
+    local KL=$(python3 ../tools/make_comb_profiles.py out_plf_lat.txt "1 + sin(pi*x/40)**2" 20 --boundary periodic --modes 0,2 --w 5.046 | sed -n "s/^laser.comb_K = //p")
+    $QS planar_hg.in "$W" "$D" "laser.comb_p=0 1" laser.comb_file=out_plf_lat.txt "laser.comb_K=$KL" $T $LAT "plasma.density(x,y,z)=1 + M*sin(pi*x/Lam)^2" \
+        output.dir=out_plf_latt > out_plf_latt.log
+    $QS planar_hg.in "$W" "$D" "laser.comb_p=0 2" laser.w0=5.046 $T $LAT "plasma.density(x,y,z)=1 + M*sin(pi*x/Lam)^2" \
+        output.dir=out_plf_lath > out_plf_lath.log
+    echo " lattice, lines in the exact eigenmodes 0 and 2 (tabulated, K = $KL):"
+    python3 planar_file_check.py purity out_plf_latt 1 40 0 2
+    python3 planar_check.py drift out_plf_latt 13.23 5.046 9.2 0.15707963267948966 trapezoid -1 0 1 2 lattice 1 40
+    echo " the same lines as HG_0, HG_2 (w = 5.046, laser.comb_p): not eigenmodes of the lattice"
+    python3 planar_file_check.py purity out_plf_lath 1 40 0 2
+    rm -rf out_plf* out_plf*.log
 }
 
 MODE=$(q full quick); TMP=$(mktemp -d); T0=$(date +%s)

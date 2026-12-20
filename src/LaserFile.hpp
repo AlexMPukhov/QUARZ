@@ -13,6 +13,9 @@
 //   dz(xi) = -(file_z + xi - xi0),   u_file(xi) = xi - xi0 + t_center.
 // The radial transform is a Hankel transform of order |l| (the quadrature of GEM-PIC-RZ src/laser_file.cpp, exact for an
 // interpolant regular at the axis); it is evaluated directly at the radial nodes of the (non-uniform) grid.
+// Planar geometry (x, xi; uniform in y): a cartesian file (t, y, x) is cut at y = 0 (one y node, or linear interpolation
+// to y = 0) and every (omega, k_x) plane wave is propagated with k_z = (omega^2 - k_x^2)^{1/2}: a 1D Fourier transform in x
+// instead of the Hankel transform, evaluated at the x nodes of the box.
 #pragma once
 
 #include <complex>
@@ -31,6 +34,7 @@ struct LaserFileInput {
     double a0 = 0;               // > 0: rescale so that the peak |a^| at the file plane is a0
     int l = 0;                   // azimuthal index of the envelope (laser.l): the file's mode e^{i l theta}
     double k0 = 0;               // carrier omega0/omega_p of the envelope; 0: the file's omega_L
+    bool planar = false;         // planar geometry: cartesian file, cut y = 0, 1D transform in x (r[] are the x nodes)
 };
 
 struct LaserFileResult {
@@ -40,6 +44,7 @@ struct LaserFileResult {
     bool circular = false;                 // polarization (p_x, p_y) circular, else linear
     double peak_file = 0;                  // peak |a^| at the file plane (after a0)
     double mode_loss = 0;                  // share of the file's energy in other azimuthal modes (dropped)
+    double odd_share = 0;                  // planar: share of the cut's energy that is odd in x (lost in a symmetric box)
     std::vector<std::string> info;
 };
 

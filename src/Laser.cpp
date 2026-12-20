@@ -5,6 +5,8 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <fstream>
+#include <sstream>
 #include <stdexcept>
 
 namespace quarz {
@@ -131,6 +133,7 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
         in.a0 = cfg.get_double("laser.file_a0", 0.0);
         in.l = l_;
         in.k0 = k0_;
+        in.planar = planar;
         std::vector<double> rr(static_cast<size_t>(M)), xs(static_cast<size_t>(KL));
         for (int j = 0; j < M; ++j) rr[size_t(j)] = grid.r[j];
         for (int kl = 0; kl < KL; ++kl) xs[size_t(kl)] = box.xi_min + (box.k0 + kl) * box.dxi;
@@ -142,12 +145,15 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
         for (int kl = 0; kl < KL; ++kl)
             for (int j = 0; j < M; ++j) {
                 std::complex<double> v = R.a[size_t(kl) * M + j];
-                if (j == M - 1 || (l_ > 0 && j == 0)) v = 0;      // a^ = 0 at the wall (and on the axis for a vortex)
+                if (wall_node(j) || (l_ > 0 && j == 0)) v = 0;   // a^ = 0 at the wall(s) (and on the axis for a vortex)
                 h(kl, j, 0) = v.real(); h(kl, j, 1) = v.imag();
                 peak = std::max(peak, std::abs(v));
                 if (box.k0 == 0 && kl == 0) head = std::max(head, std::abs(v));
             }
         peak = std::max(peak, R.peak_file);
+        if (planar && grid.xb == XBoundary::Symmetric && R.odd_share > 1e-3)
+            std::fprintf(stderr, "WARNING: laser.file: %.2g of the file's energy is odd in x; the symmetric box (x >= 0) keeps "
+                                 "only the even part (grid.x_boundary = wall or periodic for odd pulses)\n", R.odd_share);
     } else if (comb) {
         // ---- comb of lines (luminal ladder): line q at omega_q = k0 + dw_q in the radial mode LG_p (l = 0) of spot w,
         //   a^ = sum_q a_q f(xi - xi0) L_p(2 r^2/w^2) e^{-r^2/w^2} e^{-i kap_q (xi - xi0) + i phi_q},
@@ -184,7 +190,45 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
             }
         }
         const std::vector<double> pv = nums("laser.comb_p", nl, 0.0), phi = nums("laser.comb_phase", nl, 0.0);
-        const double w = cfg.get_double("laser.w0"), fwhm = cfg.get_double("laser.fwhm"), xi0 = xi_from_user(cfg.get_double("laser.xi0"));   // internal xi (Types.hpp)
+        // tabulated transverse profiles (laser.comb_file): text columns  x (planar) or r (RZ) in 1/k_p, then one real profile
+        // per column; line q uses the column comb_p[q] (0 = the first profile column) times a_q, linearly interpolated,
+        // zero outside the table; its eigenvalue K_q (laser.comb_K) sets the wavenumber. Exact supermodes of any channel.
+        const bool tab = cfg.has("laser.comb_file");
+        if (tab != cfg.has("laser.comb_K"))
+            throw std::runtime_error("laser.comb_file (tabulated line profiles) and laser.comb_K (their eigenvalues K) go together");
+        std::vector<double> tx;
+        std::vector<std::vector<double>> tp;
+        if (tab) {
+            const std::string fn = cfg.get_string("laser.comb_file");
+            std::ifstream f(fn);
+            if (!f) throw std::runtime_error("laser.comb_file: cannot open " + fn);
+            std::string line;
+            while (std::getline(f, line)) {
+                const size_t c = line.find('#');
+                if (c != std::string::npos) line.erase(c);
+                std::istringstream is(line);
+                std::vector<double> v;
+                double d;
+                while (is >> d) v.push_back(d);
+                if (v.empty()) continue;
+                if (v.size() < 2 || (!tp.empty() && v.size() - 1 != tp.size()))
+                    throw std::runtime_error("laser.comb_file " + fn + ": every row needs the coordinate and the same number of profiles");
+                if (tp.empty()) tp.resize(v.size() - 1);
+                if (!tx.empty() && !(v[0] > tx.back())) throw std::runtime_error("laser.comb_file " + fn + ": the coordinate must increase");
+                tx.push_back(v[0]);
+                for (size_t k = 1; k < v.size(); ++k) tp[k - 1].push_back(v[k]);
+            }
+            if (tx.size() < 2) throw std::runtime_error("laser.comb_file " + fn + ": needs at least two rows");
+        }
+        const std::vector<double> Ktab = tab ? nums("laser.comb_K", nl, 0.0) : std::vector<double>();
+        auto prof = [tx, tp](int c, double x) {   // tabulated profile c at x (linear, zero outside)
+            if (x < tx.front() || x > tx.back()) return 0.0;
+            const size_t i = std::min(size_t(std::upper_bound(tx.begin(), tx.end(), x) - tx.begin()), tx.size() - 1);
+            const size_t i0 = i == 0 ? 0 : i - 1;
+            const double t = (x - tx[i0]) / (tx[i0 + 1] - tx[i0]);
+            return (1 - t) * tp[size_t(c)][i0] + t * tp[size_t(c)][i0 + 1];
+        };
+        const double w = cfg.get_double("laser.w0", tab ? 1.0 : 0.0), fwhm = cfg.get_double("laser.fwhm"), xi0 = xi_from_user(cfg.get_double("laser.xi0"));   // internal xi (Types.hpp)
         const double sg = cfg.get_double("laser.sg", 2.0), chi0 = cfg.get_double("laser.comb_chi0", 1.0);
         if (!(w > 0) || !(fwhm > 0) || !(sg >= 1)) throw std::runtime_error("laser.comb_a: needs laser.w0 > 0, laser.fwhm > 0, laser.sg >= 1");
         const double L = fwhm / (2 * std::pow(0.5 * std::log(2.0), 1 / sg));
@@ -193,17 +237,25 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
         for (size_t q = 0; q < nl; ++q) {
             pi[q] = static_cast<int>(std::lround(pv[q]));
             if (pi[q] < 0 || std::abs(pv[q] - pi[q]) > 1e-12) throw std::runtime_error("laser.comb_p: radial indices must be integers >= 0");
-            // eigenvalue of the mode: LG_p (RZ) 4 (2p + 1)/w^2, HG_n (planar, channel chi0 (1 + x^2/X^2), w^2 = 2 X) 2 (2n + 1)/w^2
-            const double om = k0_ + dw[q], K = chi0 + (planar ? 2.0 : 4.0) * (2 * pi[q] + 1) / (w * w);
+            if (tab && pi[q] >= int(tp.size()))
+                throw std::runtime_error("laser.comb_p: line " + std::to_string(q) + " asks for profile column " + std::to_string(pi[q]) +
+                                         " of laser.comb_file (it has " + std::to_string(tp.size()) + ")");
+            // eigenvalue of the mode: LG_p (RZ) 4 (2p + 1)/w^2, HG_n (planar, channel chi0 (1 + x^2/X^2), w^2 = 2 X) 2 (2n + 1)/w^2;
+            // tabulated profiles: K from laser.comb_K
+            const double om = k0_ + dw[q], K = tab ? Ktab[q] : chi0 + (planar ? 2.0 : 4.0) * (2 * pi[q] + 1) / (w * w);
             if (!(om * om > 2 * K)) throw std::runtime_error("laser.comb_a: line " + std::to_string(q) + " does not propagate (omega^2 < 2 K)");
             kap[q] = 0.5 * (om + std::sqrt(om * om - 2 * K)) - k0_;
             char b[200];
-            std::snprintf(b, sizeof(b), "line %zu: a = %g, omega = k0 %+.6f, %s_%d, phase %g: wavenumber k0 %+.8f (K = %.6f)", q,
-                          amp[q], dw[q], planar ? "HG" : "LG", pi[q], phi[q], kap[q], K);
+            std::snprintf(b, sizeof(b), "line %zu: a = %g, omega = k0 %+.6f, %s%d, phase %g: wavenumber k0 %+.8f (K = %.6f)", q,
+                          amp[q], dw[q], tab ? "profile column " : (planar ? "HG_" : "LG_"), pi[q], phi[q], kap[q], K);
             comb_info_.push_back(b);
         }
         char b[200];
-        std::snprintf(b, sizeof(b), "envelope exp(-|(xi - %g)/%g|^%g) (intensity FWHM %g), spot w = %g, chi0 = %g", xi_to_user(xi0), L, sg, fwhm, w, chi0);
+        if (tab)
+            std::snprintf(b, sizeof(b), "envelope exp(-|(xi - %g)/%g|^%g) (intensity FWHM %g), profiles from %s (%zu columns, %zu rows)",
+                          xi_to_user(xi0), L, sg, fwhm, cfg.get_string("laser.comb_file").c_str(), tp.size(), tx.size());
+        else
+            std::snprintf(b, sizeof(b), "envelope exp(-|(xi - %g)/%g|^%g) (intensity FWHM %g), spot w = %g, chi0 = %g", xi_to_user(xi0), L, sg, fwhm, w, chi0);
         comb_info_.push_back(b);
         auto laguerre = [](int p, double x) {   // L_p(x)
             double l0 = 1, l1 = 1 - x;
@@ -225,7 +277,7 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
                 const double r = grid.r[j], x = 2 * r * r / (w * w);
                 std::complex<double> v = 0;
                 for (size_t q = 0; q < nl; ++q)
-                    v += amp[q] * (planar ? hermite(pi[q], std::sqrt(2.0) * r / w) : laguerre(pi[q], x)) * std::exp(-0.5 * x) *
+                    v += amp[q] * (tab ? prof(pi[q], r) : (planar ? hermite(pi[q], std::sqrt(2.0) * r / w) : laguerre(pi[q], x)) * std::exp(-0.5 * x)) *
                          std::polar(1.0, -kap[q] * d + phi[q]);
                 v *= f;
                 if (wall_node(j)) v = 0;   // a^ = 0 at the wall
@@ -235,7 +287,11 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
             }
         }
         double s = 0;
-        for (double a : amp) s += std::abs(a);
+        for (size_t q = 0; q < nl; ++q) {
+            double um = 1;
+            if (tab) { um = 0; for (double u : tp[size_t(pi[q])]) um = std::max(um, std::abs(u)); }
+            s += std::abs(amp[q]) * um;
+        }
         peak = std::max(peak, s);   // the head check is relative to the largest possible peak (all lines in phase)
         // offset (laser.x0, y0) and tilted (laser.angle_x, angle_y) comb, sampled in theta by init_modes: X = x - x0,
         // Y = y - y0, every line tilted with its own wavenumber, a^_q times exp(i (k0 + kap_q)(angle_x X + angle_y Y)),
@@ -248,7 +304,7 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
                 const double d = xmin + (bk0 + kl) * bdx - xi0, x = 2 * (X * X + Y * Y) / (w * w);
                 std::complex<double> v = 0;
                 for (size_t q = 0; q < nl; ++q)
-                    v += amp[q] * laguerre(pi[q], x) * std::exp(-0.5 * x) *
+                    v += amp[q] * (tab ? prof(pi[q], std::sqrt(X * X + Y * Y)) : laguerre(pi[q], x) * std::exp(-0.5 * x)) *
                          std::polar(1.0, -kap[q] * d + phi[q] + (kc + kap[q]) * (ax * X + ay * Y));
                 return v * std::exp(-std::pow(std::abs(d) / L, sg));
             };
