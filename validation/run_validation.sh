@@ -1065,7 +1065,7 @@ sec35() {
 }
 
 sec36() {
-    echo "== 36. laser envelope with azimuthal modes (laser.m_max): offset and tilted pulses vs analytic results =="
+    echo "== 36. laser envelope with azimuthal modes (laser.m_max): offset and tilted pulses and combs vs analytic results =="
     local VAC="laser.x0=0.5 laser.y0=-0.3 laser.angle_x=0.01 laser.angle_y=0.005"
     local LV=$(q 8 5)
     $QS laser_vacuum.in grid.m_max=$LV laser.m_max=$LV $VAC output.dir=out_lm_vac > /dev/null
@@ -1094,6 +1094,17 @@ print('  beam displacement %.5e vs %.5e (rel. diff %.1e); gamma %.1e, sigma_x %.
     $QS laser_linear.in grid.m_max=8 laser.m_max=4 laser.x0=1 laser.y0=0.5 electrons.ppc=$(q 4 2) output.dir=out_lm_lin > /dev/null
     echo " linear wake of the pulse at (x0, y0) = (1, 0.5) (laser.m_max = 4, grid.m_max = 8) vs the local linear theory:"
     python3 laser_modes_check.py linear out_lm_lin 0.05 3 1.4142135623730951 -4 1 0.5
+    local LCC=$(q 3 2)
+    local CC="laser.x0=0.5 laser.y0=-0.3 laser.angle_x=0.004 laser.angle_y=0.002"
+    $QS comb_channel.in grid.m_max=$LCC laser.m_max=$LCC $CC time.dt=$(q 4 10) time.steps=$(q 75 30) output.dir=out_lm_cc > /dev/null
+    echo " comb of three lines (LG_0, LG_1, LG_2 at k0 - 1, k0, k0 + 1), offset (0.5, -0.3) and tilted (0.004, 0.002) in the"
+    echo " matched channel (laser.m_max = $LCC): centroid vs the Hermite-Gauss eigenmodes of every line, exact in t and Crank-Nicolson:"
+    python3 laser_modes_check.py comb out_lm_cc 10 3 0.5 -0.3 0.004 0.002 12 -1:0:0.02 0:1:0.015 1:2:0.01
+    $QS comb_channel.in time.dt=4 time.steps=10 output.dir=out_lm_cc0 > /dev/null
+    $QS comb_channel.in time.dt=4 time.steps=10 grid.m_max=2 laser.m_max=2 laser.x0=0 output.dir=out_lm_cc2 > /dev/null
+    python3 -c "
+import numpy as np; a = np.loadtxt('out_lm_cc2/laser.txt'); b = np.loadtxt('out_lm_cc0/laser.txt')
+print(' centred comb sampled into laser.m_max = 2 (laser.x0 = 0) vs the m = 0 comb: a_max, w_rms, energy within %.1e, centroid %.1e' % (max(np.abs(a[:, i] / b[:, i] - 1).max() for i in (2, 3, 6)), np.abs(a[:, 7:9]).max()))"
     rm -rf out_lm_*
 }
 

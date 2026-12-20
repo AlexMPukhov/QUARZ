@@ -117,6 +117,7 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
     const View3D ainit = nl_ > 0 ? View3D("laser.ainit", KL, M, 2) : a_;
     auto h = Kokkos::create_mirror_view(ainit);
     double head = 0, peak = 0;          // |a^| at the head of the box and the peak (the head must be free of light)
+    std::function<std::complex<double>(int, double, double)> comb_field;   // offset / tilted comb (laser.m_max >= 1)
     if (file) {
         // ---- LASY file (LaserFile.hpp): the exact vacuum snapshot of the file's pulse at t = 0
         LaserFileInput in;
@@ -236,6 +237,22 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
         double s = 0;
         for (double a : amp) s += std::abs(a);
         peak = std::max(peak, s);   // the head check is relative to the largest possible peak (all lines in phase)
+        // offset (laser.x0, y0) and tilted (laser.angle_x, angle_y) comb, sampled in theta by init_modes: X = x - x0,
+        // Y = y - y0, every line tilted with its own wavenumber, a^_q times exp(i (k0 + kap_q)(angle_x X + angle_y Y)),
+        // so that every line moves transversely at angle_x, angle_y (envelope model: v_perp = k_perp / (k0 + kap))
+        if (!planar) {
+            const double ax = cfg.get_double("laser.angle_x", 0.0), ay = cfg.get_double("laser.angle_y", 0.0);
+            const double xmin = box.xi_min, bdx = box.dxi, kc = k0_;
+            const int bk0 = box.k0;
+            comb_field = [=](int kl, double X, double Y) {
+                const double d = xmin + (bk0 + kl) * bdx - xi0, x = 2 * (X * X + Y * Y) / (w * w);
+                std::complex<double> v = 0;
+                for (size_t q = 0; q < nl; ++q)
+                    v += amp[q] * laguerre(pi[q], x) * std::exp(-0.5 * x) *
+                         std::polar(1.0, -kap[q] * d + phi[q] + (kc + kap[q]) * (ax * X + ay * Y));
+                return v * std::exp(-std::pow(std::abs(d) / L, sg));
+            };
+        }
     } else {
         // ---- Gaussian pulse:  a^ = a0 / (1 + i s) exp(-r^2 / (w0^2 (1 + i s))) exp(-(xi - xi0)^2 / L0^2),
         //      s = (t - t_focus)/Z_R,  Z_R = k0 w0^2 / 2;  laser.focus = distance to the focal plane
@@ -282,9 +299,10 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
         for (int kl = 0; kl < KL; ++kl) { h(kl, M - 1, 0) = h(kl, 0, 0); h(kl, M - 1, 1) = h(kl, 0, 1); }
     Kokkos::deep_copy(ainit, h);
     if (nl_ > 0) {
-        if ((file || comb) && (cfg.has("laser.x0") || cfg.has("laser.y0") || cfg.has("laser.angle_x") || cfg.has("laser.angle_y")))
-            throw std::runtime_error("laser.x0, y0, angle_x, angle_y: only for the Gaussian / LG pulse (laser.a0), not with laser.file or laser.comb_a");
-        init_modes(cfg, ainit, !(file || comb));
+        const bool moved = cfg.has("laser.x0") || cfg.has("laser.y0") || cfg.has("laser.angle_x") || cfg.has("laser.angle_y");
+        if (file && moved)
+            throw std::runtime_error("laser.x0, y0, angle_x, angle_y: for the Gaussian / LG pulse (laser.a0) and the comb (laser.comb_a), not with laser.file");
+        init_modes(cfg, ainit, !(file || comb), comb && moved ? comb_field : std::function<std::complex<double>(int, double, double)>());
     }
     Kokkos::deep_copy(an_, a_);
     // the head of the box must be free of light
@@ -623,11 +641,12 @@ std::vector<double> Laser::sums() const {
 
 // ============================================================================ azimuthal modes (laser.m_max >= 1)
 
-void Laser::init_modes(const Config& cfg, const View3D& ainit, bool gaussian) {
+void Laser::init_modes(const Config& cfg, const View3D& ainit, bool gaussian,
+                       const std::function<std::complex<double>(int, double, double)>& comb) {
     const int M = grid_.N + 1, KL = box_.nloc, nl = nl_;
     auto h = Kokkos::create_mirror_view(a_);
     Kokkos::deep_copy(h, 0.0);
-    if (!gaussian) {   // laser file / comb: axisymmetric, into the mode m = 0
+    if (!gaussian && !comb) {   // laser file / comb on the axis: axisymmetric, into the mode m = 0
         auto h0 = Kokkos::create_mirror_view_and_copy(HostSpace(), ainit);
         for (int kl = 0; kl < KL; ++kl)
             for (int j = 0; j < M; ++j) { h(kl, j, 2 * nl) = h0(kl, j, 0); h(kl, j, 2 * nl + 1) = h0(kl, j, 1); }
@@ -635,31 +654,41 @@ void Laser::init_modes(const Config& cfg, const View3D& ainit, bool gaussian) {
         Kokkos::deep_copy(a_, h);
         return;
     }
-    // Gaussian (LG_0l) pulse centred at (x0, y0), propagating at the angles (angle_x, angle_y) to the z axis
-    // (paraxial: a^ times exp(i k0 (angle_x X + angle_y Y)), X = x - x0, Y = y - y0), sampled at nth azimuths on
-    // every radial node and decomposed into the modes m = -L .. L
-    const double a0 = cfg.get_double("laser.a0"), w0 = cfg.get_double("laser.w0"), L0 = cfg.get_double("laser.L0");
-    const double xi0 = xi_from_user(cfg.get_double("laser.xi0")), zf = cfg.get_double("laser.focus", 0.0);
+    // Gaussian (LG_0l) pulse or comb (laser.comb_a) centred at (x0, y0), propagating at the angles (angle_x, angle_y)
+    // to the z axis (paraxial: a^ times exp(i k0 (angle_x X + angle_y Y)), X = x - x0, Y = y - y0; a comb line with
+    // its own wavenumber k0 + kap_q), sampled at nth azimuths on every radial node and decomposed into the modes
+    // m = -L .. L
     const double x0 = cfg.get_double("laser.x0", 0.0), y0 = cfg.get_double("laser.y0", 0.0);
     const double ax = cfg.get_double("laser.angle_x", 0.0), ay = cfg.get_double("laser.angle_y", 0.0);
-    const double zR = 0.5 * k0_ * w0 * w0, s = -zf / zR;
-    const std::complex<double> is(1.0, s);
-    const double lnorm = l_ > 0 ? std::pow(std::exp(1.0) / l_, 0.5 * l_) : 1.0;
+    std::function<std::complex<double>(int, double, double)> field = comb;
+    if (!field) {
+        const double a0 = cfg.get_double("laser.a0"), w0 = cfg.get_double("laser.w0"), L0 = cfg.get_double("laser.L0");
+        const double xi0 = xi_from_user(cfg.get_double("laser.xi0")), zf = cfg.get_double("laser.focus", 0.0);
+        const double zR = 0.5 * k0_ * w0 * w0, s = -zf / zR;
+        const std::complex<double> is(1.0, s);
+        const double lnorm = l_ > 0 ? std::pow(std::exp(1.0) / l_, 0.5 * l_) : 1.0;
+        const double xmin = box_.xi_min, bdx = box_.dxi, k0 = k0_;
+        const int bk0 = box_.k0, l = l_;
+        field = [=](int kl, double X, double Y) {
+            const double xi = xmin + (bk0 + kl) * bdx;
+            const double lon = a0 * std::exp(-(xi - xi0) * (xi - xi0) / (L0 * L0));
+            std::complex<double> u = lon / is * std::exp(-(X * X + Y * Y) / (w0 * w0) / is);
+            if (l > 0) u *= lnorm * std::pow(std::sqrt(2.0) * std::complex<double>(X, Y) / w0, l) * std::pow(is, -l);
+            u *= std::polar(1.0, k0 * (ax * X + ay * Y));
+            return u;
+        };
+    }
     const int nth = std::max(64, 16 * (nl + 1));
     std::vector<std::complex<double>> v(static_cast<size_t>(nth));
     double etot = 0, ein = 0;
     for (int kl = 0; kl < KL; ++kl) {
-        const double xi = box_.xi_min + (box_.k0 + kl) * box_.dxi;
-        const double lon = a0 * std::exp(-(xi - xi0) * (xi - xi0) / (L0 * L0));
         for (int j = 0; j < M - 1; ++j) {   // a^ = 0 at the wall
             const double r = grid_.r[j];
             double e = 0;
             for (int i = 0; i < nth; ++i) {
                 const double th = 2 * PI * i / nth;
                 const double X = r * std::cos(th) - x0, Y = r * std::sin(th) - y0;
-                std::complex<double> u = lon / is * std::exp(-(X * X + Y * Y) / (w0 * w0) / is);
-                if (l_ > 0) u *= lnorm * std::pow(std::sqrt(2.0) * std::complex<double>(X, Y) / w0, l_) * std::pow(is, -l_);
-                u *= std::polar(1.0, k0_ * (ax * X + ay * Y));
+                const std::complex<double> u = field(kl, X, Y);
                 v[size_t(i)] = u;
                 e += std::norm(u) / nth;
             }
@@ -679,7 +708,7 @@ void Laser::init_modes(const Config& cfg, const View3D& ainit, bool gaussian) {
     }
     Kokkos::deep_copy(a_, h);
     char b[300];
-    std::snprintf(b, sizeof(b), "azimuthal modes: pulse centred at (x0, y0) = (%g, %g), angles (%g, %g); part of |a|^2 outside "
+    std::snprintf(b, sizeof(b), comb ? "azimuthal modes: comb centred at" : "azimuthal modes: pulse centred at (x0, y0) = (%g, %g), angles (%g, %g); part of |a|^2 outside "
                   "|m| <= %d on this rank: %.2e", x0, y0, ax, ay, nl, etot > 0 ? 1 - ein / etot : 0.0);
     mode_info_.push_back(b);
     std::snprintf(b, sizeof(b), "chi coupling: modes |k| <= %d, %d Jacobi sweep(s) per slice (laser.picard); <a^2> to the "
