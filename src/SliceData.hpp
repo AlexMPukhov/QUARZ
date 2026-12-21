@@ -15,6 +15,8 @@
 // layout.  The views a0/ar/ai (scalars) and r0/i0/r1/i1/r2/i2 (vectors) are aliases of the first rows.
 #pragma once
 
+#include <Kokkos_ScatterView.hpp>
+
 #include "Types.hpp"
 #include <string>
 
@@ -74,6 +76,8 @@ struct SliceSources {
     MScalar ni;     // density of positive plasma species (incl. immobile background)
     MVector jp;     // J+ = J_x + i J_y
     MVector S;      // dJ+/dxi + i chi B+   (explicit remainder)
+    View2D s3;      // geometry xyz: the sources on the y planes, s3(node, comp) (Slab.hpp); empty otherwise
+    Kokkos::Experimental::ScatterView<Real**, Kokkos::LayoutRight, ExecSpace> sc3;   // its deposit buffers
 
     SliceSources() = default;
     explicit SliceSources(int M, int ms = 1)
@@ -94,6 +98,7 @@ struct SliceFields {
     View2D lp, dlp, lpr;
     int nlp = 0;
     bool laser = false;
+    View2D g3;      // geometry xyz: the fields at the particles, g3(node, comp) (Slab.hpp); empty otherwise
     int nm = 0;     // m_max: the modes evaluated at the particles
     // scratch
     View1D t1, t2, t3, t4, rhs;

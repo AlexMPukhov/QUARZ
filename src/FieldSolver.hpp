@@ -72,6 +72,15 @@ public:
     const RadialGrid& grid() const { return grid_; }
     // tridiagonal coefficients of the m = 0 operator L0 (rows 0..N-1; row N is the Dirichlet row 0 1 0)
     void l0_coefficients(View1D& a, View1D& b, View1D& c) const { a = L0_.a; b = L0_.b; c = L0_.c; }
+    // rows, boundary kinds and stencils for the solver of the geometry xyz (Slab.hpp)
+    void op_rows(OpKind k, View1D& a, View1D& b, View1D& c, int& lo, int& hi) const {
+        const Op& o = op(k);
+        a = o.a; b = o.b; c = o.c; lo = o.lo; hi = o.hi;
+    }
+    void flux_coefficients(Real& low, Real& high) const { low = flux_coef0_; high = flux_coef_; }
+    void gradient_stencils(View1D& gm, View1D& g0, View1D& gp, View1D& ir, int& lo) const {
+        gm = gc_m_; g0 = gc_0_; gp = gc_p_; ir = inv_r_; lo = glo_;
+    }
     // the same for L_n, any n >= 0 (n >= 1: finite volume, rows 0 and N Dirichlet; laser envelope with e^{i n theta})
     void ln_coefficients(int n, View1D& a, View1D& b, View1D& c) const;
 

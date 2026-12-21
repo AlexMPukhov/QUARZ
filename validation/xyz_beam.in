@@ -1,0 +1,25 @@
+xi.convention = z-t
+# geometry xyz (planar grid in x, Fourier modes in y): wake of a rigid Gaussian bunch; validation section 38
+grid.geometry = xyz
+grid.x_boundary = wall
+grid.type = uniform
+grid.rmax = 8
+grid.dr = 0.05
+grid.Ly = 20
+grid.ny = 64
+xi.min = -14
+xi.max = 0
+xi.step = 0.02
+time.steps = 0
+plasma.species = electrons
+electrons.ppc = 2
+electrons.ppc_y = 1
+beams = driver
+driver.analytic = 1
+driver.n0 = 1e-4
+driver.sigma_x = 0.5
+driver.sigma_y = 1.5
+driver.sigma_xi = 1
+driver.xi0 = -4
+driver.gamma = 20000
+output.dir = out_xyz_beam

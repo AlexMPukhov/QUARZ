@@ -1,0 +1,26 @@
+xi.convention = z-t
+# geometry xyz: Gaussian pulse, by default round (compared with RZ); validation section 38
+grid.geometry = xyz
+grid.x_boundary = wall
+grid.type = uniform
+grid.rmax = 9
+grid.dr = 0.1
+grid.Ly = 18
+grid.ny = 96
+xi.min = -10
+xi.max = 0
+xi.step = 0.05
+time.dt = 2
+time.steps = 20
+plasma.species = electrons
+electrons.ppc = 2
+electrons.ppc_y = 1
+beams =
+laser.k0 = 20
+laser.a0 = 1.5
+laser.w0 = 2
+laser.wy = 2
+laser.L0 = 1.5
+laser.xi0 = -4
+output.every = 20
+output.dir = out_xyz_laser

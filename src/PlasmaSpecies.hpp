@@ -52,6 +52,11 @@ public:
     void deposit_rho(const MScalar& rhot, const MScalar& rho) const;
     // S+ (needs W+, E_z, B_z)
     void deposit_S(const SliceFields& f, const MVector& S) const;
+    // geometry xyz (Slab.hpp): particles on a lattice in x and y, hat functions in x, cubic B-splines in y
+    void load_xyz(Real z, unsigned long long seed);
+    void deposit_xyz(const SliceSources& src, const SliceFields& f) const;
+    void deposit_rho_xyz(const View2D& bg) const;      // bg(node, 0) += rho - J_z, bg(node, 1) += rho (particles at rest)
+    void deposit_S_xyz(const SliceFields& f, const SliceSources& src) const;
     // advance slice k -> k+1
     // one Adams-Bashforth step of length h (the steps may vary: adaptive sub-slicing)
     void push(const SliceFields& f, Real h);
@@ -145,6 +150,7 @@ private:
     bool mobile_ = true;
     int ppc_ = 4;
     int ntheta_ = 1;
+    int ppcy_ = 1;        // geometry xyz: particles per plane spacing dy
     Parser uth_;          // thermal momentum spread uth(x,y,z) (m_s c), isotropic
     double udrift_[3] = {0, 0, 0};   // <name>.u_drift: momentum added at loading (tests)
     bool tail_dump_ = false;         // <name>.tail_dump: write the particles at the end of the box
