@@ -709,7 +709,9 @@ void Beam::init_gaussian(const Config& cfg) {
     // geometry xyz: times the integral of the profile in y
     const bool xyz = grid_.xyz();
     if (xyz) wtot *= yprof_ == 0 ? std::sqrt(2 * PI) * sy0_ * (2 * Phi(cut) - 1) : (yprof_ == 1 ? grid_.Ly : ylen_);
-    const double spy = xyz && yprof_ == 0 ? cfg.get_double(p + ".emittance_y", emit) / sy0_ : 0.0;
+    // momentum spread in y: emittance_y over the rms width of the profile (uniform in y: none)
+    const double yrms = yprof_ == 0 ? sy0_ : std::sqrt(ylen_ * ylen_ / 12 + yedge_ * yedge_);
+    const double spy = xyz && yprof_ != 1 ? cfg.get_double(p + ".emittance_y", emit) / yrms : 0.0;
     const double wmac = wtot / Np_;
 
     std::mt19937_64 rng(seed);

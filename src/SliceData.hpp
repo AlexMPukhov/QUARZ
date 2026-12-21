@@ -16,11 +16,20 @@
 #pragma once
 
 #include <Kokkos_ScatterView.hpp>
+#include <type_traits>
 
 #include "Types.hpp"
 #include <string>
 
 namespace quarz {
+
+// Clears the private copies of a reused ScatterView. Without copies (GPU: atomics; Serial backend) it writes straight
+// into the target array, and reset() would erase what the other species and the beams have deposited there.
+template <class DT, class L, class D, class O, class Dup, class C>
+void clear_copies(const Kokkos::Experimental::ScatterView<DT, L, D, O, Dup, C>& sv) {
+    if constexpr (std::is_same_v<Dup, Kokkos::Experimental::ScatterDuplicated>) { auto s = sv; s.reset(); }
+}
+
 
 // largest m_max supported by the fixed-size mode tables in the kernels
 constexpr int MAX_MODES = 16;

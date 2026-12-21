@@ -34,6 +34,8 @@ and the code refuses or converts them rather than misreading them:
   dumps are refused by the beam import and converted by `convert_deck.py --beam-file`. openPMD output is
   in the co-moving frame (v1.0.0: lab frame z = t − ξ); the beam import converts v1.0.0 openPMD files
   with the iteration time. The text outputs (`axis_*.txt`, `beams.txt`, `slices_*.txt`) give ξ = z − t.
+- **Three dimensions** (`grid.geometry = xyz`): planar x grid (stretched) and Fourier modes in y, for flat bunches and laser
+  sheets of finite length (section 1). Field files of this geometry have format version 4; the GUI does not show them yet.
 - **New since v1.0.0:** beams from native dumps and from openPMD files of QUARZ and other codes
   (`<beam>.profile = file | openpmd`), openPMD fields on the native radial nodes
   (`output.openpmd_grid = native`), stochastic radiation reaction (`pusher.rr_model`).
@@ -827,6 +829,35 @@ Beams: Gaussian sheets (`<beam>.sigma_r` is σ_x, `<beam>.n0` the peak density; 
 `wall` / `periodic` boxes; `nsym`, `mirror_y` not used; p_y = 0), parsed beams (`<beam>.density(x, y, xi)` at y = 0),
 files (weights per unit length in y).
 
+**Three dimensions: x grid and Fourier modes in y** (`grid.geometry = xyz`). For drivers and plasmas that are long and
+smooth in one transverse direction: laser sheets and flat bunches of finite length in y, their ends, diffraction and
+self-focusing in y. The x direction is the planar grid above (any non-uniform grid; walls or a symmetry plane), y is
+periodic with period `grid.Ly` and has `grid.ny` uniform planes; the fields are Fourier series with K = `grid.ky_modes`
+harmonics of 2π/L_y. For every harmonic k the planar problem gets one more term, ∂²/∂x² → ∂²/∂x² − k²:
+- ψ, E_z, B_z: (∂²/∂x² − k²)ψ = −(ρ − J_z), the same for E_z with ∂_ξ(ρ − J_z), (∂²/∂x² − k²)B_z = −(∂_xJ_y − ∂_yJ_x);
+  E_x − B_y = −∂_xψ, E_y + B_x = −∂_yψ. One tridiagonal solve per harmonic, no iteration.
+- (∇⊥² − χ)B_x = −(∂_yJ_z + S_y), (∇⊥² − χ)B_y = ∂_xJ_z + S_x. A plasma response χ(x, y) that varies in y couples the
+  harmonics. The operator is symmetric and positive, and the coupled system is solved by conjugate gradients,
+  preconditioned with the direct solve for the y average of χ, started from the previous slice, down to
+  `solver.tolerance`. With χ uniform in y the preconditioner is the exact solution (one iteration); weak wakes need 1–3,
+  a bubble 3–7 at the default tolerance. A Picard iteration (as for the azimuthal modes of RZ) diverges when a
+  dense electron sheath is localised in y, therefore it is not used here. The step line of the log shows the mean and the largest
+  number of iterations, and how many solves ended above the tolerance.
+- Laser: 2(ik₀ − ∂_ξ)∂_tâ = (−∇⊥² + χ)â, implicit in the time step as in RZ; the coupled complex symmetric system of
+  a slice is solved by conjugate gradients in the same way (tolerance 0.01 `solver.tolerance`).
+- Particles: hat functions in x and cubic B-splines in y; the Fourier factor sinc⁴(k Δy/2) of the spline is divided out
+  in the deposit and in the gather. Products of two fields do not alias into the kept harmonics (3K + 1 ≤ n_y).
+
+A run uniform in y reproduces the planar run to round-off. Choice of the modes: the shortest wavelength L_y/K must
+resolve the steepest structure in y: a Gaussian of width σ_y needs K ≳ L_y/σ_y, a flat top with edges σ_e
+needs K ≈ L_y/σ_e. Leave some k_p⁻¹ of empty space between a finite driver and its periodic image. Cost per slice ∝ (x cells)·n_y·(ppc·ppc_y); if nothing
+depends on y, `planar` is n_y times cheaper.
+
+Beams are Gaussian in x (`sigma_x`) and `y_profile` in y; a macro-particle is a point, it moves in x, y, ξ, and it is not
+folded back at the ends of the y period. Not available with `xyz` (error at start): `x_boundary = periodic`, azimuthal modes, comb lines with
+OAM, `laser.file`, plasma ionization and trapping, declustering, smoothing, two-stage runs, openPMD field output, and
+parsed profiles for beams of macro-particles (analytic beams can use them).
+
 ## 2. Numerics on the non-uniform grid
 
 - **Nodes** 0 = r₀ < r₁ < … < r_N = R. All quantities live on the nodes.
@@ -1169,8 +1200,11 @@ bunch driver {
 | `grid.regions` | — | `r_end:h` pairs, e.g. `0.05:0.0005 2.5:0.01 8:0.05`. Spacing h is used for r < r_end. Transitions are geometric. A coarse→fine transition starts early enough to reach the fine spacing at the boundary. In boxes longer than about 300 c/ω_p keep the cells inside the plasma at 0.02–0.03 or below and coarsen only outside it: the field noise of clustering plasma macro-particles grows with the cell size. QUARZ prints a note at the first step when a box longer than 300 has plasma in cells above 0.03. |
 | `grid.max_ratio` | 1.05 | maximum ratio of neighbouring cells |
 | `grid.file` | — | text file with one node radius per line (first 0, last R) |
-| `grid.geometry` | `rz` | `rz` \| `planar`: slab geometry (x, ξ), uniform in y (section 1, "Planar geometry") |
-| `grid.x_boundary` | `symmetric` | planar only: `symmetric` (x ∈ [0, X], symmetry plane x = 0) \| `wall` (x ∈ [−X, X], conducting walls) \| `periodic` (period 2X). `grid.rmax` is X; `wall` / `periodic` mirror the grid generated for [0, X]; a `grid.file` may give the whole box (first node < 0) |
+| `grid.geometry` | `rz` | `rz` \| `planar`: slab geometry (x, ξ), uniform in y (section 1, "Planar geometry") \| `xyz`: 3D, planar grid in x and Fourier modes in y (section 1, "Three dimensions") |
+| `grid.x_boundary` | `symmetric` | planar and xyz (there not `periodic`): `symmetric` (x ∈ [0, X], symmetry plane x = 0) \| `wall` (x ∈ [−X, X], conducting walls) \| `periodic` (period 2X). `grid.rmax` is X; `wall` / `periodic` mirror the grid generated for [0, X]; a `grid.file` may give the whole box (first node < 0) |
+| `grid.Ly` | — | xyz: period in y (y ∈ [−L_y/2, L_y/2)) |
+| `grid.ny` | — | xyz: number of uniform planes in y (≥ 4) |
+| `grid.ky_modes` | (n_y − 1)/3 | xyz: highest harmonic K of 2π/L_y; 3K + 1 ≤ n_y |
 
 The generated grid is written to `out/grid.txt` (j, r_j, h_j, V_j).
 
@@ -1179,6 +1213,8 @@ The generated grid is written to `out/grid.txt` (j, r_j, h_j, V_j).
 | key | default | meaning |
 |---|---|---|
 | `grid.m_max` (alias `modes`) | 0 | highest azimuthal mode M: modes m = 0 … M (0 = axisymmetric; at most 16) |
+| `solver.tolerance` | 1e-6 | xyz: relative residual of the conjugate gradients for B_x, B_y (the laser uses 0.01 of it) |
+| `solver.max_iter` | 50 | xyz: largest number of these iterations per solve; solves that stop above the tolerance are counted in the log |
 | `solver.picard` | 3 (M ≥ 1) | Picard iterations for the χ_m mode coupling of B⊥ |
 | `xi.convention` | — (required) | must be `z-t`: states that the deck uses ξ = z − t (v2.0.0 and later). Decks without it are refused, so that a v1 deck (ξ = t − z) cannot run unnoticed; `tools/convert_deck.py` converts a v1 deck and adds the key |
 | `xi.min`, `xi.max`, `xi.step` | —, 0, — | box (ξ = z − t; the head of the box is at `xi.max`) and slice spacing Δξ. The slices are xi.max, xi.max − Δξ, … |
@@ -1259,6 +1295,7 @@ Errors name the position, e.g. `parser: unknown symbol 'q' … at position 2 in 
 | `<species>.mass` | 1 | mass in units of m_e |
 | `<species>.mobile` | 1 | 0 = static background |
 | `<species>.ppc` | 4 | rings per radial cell. Fine cells automatically get more rings per unit volume. 0 = initially empty (mobile species, e.g. to receive ionization electrons). |
+| `<species>.ppc_y` | 1 | xyz: particles per plane spacing Δy (`ppc` counts those per x cell) |
 | `<species>.ntheta` | 1 (M = 0), 4M + 4 (M ≥ 1) | particles per ring, at equidistant azimuths (≥ 2M + 2) |
 | `<species>.uth` or `<species>.uth(x,y,z)` | 0 | isotropic thermal momentum spread (m_s c): a number or a function of position (z = lab position). With M = 0, the rms over the ring is used. |
 | `<species>.u_drift` | 0 0 0 | momentum (m_s c) added at loading (tests, e.g. mono-energetic electrons); the stream density is `density`, the lab density density·γ/Δ |
@@ -1272,6 +1309,9 @@ Errors name the position, e.g. `parser: unknown symbol 'q' … at position 2 in 
 | `laser.a0` | — | peak normalised vector potential at focus |
 | `laser.k0` | — | ω₀/ω_p; or `laser.lambda0_um` (wavelength in µm) together with `units.n0_cm3` |
 | `laser.w0` | — | spot size at focus: â ∝ exp(−r²/w0²) |
+| `laser.wy` | — | xyz (required): spot size in y, â ∝ exp(−y²/w_y²) at the focus; 0: uniform in y. `laser.w0` is the spot size in x |
+| `laser.y0`, `laser.y_order` | 0, 2 | xyz: centre in y; order n of a super-Gaussian exp(−\|y/w_y\|ⁿ) (n ≠ 2 only with the focus at the start) |
+| `laser.y_profile(y)` | — | xyz: optional real factor of the profile in y, e.g. a small ripple |
 | `laser.L0` | — | length: â ∝ exp(−(ξ − ξ0)²/L0²) (intensity FWHM = 1.177 L0) |
 | `laser.xi0` | — | centre of the pulse in ξ (keep ≳ 3 L0 behind the head of the box, `xi.max`) |
 | `laser.focus` | 0 | distance from the initial position to the focal plane (> 0: the pulse is still converging) |
@@ -1417,6 +1457,9 @@ species block by block and keeps its slices. As with native dumps, the momenta o
 | `<beam>.density(x,y,xi)` | — | beam density / n₀; the third variable is the co-moving ξ = z − t |
 | `<beam>.xi_range` | — | ξ interval that is sampled (`lo hi`, lo < hi) |
 | `<beam>.r_max` | — | radius that is sampled |
+| `<beam>.sigma_x`, `<beam>.sigma_y` | — | xyz: widths in x (the same quantity as `sigma_r`) and in y (default σ_x) |
+| `<beam>.y_profile` | `gaussian` | xyz: `gaussian` \| `uniform` (no dependence on y) \| `flattop`: length `length_y` between the half-height points, error-function edges of width `edge_y` |
+| `<beam>.emittance_x`, `<beam>.emittance_y` | — | xyz: normalized emittances in x (= `emit_n`) and y (default that of x); they may differ. The momentum spread is emittance / rms width; with `y_profile = uniform` there is none in y |
 | `<beam>.ppc` | `1 1` | sub-rings per radial grid cell, sub-slices per ξ cell |
 | `<beam>.ntheta` | 1 (M = 0), 4M + 4 (M ≥ 1) | particles per ring (≥ 2M + 2) |
 | `<beam>.rods` | 0 | > 0 (even): *rods*: that many momentum samples per radial position (antithetic pairs ±g, scaled to exact second moments per shell), each kept at every ξ. The transverse mixing of the rods then stays smooth along ξ: no macro-particle noise along the beam, also after the bunch has evolved (the default loader, with independent momenta per particle, is quiet at t = 0 but 10⁴–10⁵ times above the real shot noise after 1 m of drift; section 25). |
@@ -1506,6 +1549,10 @@ frequent small dumps and rare full dumps can be combined (§6):
   - modes m = 1 … M (when present): the same names with `_c` / `_s` (m = 1) and `_c<m>` / `_s<m>` (m ≥ 2,
     e.g. `ez_c2`, `psi_s3`), the cos / sin amplitudes in f = f₀ + Σ_m (f_cm cos mθ + f_sm sin mθ).
     The m = 0 and m = 1 blocks are in the order of QUARZ ≤ 2.0; the blocks of m ≥ 2 follow per mode.
+  - geometry `xyz` (format version 4): int32 version = 4, M, K, N_y; float64 t, x[M], ξ[K], y[N_y]; int32 ncomp; then blocks
+    {char name[16], float64 [K][N_y][M]} with the names `psi ez ex ey bx by bz ne ni rhob` (laser: `a_re a_im`).
+    `quarz_read.read_fields` returns arrays [ξ][y][x]. `axis_*.txt` is the line x = 0 of the plane y = 0; `laser.txt` has two more
+    columns, the centroid in y and the rms spot size w_y.
 - **`axis_NNNNNN.txt`**: ξ (increasing, head last), E_z(0), ψ(0), n_e(0), ρ_b(0), and the focusing
   slope (E_r − B_θ)/r at the first node. With m = 1 it adds W_x(0) and W_y(0),
   the transverse force on the axis. Fixed-width columns (11 significant digits).
@@ -2063,6 +2110,25 @@ linear laser wake, a scipy ODE for the 1D wake, finite-difference eigenvalues of
 | Periodic box with a laser (a₀ = 1), 3 MPI ranks vs serial; restart (laser + particle witness) | bit-identical |
 | RZ path: quick suite with the planar code vs main | identical output (sections 12 and 26 differ from their stored references on main already) |
 
+**Geometry xyz** (section 38; `xyz_check.py`; the linear reference is coded independently in Python: Fourier series in y and, for
+every harmonic, the Green's function of ∂²/∂x² − (1 + k²) between walls):
+
+| test | result |
+|---|---|
+| Runs uniform in y vs `planar`: blowout by a sheet beam (n_b = 2) and a laser sheet (a₀ = 1, 2 steps), every field at every y | ≤ 3·10⁻¹⁴ of the field scale (round-off) |
+| Linear wake of an elliptic Gaussian bunch (σ_x = 0.5, σ_y = 1.5, σ_ξ = 1, n_b = 10⁻⁴), largest error over the box, Δx = 0.1 → 0.05 (Δξ = 0.04 → 0.02) | E_z 1.4·10⁻² → 3.5·10⁻³, ψ 1.6·10⁻² → 4.0·10⁻³, E_x − B_y 4.9·10⁻² → 1.3·10⁻², E_y + B_x 1.7·10⁻² → 4.3·10⁻³, B_x 9.0·10⁻⁴ → 2.5·10⁻⁴, B_y 4.2·10⁻³ → 1.0·10⁻³: second order, the error of the x grid; the same for a bunch centred at x = 1, y = −3 |
+| Flat bunch (σ_x = 0.5, σ_y = 20) on a stretched x grid 0.015 → 0.15 | E_z 1.5·10⁻³, ψ 1.7·10⁻³, E_x − B_y 2.7·10⁻³, B_y 2.1·10⁻⁴ |
+| The same, plane y = 0 vs `planar` for σ_y = 20 and 40 | ψ 1.6·10⁻³ and 4.1·10⁻⁴: falls as 1/σ_y², the physical effect of the finite length |
+| `x_boundary = symmetric` vs `wall` (n_b = 1) | < 10⁻¹¹ |
+| Round laser pulse, a₀ = 1.5, w₀ = 2, 20 steps (t = 40), vs RZ (Δx = 0.1, 96 planes in y; RZ twice finer), rms over r < 4 and 7.5 behind the head | E_z 7·10⁻³ (along x) and 2·10⁻³ (along y), ψ 8·10⁻⁴, transverse force 7·10⁻³ and 3·10⁻³, envelope 8·10⁻⁴ (max); 60 passive test particles, difference / change of position and momentum ≤ 4·10⁻³ |
+| Strong blowout by a narrow round bunch, n_b = 10, σ_r = 0.3, vs RZ (Δr = 0.02), up to 5 behind the head | ψ 1.5·10⁻³, E_z 1.3·10⁻², transverse force 3·10⁻² (sheath with Δx = 0.1); every solve reaches the tolerance 10⁻⁶ in at most 5 iterations |
+| Vacuum diffraction of an elliptic pulse, w_x = 2, w_y = 3, k₀ = 20, t = 40 (Rayleigh lengths 40 and 90), vs the exact solution | envelope 6.5·10⁻⁴ of the peak (max), w_y 3.2837 vs 3.2839 |
+| Self-focusing of a 1 % ripple in y on a guided laser sheet, a₀ = 1, t = 200, with K = 5, 10, 21 harmonics | growth of the ripple ln(q/q₀) = 0.15887, 0.15890, 0.15890: independent of K |
+| Free drift of a macro-particle bunch, Gaussian or flat top in y (10⁶ particles, ε_x = 1, ε_y = 5) vs σ² = σ₀² + (εt/γσ₀)² | σ_x 2.3·10⁻⁴, σ_y 6.3·10⁻⁴ (sampling); emittances constant to 10⁻⁹ |
+| 3 MPI ranks vs serial (laser); restart with laser and particle bunch | bit-identical |
+| RTX 5090 (CUDA 13) vs CPU: blowout by a bunch (n_b = 1) and laser a₀ = 1, 2 steps | all fields ≤ 2·10⁻¹³ |
+| Speed, 201 × 64 nodes, K = 21, 2 particles per cell, one core of a Xeon E5-2697 v2 | 21 ms per slice (25 ms with a laser), 8 threads 5.4 times faster |
+
 **MPI vs serial** (`validation/cmp_runs.py` compares every output file; serial runs with
 `beams.xi_shape = ngp`, one OpenMP thread per rank, 2 cores; P = 3, 4 oversubscribed):
 
@@ -2096,6 +2162,8 @@ focusing gradient at r = 0.01 is 0.88 instead of 0.5.
 ## 8. Examples
 
 - `examples/blowout_basic.in`: single quasi-static solve of a blowout.
+- `examples/flat_bunch.in`: geometry `xyz`. A flat electron bunch (σ_x = 0.3, 40 long in y with soft ends) on a
+  stretched x grid, 20 steps (20 s on 12 cores).
 - `examples/pwfa_ion_motion.in`: driver plus a strongly pinched,
   low-emittance witness with mobile ions (100 steps, a few minutes on
   2 cores).
@@ -2233,6 +2301,8 @@ comparison, the blowout on the stretched grid, and the SMI run.
 | `src/RadialGrid.*` | grid generators, hat-function volumes, device grid (binary-search `locate`) |
 | `src/FieldSolver.*` | radial operators L₀, L₁, L₂ with χ, gradients |
 | `src/SliceData.hpp`, `src/FieldStore.hpp` | mode layout of sources and fields |
+| `src/Slab.*` | geometry xyz: transforms in y, tridiagonal solves per harmonic, conjugate gradients for B_x, B_y |
+| `src/LaserXYZ.cpp` | geometry xyz: laser envelope (initial pulse, conjugate gradients per slice, diagnostics) |
 | `src/Tridiag.*` | Thomas and PCR (one team) solvers |
 | `src/PlasmaSpecies.*` | loading, mode deposits (sources, S₊), Adams–Bashforth push in ξ (with the ponderomotive force) |
 | `src/Laser.*` | laser envelope solver (complex tridiagonal per slice), ponderomotive arrays, laser diagnostics |

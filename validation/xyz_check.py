@@ -8,6 +8,9 @@ usage: xyz_check.py uniform PLANAR_DIR XYZ_DIR [n]   a run uniform in y vs the p
        xyz_check.py limit XYZ_DIR PLANAR_DIR          sigma_y -> infinity: difference to the planar run in the plane y = 0
        xyz_check.py round XYZ_DIR RZ_DIR R S [n]      round driver: fields for r < R, up to S behind the head, vs the RZ run
        xyz_check.py particles DIR1 DIR2 n             the same test particles (beam w) in two runs
+       xyz_check.py half WALL_DIR SYMMETRIC_DIR       x_boundary = symmetric vs wall
+       xyz_check.py growth DIR1 DIR2 ...              growth of a ripple in y of a laser sheet for several numbers of modes
+       xyz_check.py drift DIR gamma                   free drift of the beam w vs the envelope of a drifting beam
        xyz_check.py vacuum DIR n k0 w0 wy L0 xi0 a0 dt   vacuum diffraction of an elliptic Gaussian pulse vs the exact solution
 """
 import os
@@ -134,6 +137,8 @@ elif what == "vacuum":   # vacuum propagation of the elliptic Gaussian beam: a^ 
 elif what == "round":   # round driver: xyz vs RZ on the lines y = 0 and x = 0
     n = int(sys.argv[6]) if len(sys.argv) > 6 else 0
     F, P = load(sys.argv[2], n), load(sys.argv[3], n)
+    st = round((len(P["s"]) - 1) / (len(F["s"]) - 1))      # the RZ run may be finer in xi
+    P = {k: (v[::st] if isinstance(v, np.ndarray) and v.ndim == 2 else v) for k, v in P.items()}
     x, y, r = F["x"], F["y"], P["r"]
     R = float(sys.argv[4]); lim = float(sys.argv[5])
     iy, ix = np.argmin(abs(y)), np.argmin(abs(x)); s = F["s"]; ks = s <= lim
@@ -175,5 +180,10 @@ elif what == "drift":   # free 3D bunch: sigma_u(t)^2 = sigma_u0^2 + (eps_u t / 
     for u in "xy":
         s, e = b["sigma_" + u], b["emit_n" + u]
         th = np.sqrt(s[0] ** 2 + (e[0] * (b["t"] - b["t"][0]) / (g * s[0])) ** 2)
-        print("  sigma_%s: %.4f -> %.4f (theory %.4f), largest relative error %.1e; emittance constant to %.1e" % (
-            u, s[0], s[-1], th[-1], abs(s / th - 1).max(), abs(e / e[0] - 1).max()))
+        print("  sigma_%s: %.4f -> %.4f (theory %.4f), largest relative error %.1e; emittance %.3f, constant to %.1e" % (
+            u, s[0], s[-1], th[-1], abs(s / th - 1).max(), e[0], abs(e / e[0] - 1).max()))
+elif what == "half":   # x_boundary = symmetric (x >= 0) vs wall (both halves)
+    a, b = load(sys.argv[2]), load(sys.argv[3])
+    n = len(b["x"])
+    d = max(abs(a[k][:, :, -n:] - b[k]).max() / abs(a[k]).max() for k in ("psi", "ez", "ex", "ey", "bx", "by", "ne"))
+    print("  largest difference of psi, E, B_perp, n_e over x >= 0: %s" % ("below 1e-11 of the maximum  OK" if d < 1e-11 else "%.1e  FAIL" % d))

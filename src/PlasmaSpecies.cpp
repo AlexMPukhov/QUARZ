@@ -1490,7 +1490,7 @@ void PlasmaSpecies::deposit_xyz(const SliceSources& src, const SliceFields& f) c
     const Real q = q_, qm = q_ / m_, idy = g.idy;
     const int cn = q_ < 0 ? int(S3_NE) : int(S3_NI), M = grid_.N + 1;
     auto sv = src.sc3;
-    sv.reset();
+    clear_copies(sv);
     Kokkos::parallel_for("plasma.deposit_xyz", Range(0, Np_), KOKKOS_LAMBDA(int i) {
         const Real wi = w(i);
         if (wi == Real(0)) return;
@@ -1544,7 +1544,7 @@ void PlasmaSpecies::deposit_S_xyz(const SliceFields& f, const SliceSources& src)
     auto x = x_; auto y = y_; auto px = px_; auto py = py_; auto dl = dl_; auto w = w_;
     const Real q = q_ * g.idy, qm = q_ / m_;
     auto sv = src.sc3;
-    sv.reset();
+    clear_copies(sv);
     Kokkos::parallel_for("plasma.deposit_S_xyz", Range(0, Np_), KOKKOS_LAMBDA(int i) {
         const Real wi = w(i);
         if (wi == Real(0)) return;
