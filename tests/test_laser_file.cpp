@@ -244,17 +244,18 @@ static void run_xyz() {
     std::vector<double> rr;
     for (int i = 0; i < ny; ++i) for (size_t j = 0; j < x.size(); j += 3) rr.push_back(std::hypot(x[j], plane_y(i)));
     const LaserFileResult Rz = laser_from_file(in, rr, xi);
-    double e = 0, pk = 0;                      // r < 12, the radius of the file: the radial sum of the RZ reader leaves a background growing
-                                               // with r (1e-6 on the axis, 2e-5 here, 1e-4 at r = 24); xyz follows the Gaussian down to 1e-7
+    double e = 0, pk = 0, far = 0;             // two independent transforms; far: the pulse is < 1e-7 of its peak beyond r = 18
     for (size_t k = 0; k < xi.size(); k += 4)
         for (int i = 0, q = 0; i < ny; ++i)
             for (size_t j = 0; j < x.size(); j += 3, ++q) {
                 const cd v = Rz.a[k * rr.size() + size_t(q)];
-                if (rr[size_t(q)] < 12) e = std::max(e, std::abs(value(T, k, plane_y(i), j) - v));
+                e = std::max(e, std::abs(value(T, k, plane_y(i), j) - v));
                 pk = std::max(pk, std::abs(v));
+                if (rr[size_t(q)] > 18) far = std::max(far, std::abs(v));
             }
-    std::snprintf(b, sizeof b, "xyz, thetaMode file of a round pulse, z_R before its focus, against the RZ reader: %.1e of the peak", e / pk);
-    check(e / pk < 5e-5, b);
+    std::snprintf(b, sizeof b, "xyz, thetaMode file of a round pulse, z_R before its focus, against the RZ reader: %.1e of the peak; RZ reader at r > 18: %.1e",
+                  e / pk, far / pk);
+    check(e / pk < 5e-6 && far / pk < 1e-6, b);
     // 2. LG_01 (thetaMode) against the paraxial reference
     in.path = "test_laser_file_lg.h5";
     const LaserFileResult L = laser_from_file_xyz(in, bx, x, xi);

@@ -45,14 +45,25 @@ void fft(cd* a, size_t n, int sign) {
     }
 }
 
-// trapezoidal weights on [0, (n-1) h] with Gregory's corrections at the left end (integrands odd at 0)
-double gregory_left(int p, int n) {
-    double w = (p == 0 || p == n - 1) ? 0.5 : 1.0;
-    if (n < 10) return w;
-    const double a1 = 1.0 / 12, a2 = -1.0 / 24, a3 = 19.0 / 720, a4 = -3.0 / 160;
-    const double c[5] = {-a1 + a2 - a3 + a4, a1 - 2 * a2 + 3 * a3 - 4 * a4, a2 - 3 * a3 + 6 * a4, a3 - 4 * a4, a4};
-    if (p < 5) w += c[p];
-    return w;
+// The first n zeros of J_nu (integer nu >= 0): bracketed by steps of 0.5 (the zeros are > 3 apart, the first is > nu), then Newton
+std::vector<double> bessel_zeros(int nu, int n) {
+    std::vector<double> z;
+    auto f = [&](double x) { return std::cyl_bessel_j(double(nu), x); };
+    double a = std::max(0.5, double(nu)), fa = f(a);
+    while (int(z.size()) < n) {
+        const double b = a + 0.5, fb = f(b);
+        if ((fa > 0) != (fb > 0)) {
+            double x = a + 0.5 * fa / (fa - fb);
+            for (int it = 0; it < 20; ++it) {
+                const double d = f(x) / (nu / x * f(x) - std::cyl_bessel_j(nu + 1.0, x));   // J' = nu J / x - J_(nu+1)
+                x -= d;
+                if (std::abs(d) < 1e-14 * x) break;
+            }
+            z.push_back(x);
+        }
+        a = b; fa = fb;
+    }
+    return z;
 }
 
 // Weights W_j of F(kappa) = int f(r) J_nu(kappa r) r dr = sum_j W_j f_j on the uniform nodes r_j = j dr, exact for
@@ -453,25 +464,32 @@ LaserFileResult laser_from_file(const LaserFileInput& in, const std::vector<doub
         }
     const double scale = in.a0 > 0 ? in.a0 / apk : 1.0;
     out.peak_file = apk * scale;
-    // Hankel transform of order |l| with the inverse weights kappa dk folded in
+    // Hankel transform of order nu = |l| and the inverse as a Fourier-Bessel series in a disk of radius Rb:
+    // a(r) = sum_p w_p F(kappa_p) J_nu(kappa_p r), kappa_p = j_(nu,p) / Rb, w_p = 2 / (Rb J_(nu+1)(j_(nu,p)))^2. It is exact for a
+    // pulse inside Rb = 2 (R_file + R_box); a sum on uniform kappa has an end-point error at kappa = 0 that grows with r.
     const int ord = std::abs(in.l);
     double rmax = 0;
     for (double x : r) rmax = std::max(rmax, x);
-    const double Rf = (m.nr - 1) * m.dr, Rn = std::max(Rf, rmax), dk = 2 * PI_ / (4 * (Rf + Rn));   // the images of the discrete inverse transform lie 2 pi / dk away: 4 (Rf + Rn) keeps
-                                                                       // them off the radii used (2 (Rf + Rn) left 9e-3 at r = Rn)
+    const double Rf = (m.nr - 1) * m.dr, Rn = std::max(Rf, rmax), Rb = 2 * (Rf + Rn);
     const double wmax = out.omegaL + qhi * dOm, kmax = std::min(PI_ / m.dr, wmax);
-    const int nk = std::max(2, int(std::floor(kmax / dk)) + 1);
+    std::vector<double> kapv = bessel_zeros(ord, std::max(2, int(kmax * Rb / PI_) + 1)), wp(kapv.size());
+    while (kapv.size() > 2 && kapv.back() > kmax * Rb) kapv.pop_back();
+    const int nk = int(kapv.size());
+    for (int p = 0; p < nk; ++p) {
+        const double q = Rb * std::cyl_bessel_j(ord + 1.0, kapv[size_t(p)]);
+        wp[size_t(p)] = 2 / (q * q);
+        kapv[size_t(p)] /= Rb;
+    }
     std::vector<cd> G(size_t(nq) * nk, cd(0));
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic)
 #endif
     for (int p = 0; p < nk; ++p) {
-        const double kap = p * dk;
-        const std::vector<double> W = hankel_weights(ord, kap, m.dr, m.nr);
+        const std::vector<double> W = hankel_weights(ord, kapv[size_t(p)], m.dr, m.nr);
         for (int q = 0; q < nq; ++q) {
             cd s = 0;
             for (int j = 0; j < m.nr; ++j) s += A[size_t(j) * nq + q] * W[size_t(j)];
-            G[size_t(q) * nk + p] = s * kap * dk * gregory_left(p, nk) * scale;
+            G[size_t(q) * nk + p] = s * wp[size_t(p)] * scale;
         }
     }
     std::vector<double> beta(size_t(nq) * nk, 0.0);
@@ -480,8 +498,8 @@ LaserFileResult laser_from_file(const LaserFileInput& in, const std::vector<doub
     for (int q = 0; q < nq; ++q) {
         const double om = out.omegaL + (qlo + q) * dOm;
         for (int p = 0; p < nk; ++p) {
-            const double kz2 = om * om - p * dk * p * dk;
-            const double e = std::norm(G[size_t(q) * nk + p]) / std::max(p * dk, 0.25 * dk);
+            const double kz2 = om * om - kapv[size_t(p)] * kapv[size_t(p)];
+            const double e = std::norm(G[size_t(q) * nk + p]) / wp[size_t(p)];
             e_all += e;
             if (kz2 > 0) { beta[size_t(q) * nk + p] = std::sqrt(kz2) - om; prop[size_t(q) * nk + p] = 1; e_kept += e; }
         }
@@ -494,7 +512,7 @@ LaserFileResult laser_from_file(const LaserFileInput& in, const std::vector<doub
 #pragma omp parallel for schedule(dynamic)
 #endif
     for (int j = 0; j < nrq; ++j)
-        for (int p = 0; p < nk; ++p) J[size_t(j) * nk + p] = std::cyl_bessel_j(double(ord), p * dk * r[size_t(j)]);
+        for (int p = 0; p < nk; ++p) J[size_t(j) * nk + p] = std::cyl_bessel_j(double(ord), kapv[size_t(p)] * r[size_t(j)]);
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic)
 #endif
