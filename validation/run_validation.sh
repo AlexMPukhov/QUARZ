@@ -179,12 +179,23 @@ sec10() {
             for g in native uniform; do $QS $X "beams=driver w" "grid.regions=1:0.05 4:0.2" output.openpmd_grid=$g output.dir=out_opmd_x$g > /dev/null 2>&1; done
             echo " geometry xyz, cartesian meshes (x, y, z) with a laser and an ionized gas vs native files, native x nodes and uniform x (expected round-off):"
             python3 check_openpmd.py out_opmd_xnative native | tail -1; python3 check_openpmd.py out_opmd_xuniform uniform | tail -1
+            $QS ../paper/inputs/evo_s1.in time.steps=0 output.every=1 diag.names=pmd diag.pmd.every=1 diag.pmd.format=openpmd \
+                 diag.pmd.openpmd_backend=json "diag.pmd.fields=ez psi" diag.pmd.beams=witness diag.pmd.particle_stride=5 \
+                 diag.pmd.xi_stride=2 diag.pmd.rmax=0.5 output.dir=out_grpo > /dev/null 2>&1
+            echo " openPMD group (E_z, psi, witness every 5th particle, every 2nd slice):"
+            python3 group_openpmd_check.py out_grpo/pmd/openpmd/data_000000.json 0 E.z,psi witness 901 40000 || true
+            rm -rf out_grpo
             if command -v mpirun > /dev/null 2>&1; then
                 MPIRUN="mpirun --oversubscribe -np"; [ "$(id -u)" = "0" ] && MPIRUN="mpirun --allow-run-as-root --oversubscribe -np"
                 OMP_NUM_THREADS=1 $MPIRUN 2 $QS $H output.format=openpmd output.dir=out_opmd_p2 > /dev/null 2>&1
                 echo " 2 MPI ranks vs serial (expected 0):"; python3 cmp_openpmd.py out_opmd_uni out_opmd_p2
                 OMP_NUM_THREADS=1 $MPIRUN 2 $QS $H output.format=openpmd output.openpmd_grid=native output.dir=out_opmd_p2n > /dev/null 2>&1
                 echo " 2 MPI ranks vs serial, native nodes (expected 0):"; python3 cmp_openpmd.py out_opmd_nat out_opmd_p2n
+                for g in native uniform; do OMP_NUM_THREADS=1 $MPIRUN 2 $QS $X time.dt=0.1 time.steps=1 "beams=driver w" "grid.regions=1:0.05 4:0.2" output.openpmd_grid=$g output.dir=out_opmd_y$g > /dev/null 2>&1; done
+                echo " geometry xyz, 2 MPI ranks, 2 steps vs the native files (native x nodes, uniform x) and vs serial (expected round-off; 0):"
+                python3 check_openpmd.py out_opmd_ynative native | tail -1; python3 check_openpmd.py out_opmd_yuniform uniform | tail -1
+                $QS $X time.dt=0.1 time.steps=1 "beams=driver w" "grid.regions=1:0.05 4:0.2" output.openpmd_grid=native output.dir=out_opmd_yser > /dev/null 2>&1
+                python3 cmp_openpmd.py out_opmd_yser out_opmd_ynative
             fi
         else
             echo " (this build has no openPMD support - skipped)"
@@ -365,12 +376,6 @@ sec15() {
             diag.light.xi_stride=4 diag.light.beams=none output.dir=out_grp3 > /dev/null
         echo " diagnostic group (ez bth, r <= 0.5, every 4th slice), 3 ranks:"
         python3 group_check.py out_grp3 out_grp3/light ez,bth 0.5 4 1 none || true
-    fi
-    if $QS ../paper/inputs/evo_s1.in time.steps=0 output.every=1 diag.names=pmd diag.pmd.every=1 diag.pmd.format=openpmd \
-         diag.pmd.openpmd_backend=json "diag.pmd.fields=ez psi" diag.pmd.beams=witness diag.pmd.particle_stride=5 \
-         diag.pmd.xi_stride=2 diag.pmd.rmax=0.5 output.dir=out_grpo > /dev/null 2>&1; then
-        echo " openPMD group (E_z, psi, witness every 5th particle, every 2nd slice):"
-        python3 group_openpmd_check.py out_grpo/pmd/openpmd/data_000000.json 0 E.z,psi witness 901 40000 || true
     fi
     unset OMP_NUM_THREADS
     rm -rf out_rs_* out_grp*
@@ -1148,7 +1153,7 @@ sec37() {
     local M="laser_linear.in grid.geometry=planar grid.x_boundary=periodic grid.rmax=6 grid.dr=0.05 laser.a0=1 laser.w0=2 time.dt=5 time.steps=$(q 3 2) beams.xi_shape=ngp"
     if [ -n "$MPIRUN" ]; then
         OMP_NUM_THREADS=1 $QS $M output.dir=out_pl_mp1 > /dev/null
-        $MPIRUN 3 -x OMP_NUM_THREADS=1 $QS $M output.dir=out_pl_mp3 > /dev/null 2>&1
+        OMP_NUM_THREADS=1 $MPIRUN 3 $QS $M output.dir=out_pl_mp3 > /dev/null 2>&1
         echo " periodic box with a laser (a0 = 1), 3 MPI ranks vs serial:"; python3 cmp_runs.py out_pl_mp1 out_pl_mp3 0 --exact axis,fields,beamlog 2>/dev/null
     fi
     local C="$M beams=w w.n0=0.01 w.sigma_r=0.3 w.sigma_xi=0.3 w.xi0=-10 w.gamma=20 w.nparticles=20000 w.emit_n=0.1 time.steps=4 checkpoint.every=2 checkpoint.keep=0"
@@ -1214,7 +1219,7 @@ sec38() {
     local M="xyz_laser.in laser.a0=1 grid.dr=0.3 grid.ny=32 xi.step=0.1 output.every=1"
     if [ -n "$MPIRUN" ]; then
         OMP_NUM_THREADS=1 $QS $M time.steps=2 output.dir=out_3d_m1 > /dev/null
-        OMP_NUM_THREADS=1 $MPIRUN 3 -x OMP_NUM_THREADS=1 $QS $M time.steps=2 output.dir=out_3d_m3 > /dev/null 2>&1
+        OMP_NUM_THREADS=1 $MPIRUN 3 $QS $M time.steps=2 output.dir=out_3d_m3 > /dev/null 2>&1
         echo " laser (a0 = 1), 3 MPI ranks vs serial:"; python3 cmp_runs.py out_3d_m1 out_3d_m3 1e-8 --exact axis,fields 2>/dev/null
     fi
     local C="$M beams=w w.n0=0.05 w.sigma_x=0.3 w.sigma_y=0.6 w.sigma_xi=0.3 w.xi0=-7 w.gamma=20 w.emittance_x=0.1 w.nparticles=20000 time.steps=4 checkpoint.every=2 checkpoint.keep=0"

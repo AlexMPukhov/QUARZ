@@ -578,7 +578,9 @@ frequency shift (depletion).
   - every plane wave (ω, κ) of the file is propagated exactly in vacuum from the file plane to the position z = −ξ of
     each slice (at fixed retarded time it gains e^{i(k_z − ω)Δz}, k_z = (ω² − κ²)^{1/2}); a = E/(iω) per frequency, so
     broadband pulses are exact; the radial transform is a Hankel transform of order ℓ (GEM-PIC-RZ's quadrature, exact for
-    an interpolant regular at the axis) evaluated directly at the nodes of the non-uniform grid;
+    an interpolant regular at the axis), and its inverse a Fourier–Bessel series in a disk of twice the file's plus the
+    box's radius, evaluated directly at the nodes of the non-uniform grid (no background far from the axis: 4·10⁻⁸ of
+    the peak at r > 18 for a pulse with w₀ = 3; the sum on uniform κ used before left 10⁻⁴);
   - placement: the file's time `laser.file_t_center_fs` (default the intensity centroid) sits at the deck position `laser.xi0` (user ξ = z − t), and the
     file plane lies `laser.file_z` ahead of the pulse centre at t = 0 (e.g. a file written at the focus: `laser.file_z` =
     the distance to the focus, as `laser.focus`);
@@ -1084,7 +1086,8 @@ openPMD output is optional too: if CMake finds
 [openPMD-api](https://github.com/openPMD/openPMD-api) ≥ 0.15
 (`-DopenPMD_ROOT=/path/to/install`), the openPMD writer is built
 (`-- QUARZ: openPMD output enabled`). For MPI runs openPMD-api must be built with
-MPI (and with parallel HDF5 or ADIOS2). `-DQUARZ_ENABLE_OPENPMD=OFF` switches it off.
+MPI (`-DopenPMD_USE_MPI=ON`, and with parallel HDF5 or ADIOS2). `-DQUARZ_ENABLE_OPENPMD=OFF` switches it off.
+Parallel HDF5 writes can be slow on an NFS file system (small test, 2 ranks: 3 s on a local disk, about a minute on NFS).
 
 ```bash
 # CPU (OpenMP)
@@ -1946,7 +1949,7 @@ files with the main output):
 | Restart into the same directory | `beams.txt` identical to the uninterrupted run |
 | `checkpoint.keep = 2`, a checkpoint every step | the two newest kept |
 | Group: ez ψ n_e, r ≤ 1, every 3rd slice, witness every 7th particle (serial); ez B_θ, r ≤ 0.5, every 4th slice (3 ranks) | exact subsets of the main output; 5.9 % and 1.8 % of its size |
-| openPMD group (JSON): E_z, ψ, witness every 5th particle, every 2nd slice | only mesh E (component z), ψ and species witness; 901 slices, 40 000 particles |
+| openPMD group (JSON; in section 10, which needs an openPMD build): E_z, ψ, witness every 5th particle, every 2nd slice | only mesh E (component z), ψ and species witness; 901 slices, 40 000 particles |
 
 **Adaptive time step** (section 16, `adaptive_check.py`):
 
@@ -2171,9 +2174,9 @@ every harmonic, the Green's function of ∂²/∂x² − (1 + k²) between walls
 | Coulomb scattering in a slab \|y\| < 4, empty at the ends of the period, vs a uniform plasma in `planar` | growth of ⟨p_x²⟩, ⟨p_y²⟩: ratios within 1 % of 1 (statistics ~1 %) |
 | Trapping in a wake uniform in y vs `planar` | same particles in every row; x, ξ, p to 10⁻¹² |
 | Ionization injection (He, round driver and laser), 10 steps, vs RZ, Δξ = 0.04 → 0.02 (Δx = 0.03 → 0.02) | trapped charge 0.989 → 0.993 of RZ, ⟨γ⟩ 4.46 → 4.73 (RZ 4.75), σ_x 0.140 → 0.131 (RZ 0.13); H = γ − p_z − ψ of the first electrons conserved to 1.2·10⁻³ |
-| LASY file of a round pulse one Rayleigh length before its focus, `thetaMode` and cartesian, vs RZ | envelope 4·10⁻⁵ of the peak at the start, 2·10⁻³ at the focus in a plasma of density 0.01 |
+| LASY file of a round pulse one Rayleigh length before its focus, `thetaMode` and cartesian, vs RZ | envelope 3·10⁻⁷ (`thetaMode`) and 2.4·10⁻⁵ (cartesian file) of the peak at the start, 2·10⁻³ at the focus in a plasma of density 0.01 |
 | The same in `ctest`: LG₀₁, elliptic pulse off centre from a cartesian E-field file, energy beyond the modes and odd in x | 2.2·10⁻³, 1.5·10⁻³ (vs the paraxial beams); both energies equal to the exact ones in all printed digits |
-| openPMD files (uniform and native x) vs the native files: fields, charge state, laser, beam | round-off (5·10⁻¹⁵, 2·10⁻¹⁶) |
+| openPMD files (uniform and native x) vs the native files: fields, charge state, laser, beam; serial and 2 MPI ranks (openPMD-api 0.17.1 with MPI, parallel HDF5 1.14.6) | round-off (5·10⁻¹⁵, 2·10⁻¹⁶); 2 and 3 ranks identical to serial |
 | Restart; 3 MPI ranks vs serial (ionization, laser losses, trapped beam with beam loading) | bit-identical |
 | RTX 5090 vs CPU: field and impact ionization of He | ionized charge identical (10⁻¹⁵) |
 
