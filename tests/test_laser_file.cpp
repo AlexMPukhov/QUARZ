@@ -207,12 +207,120 @@ static void run() {
     std::snprintf(b, sizeof b, "laser.file_a0 = 2.5 rescales the peak at the file plane: %.6f", Rs.peak_file);
     check(std::abs(Rs.peak_file - 2.5) < 1e-9, b);
 }
+
+// geometry xyz: the snapshot as Fourier modes in y, summed on the planes
+static void run_xyz() {
+    const double Ly = 32, X = 15;
+    const int K = 32, ny = 24;
+    std::vector<double> x, xi;
+    for (int j = 0; j <= 80; ++j) { const double t = -1 + j / 40.0; x.push_back(X * t * (0.6 + 0.4 * t * t)); }   // non-uniform, both signs
+    for (int k = 0; k <= 40; ++k) xi.push_back(2 + 0.4 * k);
+    auto plane_y = [&](int i) { return -0.5 * Ly + (i + 0.3) * Ly / ny; };
+    auto value = [&](const LaserFileResult& R, size_t k, double y, size_t j) {
+        const cd* a = &R.a[k * (2 * K + 1) * x.size()];
+        const double p = 2 * PI_ / Ly * (y + 0.5 * Ly);
+        cd s = a[j];
+        for (int m = 1; m <= K; ++m) s += a[size_t(2 * m - 1) * x.size() + j] * std::cos(m * p) + a[size_t(2 * m) * x.size() + j] * std::sin(m * p);
+        return s;
+    };
+    auto worst = [&](const LaserFileResult& R, const std::function<cd(double, double, size_t)>& ref) {
+        double w = 0, pk = 0;
+        for (size_t k = 0; k < xi.size(); k += 4)
+            for (int i = 0; i < ny; ++i)
+                for (size_t j = 0; j < x.size(); j += 3) {
+                    const cd q = ref(x[j], plane_y(i), k);
+                    w = std::max(w, std::abs(value(R, k, plane_y(i), j) - q)); pk = std::max(pk, std::abs(q));
+                }
+        return w / pk;
+    };
+    LaserFileInput in;
+    in.n0_cm3 = n0; in.xi0 = xi0; in.t_center = 0;
+    LaserFileBox bx;
+    bx.Ly = Ly; bx.K = K;
+    char b[240];
+    // 1. a round pulse (thetaMode file) one Rayleigh length before its focus: xyz against the RZ reader at r = (x^2 + y^2)^(1/2)
+    in.path = "test_laser_file_e.h5"; in.file_z = zR;
+    const LaserFileResult T = laser_from_file_xyz(in, bx, x, xi);
+    std::vector<double> rr;
+    for (int i = 0; i < ny; ++i) for (size_t j = 0; j < x.size(); j += 3) rr.push_back(std::hypot(x[j], plane_y(i)));
+    const LaserFileResult Rz = laser_from_file(in, rr, xi);
+    double e = 0, pk = 0;                      // r < 12, the radius of the file: the radial sum of the RZ reader leaves a background growing
+                                               // with r (1e-6 on the axis, 2e-5 here, 1e-4 at r = 24); xyz follows the Gaussian down to 1e-7
+    for (size_t k = 0; k < xi.size(); k += 4)
+        for (int i = 0, q = 0; i < ny; ++i)
+            for (size_t j = 0; j < x.size(); j += 3, ++q) {
+                const cd v = Rz.a[k * rr.size() + size_t(q)];
+                if (rr[size_t(q)] < 12) e = std::max(e, std::abs(value(T, k, plane_y(i), j) - v));
+                pk = std::max(pk, std::abs(v));
+            }
+    std::snprintf(b, sizeof b, "xyz, thetaMode file of a round pulse, z_R before its focus, against the RZ reader: %.1e of the peak", e / pk);
+    check(e / pk < 5e-5, b);
+    // 2. LG_01 (thetaMode) against the paraxial reference
+    in.path = "test_laser_file_lg.h5";
+    const LaserFileResult L = laser_from_file_xyz(in, bx, x, xi);
+    e = worst(L, [&](double X1, double Y1, size_t k) { return reference(1, zR, std::hypot(X1, Y1), xi[k]) * std::polar(1.0, std::atan2(Y1, X1)); });
+    std::snprintf(b, sizeof b, "xyz, LG_01 vortex, z_R before its focus, against the paraxial beam: %.1e of the peak", e);
+    check(e < 4e-3, b);
+    // 3. an elliptic pulse (w_x = 3, w_y = 2) in a cartesian E-field file, off centre in x, linear polarization at 30 degrees, laser.y0
+    const double wy = 2, xc = 1.5, yc = -2;
+    LasyFile C;
+    C.path = "test_laser_file_c3.h5"; C.geometry = "cartesian"; C.field = "electric_field";
+    C.pol = {-std::cos(PI_ / 6), 0, -std::sin(PI_ / 6), 0};
+    C.nt = 121; C.n1 = 81; C.n2 = 91; C.t0 = -9; C.dt = 0.15; C.a0 = -8; C.da = 0.2; C.b0 = -11; C.db = 0.25;
+    C.f = [=](int, double u, double a, double q) {
+        const double v = env_t(u) * std::exp(-a * a / (wy * wy) - (q - xc) * (q - xc) / (W * W));
+        return cd(0, k0) * v + 2 * u / (Lp * Lp) * v;
+    };
+    C.write();
+    in.path = C.path; in.file_z = 20; bx.y0 = yc;
+    const LaserFileResult A = laser_from_file_xyz(in, bx, x, xi);
+    auto elliptic = [&](double X1, double Y1, size_t k) {
+        const double dz = -(in.file_z + xi[k] - xi0), u = xi[k] - xi0, dx = X1 - xc, dy = Y1 - yc;
+        const int nw = 201;
+        const double sw = 2 / Lp, wlo = k0 - 6 * sw, dw = 12 * sw / (nw - 1);
+        cd s = 0;
+        for (int q = 0; q < nw; ++q) {
+            const double w = wlo + q * dw;
+            const cd gx(1, 2 * dz / (w * W * W)), gy(1, 2 * dz / (w * wy * wy));
+            s += std::sqrt(PI_) * Lp * std::exp(-(w - k0) * (w - k0) * Lp * Lp / 4) / std::sqrt(gx * gy) *
+                 std::exp(-dx * dx / (W * W * gx) - dy * dy / (wy * wy * gy)) * std::polar(1.0, -w * u) * dw / (2 * PI_);
+        }
+        return -std::polar(1.0, k0 * xi[k]) * s;       // the dominant component p_x < 0
+    };
+    e = worst(A, elliptic);
+    std::snprintf(b, sizeof b, "xyz, elliptic pulse off centre in a cartesian E-field file, 20 before its focus, against the paraxial beam: %.1e; polarization at %.6f rad", e, A.pol_angle);
+    check(e < 6e-3 && std::abs(A.pol_angle - PI_ / 6) < 1e-9 && !A.circular, b);
+    // 4. symmetric half box: the even part in x
+    std::vector<double> xh;
+    for (size_t j = 40; j < x.size(); ++j) xh.push_back(x[j]);
+    bx.even = true;
+    const LaserFileResult H = laser_from_file_xyz(in, bx, xh, xi);
+    e = 0; pk = 0;
+    for (size_t k = 0; k < xi.size(); ++k)
+        for (size_t q = 0; q < size_t(2 * K + 1); ++q)
+            for (size_t j = 0; j < xh.size(); ++j) {
+                const cd* a = &A.a[(k * (2 * K + 1) + q) * x.size()];
+                e = std::max(e, std::abs(H.a[(k * (2 * K + 1) + q) * xh.size() + j] - 0.5 * (a[40 + j] + a[40 - j])));
+                pk = std::max(pk, std::abs(a[40 + j]));
+            }
+    const double odd = 0.5 * (1 - std::exp(-2 * xc * xc / (W * W)));   // share of the odd part of the shifted Gaussian
+    std::snprintf(b, sizeof b, "xyz, symmetric half box: even part %.1e; energy of the odd part %.6f (exact %.6f), beyond the modes %.1e", e / pk, H.odd_loss, odd, H.ky_loss);
+    check(e / pk < 1e-9 && std::abs(H.odd_loss - odd) < 1e-4 && std::abs(H.ky_loss) < 1e-6, b);
+    // 5. too few modes in y: the energy beyond them, exact 1 - erf(k_c w_y / sqrt 2) with k_c between the last two harmonics
+    bx.even = false; bx.K = 4;
+    const LaserFileResult F = laser_from_file_xyz(in, bx, x, xi);
+    double in_k = 0, all = 0;
+    for (int m = -200; m <= 200; ++m) { const double ky = 2 * PI_ * m / Ly, v = std::exp(-ky * ky * wy * wy / 2); all += v; if (std::abs(m) <= 4) in_k += v; }
+    std::snprintf(b, sizeof b, "xyz, 4 modes only: %.5f of the energy beyond them (exact %.5f)", F.ky_loss, 1 - in_k / all);
+    check(std::abs(F.ky_loss - 1 + in_k / all) < 1e-3, b);
+}
 #endif
 
 int main() {
 #ifdef QUARZ_USE_HDF5
     std::printf("LASY laser files (src/LaserFile.*):\n");
     run();
+    run_xyz();
 #else
     std::printf("LASY laser files: skipped (built without HDF5)\n");
 #endif

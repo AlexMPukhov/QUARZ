@@ -61,6 +61,10 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
     if (pol != "linear" && pol != "circular") throw std::runtime_error("laser.polarization must be linear or circular");
     if (file && cfg.has("laser.polarization")) throw std::runtime_error("laser.file: the polarization comes from the file");
     circular_ = (pol == "circular");
+    if (cfg.has("laser.pol_angle")) {
+        if (!slab_ || file || circular_) throw std::runtime_error("laser.pol_angle: only with grid.geometry = xyz and laser.polarization = linear (a file brings its polarization)");
+        pol_ = cfg.get_double("laser.pol_angle");
+    }
     // xi discretisation of the march: BDF2 (default; backward differences towards the head of the box, as in
     // QuickPIC-FD: A-stable, weakly dissipative, |g| < 1 except at kappa = 0), backward Euler (first order), or the
     // trapezoid (box scheme, neutral; the default up to 2026-11-10).
@@ -103,7 +107,7 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
     aa_tmp_ = View1D("laser.aa", M);
     losses_ = cfg.get_bool("laser.ionization_losses", true);
     loss_ip_ = cfg.get_bool("laser.ionization_potential_loss", true);
-    ploss_ = View1D("laser.ploss", M);   // stays zero without ionizable species
+    ploss_ = View1D("laser.ploss", slab_ ? M * grid.ny : M);   // stays zero without ionizable species
     cpr_ = View1D("laser.cpr", M); cpi_ = View1D("laser.cpi", M);
     dpr_ = View1D("laser.dpr", M); dpi_ = View1D("laser.dpi", M);
     if (grid.periodic()) sw_ = View2D("laser.sw", M, 8);
@@ -137,12 +141,44 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
         std::vector<double> rr(static_cast<size_t>(M)), xs(static_cast<size_t>(KL));
         for (int j = 0; j < M; ++j) rr[size_t(j)] = grid.r[j];
         for (int kl = 0; kl < KL; ++kl) xs[size_t(kl)] = box.xi_min + (box.k0 + kl) * box.dxi;
-        const LaserFileResult R = laser_from_file(in, rr, xs);
+        LaserFileResult R;
+        if (slab_) {   // the full transverse structure, as Fourier modes in y
+            for (const char* k : {"laser.w0", "laser.wy", "laser.L0", "laser.y_order", "laser.y_profile", "laser.focus"})
+                if (cfg.has(k)) throw std::runtime_error(std::string(k) + ": not with laser.file (the file holds the pulse; laser.y0 shifts it, laser.file_z sets its plane)");
+            LaserFileBox bx;
+            bx.Ly = grid.Ly; bx.y0 = cfg.get_double("laser.y0", 0.0); bx.K = grid.ky_modes;
+            bx.even = grid.xb == XBoundary::Symmetric;
+            R = laser_from_file_xyz(in, bx, rr, xs);
+            pol_ = R.pol_angle;
+            const int nq = slab_->nq();
+            auto ha = Kokkos::create_mirror_view(a_);
+            double wall = 0;
+            for (int kl = 0; kl < KL; ++kl)
+                for (int q = 0; q < nq; ++q)
+                    for (int j = 0; j < M; ++j) {
+                        std::complex<double> v = R.a[(size_t(kl) * nq + q) * M + j];
+                        if (wall_node(j)) { wall = std::max(wall, std::abs(v)); v = 0; }
+                        ha(kl, q * M + j, 0) = v.real(); ha(kl, q * M + j, 1) = v.imag();
+                    }
+            Kokkos::deep_copy(a_, ha);
+            for (int kl = 0; kl < KL; ++kl) {
+                const double mx = xyz_peak(kl);
+                peak = std::max(peak, mx);
+                if (box.k0 == 0 && kl == 0) head = mx;
+            }
+            if (wall > 1e-2 * R.peak_file)
+                std::fprintf(stderr, "WARNING: laser.file: the pulse reaches the wall in x (a Fourier mode has |a| = %.2g of the peak there): increase grid.rmax\n", wall / R.peak_file);
+            if (box.k0 == 0 && R.ky_loss > 1e-3)
+                std::fprintf(stderr, "WARNING: laser.file: %.2g of the energy lies beyond the modes of the box in y (grid.ky_modes = %d)\n", R.ky_loss, grid.ky_modes);
+            if (box.k0 == 0 && R.odd_loss > 1e-6)
+                std::fprintf(stderr, "WARNING: laser.file: %.2g of the energy is odd in x and is dropped by grid.x_boundary = symmetric\n", R.odd_loss);
+        } else
+            R = laser_from_file(in, rr, xs);
         k0_ = R.k0;
         circular_ = R.circular;
         file_info_ = R.info;
         if (k0_ <= 1) throw std::runtime_error("laser.file: omega_L / omega_p must be > 1 (underdense plasma)");
-        for (int kl = 0; kl < KL; ++kl)
+        for (int kl = 0; kl < (slab_ ? 0 : KL); ++kl)
             for (int j = 0; j < M; ++j) {
                 std::complex<double> v = R.a[size_t(kl) * M + j];
                 if (j == M - 1 || (l_ > 0 && j == 0)) v = 0;      // a^ = 0 at the wall (and on the axis for a vortex)
@@ -307,7 +343,7 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
             throw std::runtime_error("laser.x0, y0, angle_x, angle_y: for the Gaussian / LG pulse (laser.a0) and the comb (laser.comb_a), not with laser.file");
         init_modes(cfg, ainit, !(file || comb), comb && moved ? comb_field : std::function<std::complex<double>(int, double, double)>());
     }
-    if (slab_) init_xyz(cfg, ainit);
+    if (slab_ && !file) init_xyz(cfg, ainit);
     Kokkos::deep_copy(an_, a_);
     // the head of the box must be free of light
     if (box.k0 == 0 && head > 1e-2 * peak)
@@ -345,7 +381,7 @@ void Laser::begin_step() {
 
 void Laser::set_guard(const double* p) {
     auto h = Kokkos::create_mirror_view(guard_);
-    const int M = grid_.N + 1;
+    const int M = static_cast<int>(ploss_.extent(0));
     size_t o = 0;
     const int nc = 2 * nmod_;
     for (int l = 0; l < 4; ++l)
@@ -361,7 +397,7 @@ void Laser::get_guard(std::vector<double>& buf) const {
     // [old KL-2, old KL-1, X(KL-1), G(KL-1)] of this rank = guard of the next rank
     auto ha = Kokkos::create_mirror_view_and_copy(HostSpace(), a_);
     auto hc = Kokkos::create_mirror_view_and_copy(HostSpace(), carry_);
-    const int M = grid_.N + 1, KL = box_.nloc, nc = 2 * nmod_;
+    const int M = static_cast<int>(ploss_.extent(0)), KL = box_.nloc, nc = 2 * nmod_;
     for (int d = 2; d >= 1; --d)
         for (int j = 0; j < Mn_; ++j)
             for (int c = 0; c < nc; ++c) buf.push_back(ha(KL - d, j, c));

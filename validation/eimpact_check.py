@@ -83,6 +83,9 @@ if what == "rate":
     sg = float(sigma(gas, z0, E, table)[0])
     R = nlab * sg * beta * kpi                                    # per k_p^-1 of xi
     f = head_first(read_fields(d + "/fields_000000.bin"))
+    if "y" in f:   # geometry xyz: mean over y, |x| as the radius
+        f = {k: (v.mean(axis=1) if isinstance(v, np.ndarray) and v.ndim == 3 else v) for k, v in f.items()}
+        f["r"] = abs(f["x"])
     r, xi = f["r"], f["s"]   # s = -xi: distance behind the head of the box
     sel = r < 0.8 * r.max()
     ne = f["ne"][len(xi) // 2, sel].mean() * n0

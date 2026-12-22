@@ -91,6 +91,20 @@ void Laser::xyz_load(const View3D& src, int l, const View2D& re, const View2D& i
     });
 }
 
+// max |a^| over the nodes of slice kl
+double Laser::xyz_peak(int kl) const {
+    xyz_load(a_, kl, xw_[0], xw_[1]);
+    slab_->to_planes(xw_[0], xp_[0], false);
+    slab_->to_planes(xw_[1], xp_[1], false);
+    auto u = xp_[0]; auto w = xp_[1];
+    Real mx = 0;
+    Kokkos::parallel_reduce("laser.xyz_max", Range(0, static_cast<int>(u.extent(0))), KOKKOS_LAMBDA(int n, Real& m) {
+        const Real t = u(n) * u(n) + w(n) * w(n);
+        if (t > m) m = t;
+    }, Kokkos::Max<Real>(mx));
+    return std::sqrt(double(mx));
+}
+
 // fac |a^|^2 on the planes from the modes at (l, *, *) of src
 void Laser::xyz_abs2(const View3D& src, int l, const View1D& out) const {
     const size_t n = out.extent(0);
@@ -158,22 +172,52 @@ void Laser::prepare_slice_xyz(int kl, SliceFields& f) {
     std::swap(xa2_, xa1_); std::swap(xa1_, xa0_);   // (oldest <- newer; xa0_ is overwritten at the next slice)
 }
 
-// out = (d_xx - k^2 - chi) (re, im), zero in the wall nodes; chi: values on the planes
+// absorbing part chi_i = P/(k0 <a^2>) of the susceptibility on the planes from the ionization losses P of the previous
+// slice (the nodes and hat functions of PlasmaSpecies::ionize). The product chi_i a^ is formed on the planes, where
+// sum |a^|^2 chi_i gives back sum P: the energy balance holds exactly on the grid. xa1_: <a^2> of this slice (prepare_slice_xyz)
+void Laser::xyz_losses(int kl) {
+    (void)kl;
+    xlossy_ = false;
+    if (!losses_) return;
+    auto pl = ploss_; auto aa = xa1_; auto ci = xci_;
+    const Real k0 = k0_;
+    Real mx = 0;
+    Kokkos::parallel_reduce("laser.xyz_loss", Range(0, static_cast<int>(pl.extent(0))), KOKKOS_LAMBDA(int n, Real& m) {
+        ci(n) = pl(n) > Real(0) && aa(n) > Real(1e-30) ? pl(n) / (k0 * aa(n)) : Real(0);
+        if (ci(n) > m) m = ci(n);
+    }, Kokkos::Max<Real>(mx));
+    xlossy_ = mx > Real(0);
+    Kokkos::deep_copy(ploss_, 0.0);
+}
+
+// out = (d_xx - k^2 - chi + i chi_i) (re, im), zero in the wall nodes; chi, chi_i: values on the planes
 void Laser::xyz_apply(const View2D& re, const View2D& im, const View2D& ore, const View2D& oim) const {
     const int M = grid_.N + 1, N = grid_.N, ny = grid_.ny;
     auto chi = slab_->chi_planes();
     const View2D in[2] = {re, im}, out[2] = {ore, oim};
     auto a = la_; auto b = lb_; auto c = lc_;
     const Real k0y = 2 * PI / grid_.Ly;
-    const bool w0 = grid_.xb == XBoundary::Wall;
+    const bool w0 = grid_.xb == XBoundary::Wall, lossy = xlossy_;
+    if (lossy) {   // chi_i couples the real and the imaginary part
+        const View1D p = xp_[0], q = xp_[1], ci = xci_;
+        slab_->to_planes(re, p, false);
+        slab_->to_planes(im, q, false);
+        Kokkos::parallel_for("laser.xyz_chi_i", Range(0, ny * M), KOKKOS_LAMBDA(int n) {
+            const Real u = p(n), v = q(n);
+            p(n) = chi(n) * u + ci(n) * v;
+            q(n) = chi(n) * v - ci(n) * u;
+        });
+    }
     for (int l = 0; l < 2; ++l) {
         const View2D x = in[l], o = out[l];
-        const View1D p = xp_[0];
-        slab_->to_planes(x, p, false);
-        Kokkos::parallel_for("laser.xyz_chi", Range(0, ny), KOKKOS_LAMBDA(int i) {
-            const size_t o0 = static_cast<size_t>(i) * M;
-            for (int j = 0; j < M; ++j) p(o0 + j) *= chi(o0 + j);
-        });
+        const View1D p = lossy ? xp_[l] : xp_[0];
+        if (!lossy) {
+            slab_->to_planes(x, p, false);
+            Kokkos::parallel_for("laser.xyz_chi", Range(0, ny), KOKKOS_LAMBDA(int i) {
+                const size_t o0 = static_cast<size_t>(i) * M;
+                for (int j = 0; j < M; ++j) p(o0 + j) *= chi(o0 + j);
+            });
+        }
         slab_->to_modes(p, o, false);
         Kokkos::parallel_for("laser.xyz_L", Range(0, slab_->nq()), KOKKOS_LAMBDA(int q) {
             const Real k = k0y * ((q + 1) / 2), k2 = k * k;
@@ -215,6 +259,7 @@ void Laser::xyz_precond(const View2D& rr, const View2D& ri, const View2D& zr, co
 void Laser::advance_xyz(int kl, const View2D& s3) {
     const int M = grid_.N + 1, N = grid_.N, nq = slab_->nq();
     slab_->prepare_chi(s3);
+    xyz_losses(kl);
     const int scheme = xi_scheme_;
     const Real dxi = box_.dxi, dt = dt_, k0 = k0_, k0y = 2 * PI / grid_.Ly;
     const Real cd = scheme == 0 ? Real(4) : (scheme == 1 ? Real(3) : Real(2));
@@ -265,7 +310,10 @@ void Laser::advance_xyz(int kl, const View2D& s3) {
     int it = 0;
     double res = bb;
     const double tol = slab_->tolerance() * 1e-2, goal = tol * tol * bb;   // the increment X is integrated over many steps
-    if (bb > 0) {
+    // far ahead of a short pulse |a^| falls below ~1e-60: the products of the iteration would underflow (0/0); such a slice
+    // keeps its field
+    const bool dark = !(bb > 1e-120);
+    if (!dark) {
         xyz_precond(rr, ri, zr, zi);
         Kokkos::deep_copy(pr, zr); Kokkos::deep_copy(pi, zi);
         C2 rho = bil(rr, ri, zr, zi);
@@ -304,7 +352,7 @@ void Laser::advance_xyz(int kl, const View2D& s3) {
         }
     } else res = 0;
     xit_ += it; ++xsolves_; xworst_ = std::max(xworst_, it);
-    if (bb > 0) { xres_ = std::max(xres_, std::sqrt(res / bb)); if (res > goal) ++xbad_; }
+    if (!dark) { xres_ = std::max(xres_, std::sqrt(res / bb)); if (res > goal) ++xbad_; }
     // ---- a^(n+1) = a^n + X; the carry of the next slice: (X, G) or (X_k, X_{k-1})
     if (scheme == 0) {   // G = i k0 X + (dt/4) H (X + 2 a^n)
         Kokkos::parallel_for("laser.xyz_y", Range(0, nq), KOKKOS_LAMBDA(int q) {
@@ -366,6 +414,7 @@ void Laser::setup_xyz() {
     for (auto& v : xw_) v = View2D("laser.xw", nq, M);
     for (auto& v : xp_) v = View1D("laser.xp", nn);
     xa0_ = View1D("laser.xa0", nn); xa1_ = View1D("laser.xa1", nn); xa2_ = View1D("laser.xa2", nn);
+    xci_ = View1D("laser.xci", nn);
     xfac_ = View3D("laser.xfac", grid_.ky_modes + 1, M, 4);
     xV_ = View1D("laser.xV", M);
     auto h = Kokkos::create_mirror_view(xV_);

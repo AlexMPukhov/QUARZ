@@ -39,12 +39,25 @@ struct LaserFileResult {
     double omegaL = 0;                     // the file's omega_L / omega_p
     bool circular = false;                 // polarization (p_x, p_y) circular, else linear
     double peak_file = 0;                  // peak |a^| at the file plane (after a0)
+    double pol_angle = 0;                  // linear polarization: angle to x (rad)
+    double ky_loss = 0;                    // geometry xyz: share of the energy beyond the modes of the box
+    double odd_loss = 0;                   //   and in the odd part in x of a symmetric box (both dropped)
     double mode_loss = 0;                  // share of the file's energy in other azimuthal modes (dropped)
     std::vector<std::string> info;
 };
 
 // The envelope at t = 0 on the slices xi[] (1/k_p) and the radial nodes r[] (1/k_p). Needs a build with HDF5.
 LaserFileResult laser_from_file(const LaserFileInput& in, const std::vector<double>& r, const std::vector<double>& xi);
+
+// Geometry xyz (grid.geometry = xyz): the full transverse structure. a[(k (2K + 1) + q) nx + j] at the slices xi[k] and the
+// nodes x[j]: Fourier modes in y, rows q = 0: 1, 2m - 1: cos(m K_0 y'), 2m: sin(m K_0 y'), K_0 = 2 pi/Ly, y' = y + Ly/2.
+struct LaserFileBox {
+    double Ly = 1, y0 = 0;       // period in y; y of the file's origin
+    int K = 0;                   // modes
+    bool even = false;           // symmetric box (x >= 0): the even part in x
+};
+LaserFileResult laser_from_file_xyz(const LaserFileInput& in, const LaserFileBox& box, const std::vector<double>& x,
+                                    const std::vector<double>& xi);
 
 // True if this build can read LASY files (HDF5).
 bool laser_file_available();

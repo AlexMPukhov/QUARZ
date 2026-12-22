@@ -18,6 +18,7 @@
 #include "RadialGrid.hpp"
 #include "SliceData.hpp"
 
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -54,6 +55,7 @@ public:
     void deposit_S(const SliceFields& f, const MVector& S) const;
     // geometry xyz (Slab.hpp): particles on a lattice in x and y, hat functions in x, cubic B-splines in y
     void load_xyz(Real z, unsigned long long seed);
+    void init_records(Real z);   // end of load: trap records, state of the ionizable particles
     void deposit_xyz(const SliceSources& src, const SliceFields& f) const;
     void deposit_rho_xyz(const View2D& bg) const;      // bg(node, 0) += rho - J_z, bg(node, 1) += rho (particles at rest)
     void deposit_S_xyz(const SliceFields& f, const SliceSources& src) const;
@@ -71,7 +73,11 @@ public:
     bool ionizable() const { return ionizable_; }
     int ab_order() const { return ab_.order; }
     const IonSpeciesInfo& ion_info() const { return ion_; }
-    void set_laser(Real k0, bool circular) { ion_.P.laser = true; ion_.P.k0 = k0; ion_.P.circular = circular; }
+    // angle: direction of a linear polarization (geometry xyz, laser.pol_angle), rad from x
+    void set_laser(Real k0, bool circular, Real angle = 0) {
+        ion_.P.laser = true; ion_.P.k0 = k0; ion_.P.circular = circular;
+        ion_.P.pcos = std::cos(angle); ion_.P.psin = circular ? Real(0) : std::sin(angle);
+    }
     // slice kl (global k) of time step `step`: ionization with the fields f of the slice, beam impact
     // sources imp(kl, node, 3) (empty: none); new electrons are appended to `prod`.
     // ploss (non-empty: laser.ionization_losses): every laser-driven field ionization adds the energy the laser

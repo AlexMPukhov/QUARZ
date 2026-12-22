@@ -94,7 +94,9 @@ Once 2.0 is out, the geometry becomes `thetaMode` and the files conform.
   form: the nodes in the mesh attribute `gridCoordinates_r`, with `gridType = "rectilinear"` (an HDF5
   attribute holds at most 64 KB: 8181 nodes; QUARZ refuses larger native grids at the start in this form; the
   data-set form has no limit). The older per-mesh copy
-  `quarz_r_nodes` is no longer written. Its ξ axis is regular.
+  `quarz_r_nodes` is no longer written. Its ξ axis is regular. In geometry `xyz` the meshes are cartesian, axes
+  (x, y, z), `geometryParameters = "cartesian"`; only x has explicit nodes (`gridCoordinates/x` or the attribute
+  `gridCoordinates_x`).
 - **Readers:** `tools/openpmd_rectilinear.py` (Python, in both repositories) reads both forms, and so does
   GEM-PIC-RZ's `h5_extract`.
 

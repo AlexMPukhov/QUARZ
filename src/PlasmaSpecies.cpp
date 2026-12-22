@@ -160,6 +160,39 @@ KOKKOS_INLINE_FUNCTION PFields xy_gather(const View2D& g3, const XYGeo& p) {
     o.A = v[G3_A]; o.dA = v[G3_AX]; o.dAt = v[G3_AY];     // zero without a laser; d/dx, d/dy
     return o;
 }
+// nodes of the quantities that enter an ionization probability (impact rates, target densities, laser losses): hat
+// functions in r or x, and in geometry xyz also in y (four nodes), for the deposit and for the interpolation. The rates
+// stay positive; the spline of the fields would need its factor sinc^4 divided out, which can overshoot below zero.
+struct RNodes {
+    int n = 2, jn[4] = {0, 0, 0, 0};
+    Real W[4] = {0, 0, 0, 0}, iV[4] = {0, 0, 0, 0};
+    template <class Get> KOKKOS_INLINE_FUNCTION Real operator()(const Get& f) const {
+        Real v = W[0] * f(jn[0]) + W[1] * f(jn[1]);
+        if (n == 4) v += W[2] * f(jn[2]) + W[3] * f(jn[3]);
+        return v;
+    }
+};
+KOKKOS_INLINE_FUNCTION RNodes rate_nodes(const GridD& g, Real x, Real y) {
+    RNodes o;
+    if (g.xyz()) {
+        int j, iy[2];
+        Real t, Wy[2];
+        g.weights(x, j, t);
+        g.hat_y(y, iy, Wy);
+        o.n = 4;
+        for (int a = 0; a < 2; ++a)
+            for (int b = 0; b < 2; ++b) {
+                const int q = 2 * a + b;
+                o.jn[q] = iy[a] * (g.N + 1) + j + b;
+                o.W[q] = Wy[a] * (b == 0 ? Real(1) - t : t);
+                o.iV[q] = g.inv_V(j + b) * g.idy;
+            }
+        return o;
+    }
+    const PGeo p = geometry(g, x, y);
+    for (int b = 0; b < 2; ++b) { o.jn[b] = p.jn[b]; o.W[b] = p.W[b]; o.iV[b] = g.inv_V(p.jn[b]); }
+    return o;
+}
 using Scatter2 = Kokkos::Experimental::ScatterView<Real**, Kokkos::LayoutRight, ExecSpace>;
 } // namespace
 
@@ -223,7 +256,6 @@ PlasmaSpecies::PlasmaSpecies(const Config& cfg, const std::string& name, const R
     if (grid.xyz()) {
         ppcy_ = cfg.get_int(name + ".ppc_y", 1);
         if (ppcy_ < 1) throw std::runtime_error(name + ".ppc_y must be >= 1");
-        if (ionizable_) throw std::runtime_error(name + ": ionization is not implemented for grid.geometry = xyz");
     }
     if (m1_ && ntheta_ < 2 * nm_ + 2)
         throw std::runtime_error(name + ".ntheta must be >= 2 m_max + 2 = " + std::to_string(2 * nm_ + 2) +
@@ -242,13 +274,12 @@ PlasmaSpecies::PlasmaSpecies(const Config& cfg, const std::string& name, const R
     lost_ = IView1D(name + ".lost", 1);
     // electrons receiving delta electrons: fast ones (beyond the quasi-static limit) become beam particles
     trap_ = cfg.get_bool(name + ".trap", mobile_ && !ionizable_ && receives_delta_electrons(cfg, name));
-    if (trap_ && grid.xyz()) throw std::runtime_error(name + ".trap: not implemented for grid.geometry = xyz");
     if (trap_) {
         if (ionizable_ || !mobile_) throw std::runtime_error(name + ".trap: only for mobile species without ionization (e.g. the electrons)");
         trap_beam_ = cfg.get_string(name + ".trap_beam", name + "_trapped");
         trap_nphi_ = cfg.get_int(name + ".trap_nphi", 1);
         if (trap_nphi_ < 1) throw std::runtime_error(name + ".trap_nphi must be >= 1");
-        if (m1_ && trap_nphi_ != 1) throw std::runtime_error(name + ".trap_nphi: only with m_max = 0 (with m_max >= 1 the particles keep their azimuth)");
+        if ((m1_ || grid.xyz()) && trap_nphi_ != 1) throw std::runtime_error(name + ".trap_nphi: only with m_max = 0 (with m_max >= 1 and in geometry xyz the particles keep their position)");
         tw_ = View1D(name + ".trap_w", cap_);
         txi_ = View1D(name + ".trap_xi", cap_);
         tpz_ = View1D(name + ".trap_pz", cap_);
@@ -351,7 +382,6 @@ void PlasmaSpecies::load(Real z, unsigned long long seed) {
     Kokkos::deep_copy(hist_, 0.0);
     Kokkos::deep_copy(lost_, 0);
     Kokkos::deep_copy(fresh_, 0);
-    if (trap_) { Kokkos::deep_copy(tw_, 0.0); Kokkos::deep_copy(ntrap_, 0); }
     Np_ = i;   // rings with plasma (<= Nload_)
     hload_ = hl; rload_ = rl;
     nfam_ = i;
@@ -362,6 +392,12 @@ void PlasmaSpecies::load(Real z, unsigned long long seed) {
     }
     npush_ = 0;
     xi_cur_ = 0;
+    init_records(z);
+}
+
+// trap records and the state of the ionizable particles at the head of the box (z: seeds the phases of ionization.quiet)
+void PlasmaSpecies::init_records(Real z) {
+    if (trap_) { Kokkos::deep_copy(tw_, 0.0); Kokkos::deep_copy(ntrap_, 0); }
     if (ionizable_) {
         Kokkos::deep_copy(lev_, Real(ion_.P.z0));
         auto wq = wq_; auto w = w_;
@@ -821,18 +857,18 @@ void PlasmaSpecies::deposit_eimpact(const View3D& eimp, const EITargets& eit) co
         const Real E = (gam - Real(1)) * EI_ME_EV;
         const Real f = wi * Kokkos::sqrt(Kokkos::fmax(gam * gam - Real(1), Real(0))) / D * norm;   // w |u|/Delta
         if (!(f > Real(0))) return;
-        PGeo p;
+        RNodes p;
         bool have = false;
         for (int t = 0; t < NT; ++t) {
             const Real sg = ei_sigma(T, t, E);
             if (!(sg > Real(0))) continue;
-            if (!have) { p = geometry(g, x(i), y(i)); have = true; }
+            if (!have) { p = rate_nodes(g, x(i), y(i)); have = true; }
             const Real r = f * sg;
             int b = static_cast<int>(Kokkos::floor(EI_BPO * Kokkos::log2(E / T.par(t, 0))));
             b = b < 0 ? 0 : (b >= EI_NB ? EI_NB - 1 : b);
-            for (int cc = 0; cc < 2; ++cc) {
+            for (int cc = 0; cc < p.n; ++cc) {
                 const int jj = p.jn[cc];
-                const Real v = r * p.W[cc] * g.inv_V(jj);
+                const Real v = r * p.W[cc] * p.iV[cc];
                 Kokkos::atomic_add(&eimp(t, 2 * b, jj), v);
                 Kokkos::atomic_add(&eimp(t, 2 * b + 1, jj), v * E);
             }
@@ -852,11 +888,8 @@ void PlasmaSpecies::deposit_targets(const View2D& ntg) const {
         if (l < z0 || l >= zmax) return;
         const Real PX = px(i), PY = py(i), D = dl(i);
         const Real gd = (Real(1) + PX * PX + PY * PY + D * D) / (Real(2) * D * D);   // gamma/Delta
-        const PGeo p = geometry(g, x(i), y(i));
-        for (int cc = 0; cc < 2; ++cc) {
-            const int jj = p.jn[cc];
-            Kokkos::atomic_add(&ntg(t0 + l - z0, jj), wi * gd * p.W[cc] * g.inv_V(jj));
-        }
+        const RNodes p = rate_nodes(g, x(i), y(i));
+        for (int cc = 0; cc < p.n; ++cc) Kokkos::atomic_add(&ntg(t0 + l - z0, p.jn[cc]), wi * gd * p.W[cc] * p.iV[cc]);
     });
 }
 
@@ -883,7 +916,7 @@ void PlasmaSpecies::eloss(const View2D& ntg, const EITargets& eit, Real h, bool 
         const Real gam = (Real(1) + PX * PX + PY * PY + D * D) / (Real(2) * D);
         const Real E0 = (gam - Real(1)) * EI_ME_EV;
         Real E = E0;
-        PGeo p;
+        RNodes p;
         bool have = false;
         const Real tau = h * gam / D;   // time in the slice
         if (!discrete) {
@@ -891,8 +924,8 @@ void PlasmaSpecies::eloss(const View2D& ntg, const EITargets& eit, Real h, bool 
             for (int t = 0; t < NT; ++t) {
                 const Real sg = ei_sigma(T, t, E), sx = ei_exc_loss(T, t, E);   // ionization, excitation
                 if (!(sg > Real(0)) && !(sx > Real(0))) continue;
-                if (!have) { p = geometry(g, x(i), y(i)); have = true; }
-                const Real n = p.W[0] * ntg(t, p.j) + p.W[1] * ntg(t, p.jn[1]);
+                if (!have) { p = rate_nodes(g, x(i), y(i)); have = true; }
+                const Real n = p([&](int jj) { return ntg(t, jj); });
                 L += n * (sg * (T.par(t, 0) + ei_mean_w(T, t, E)) + sx);
             }
             if (!(L > Real(0))) return;
@@ -909,8 +942,8 @@ void PlasmaSpecies::eloss(const View2D& ntg, const EITargets& eit, Real h, bool 
                     const int nx = static_cast<int>(T.par(t, 15)), o = static_cast<int>(T.par(t, 14));
                     for (int j = o; j < o + nx; ++j) st += ei_exc_sigma(T, j, E);
                     if (!(st > Real(0))) continue;
-                    if (!have) { p = geometry(g, x(i), y(i)); have = true; }
-                    nu += (p.W[0] * ntg(t, p.j) + p.W[1] * ntg(t, p.jn[1])) * st;
+                    if (!have) { p = rate_nodes(g, x(i), y(i)); have = true; }
+                    nu += p([&](int jj) { return ntg(t, jj); }) * st;
                 }
                 nu *= norm * v;
                 if (!(nu > Real(0))) break;
@@ -920,7 +953,7 @@ void PlasmaSpecies::eloss(const View2D& ntg, const EITargets& eit, Real h, bool 
                 // which collision
                 Real u = ion_rand(key, ii, 3 * ev + 1) * nu / (norm * v), c = 0, dE = 0;
                 for (int t = 0; t < NT && dE == Real(0); ++t) {
-                    const Real n = p.W[0] * ntg(t, p.j) + p.W[1] * ntg(t, p.jn[1]);
+                    const Real n = p([&](int jj) { return ntg(t, jj); });
                     const Real si = n * ei_sigma(T, t, E);
                     if (u < c + si) {
                         const Real Ip = T.par(t, 0), J = T.par(t, 11), wm = Real(0.5) * (E - Ip);
@@ -1003,6 +1036,7 @@ struct IonizeKernel {
     Real qs[7] = {0, 0, 0, 0, 0, 0, 0};           //   random offsets of the R_7 sequence in this slice
     View1D ploss;                                 // laser.ionization_losses: energy the laser gives, per volume and xi
     bool has_loss = false;
+    bool xyz = false;
 
     // laser.ionization_losses: energy taken from the laser by a laser-driven field ionization z -> z+1 of weight wgt,
     // deposited on the nodes of the parent (per unit volume and unit xi; Laser::advance_slice of the next slice):
@@ -1013,14 +1047,14 @@ struct IonizeKernel {
     //             conserved, frequency up-shifted), but a tunnel electron is born at rest in the field;
     //   p_d^2/2   the drift energy of the residual momentum p_d = -a(phi_birth) (QUARZ gives it to the new electron).
     // Times gamma/Delta of the parent (the number of atoms passing per unit time; 1 for atoms at rest).
-    KOKKOS_INLINE_FUNCTION void lose(const PGeo& pg, Real wgt, int l, Real gfac, Real Aamp, Real Ex, Real Ey, Real Ez,
+    KOKKOS_INLINE_FUNCTION void lose(const RNodes& pg, Real wgt, int l, Real gfac, Real Aamp, Real Ex, Real Ey, Real Ez,
                                      Real Wtot, Real dp2) const {
         if (!has_loss || !(Wtot > Real(0))) return;
         const Real ws = adk_rate(P, l, Kokkos::sqrt(Ex * Ex + Ey * Ey + Ez * Ez));
         const Real fl = Kokkos::fmax(Real(1) - ws / Wtot, Real(0));
         const Real aa = P.circular ? Aamp * Aamp : Real(0.5) * Aamp * Aamp;
         const Real e = wgt * gfac * ((P.loss_ip ? P.ue[l] * fl : Real(0)) + Real(0.5) * (aa + dp2)) / dxi;
-        for (int cc = 0; cc < 2; ++cc) Kokkos::atomic_add(&ploss(pg.jn[cc]), e * pg.W[cc] * g.inv_V(pg.jn[cc]));
+        for (int cc = 0; cc < pg.n; ++cc) Kokkos::atomic_add(&ploss(pg.jn[cc]), e * pg.W[cc] * pg.iV[cc]);
     }
 
     // quiet draws: point j of the R_7 low-discrepancy sequence (Roberts), dimension dim, shifted by qs: the
@@ -1033,31 +1067,31 @@ struct IonizeKernel {
     }
 
     // electron-impact rate of level l at the particle (per unit xi)
-    KOKKOS_INLINE_FUNCTION Real erate(const PGeo& pg, int l) const {
+    KOKKOS_INLINE_FUNCTION Real erate(const RNodes& pg, int l) const {
         const int t = P.et0 + l - P.z0;
         Real r = 0;
-        for (int b = 0; b < EI_NB; ++b) r += pg.W[0] * eimp(t, 2 * b, pg.j) + pg.W[1] * eimp(t, 2 * b, pg.jn[1]);
+        for (int b = 0; b < EI_NB; ++b) r += pg([&](int j) { return eimp(t, 2 * b, j); });
         return Kokkos::fmax(r, Real(0));
     }
     // electron impact: projectile energy (eV) chosen ~ rate among the bins (u in [0, 1)), its rate-weighted mean
-    KOKKOS_INLINE_FUNCTION Real eproj(const PGeo& pg, int l, Real u) const {
+    KOKKOS_INLINE_FUNCTION Real eproj(const RNodes& pg, int l, Real u) const {
         const int t = P.et0 + l - P.z0;
         Real tot = 0;
-        for (int b = 0; b < EI_NB; ++b) tot += pg.W[0] * eimp(t, 2 * b, pg.j) + pg.W[1] * eimp(t, 2 * b, pg.jn[1]);
+        for (int b = 0; b < EI_NB; ++b) tot += pg([&](int j) { return eimp(t, 2 * b, j); });
         const Real x = u * tot;
         Real c = 0;
         int b = 0;
         for (; b < EI_NB; ++b) {
-            const Real r = pg.W[0] * eimp(t, 2 * b, pg.j) + pg.W[1] * eimp(t, 2 * b, pg.jn[1]);
+            const Real r = pg([&](int j) { return eimp(t, 2 * b, j); });
             if (r > Real(0) && (c + r > x || b == EI_NB - 1)) {
-                return (pg.W[0] * eimp(t, 2 * b + 1, pg.j) + pg.W[1] * eimp(t, 2 * b + 1, pg.jn[1])) / r;
+                return pg([&](int j) { return eimp(t, 2 * b + 1, j); }) / r;
             }
             c += r;
         }
         return Real(0);
     }
     // electron impact on level l: ln W_max = ln((E - Ip)/2) and J of the ejected electron (m c^2)
-    KOKKOS_INLINE_FUNCTION void ekin(const PGeo& pg, int l, Real u, Real& lw, Real& Je) const {
+    KOKKOS_INLINE_FUNCTION void ekin(const RNodes& pg, int l, Real u, Real& lw, Real& Je) const {
         const int t = P.et0 + l - P.z0;
         const Real Ip = eit.par(t, 0);
         const Real E = eproj(pg, l, u);
@@ -1127,7 +1161,7 @@ struct IonizeKernel {
             if (!P.circular) {
                 // a = |a^| sin(phi) at phi from the field maximum (E ~ cos): drift -a, sign irrelevant
                 const Real pd = Aamp * Kokkos::sin(ph);
-                if (nm >= 1) dpx = pd;   // polarisation along x
+                if (nm >= 1 || xyz) dpx = pd;   // polarisation along x (xyz: laser.pol_angle)
                 else {              // m = 0 ring: the polarisation direction relative to the ring is random
                     const Real al = Real(2) * Real(PI) * u5;
                     dpx = pd * Kokkos::cos(al); dpy = pd * Kokkos::sin(al);
@@ -1135,9 +1169,10 @@ struct IonizeKernel {
             } else {
                 // |drift| = |a^|, perpendicular to the field at birth
                 const Real sp = Kokkos::sqrt(Ex * Ex + Ey * Ey);
-                const Real th = (nm >= 1 && sp > Real(0)) ? Kokkos::atan2(Ey, Ex) + ph : Real(2) * Real(PI) * u5;
+                const Real th = ((nm >= 1 || xyz) && sp > Real(0)) ? Kokkos::atan2(Ey, Ex) + ph : Real(2) * Real(PI) * u5;
                 dpx = Aamp * Kokkos::cos(th + Real(0.5) * Real(PI)); dpy = Aamp * Kokkos::sin(th + Real(0.5) * Real(PI));
             }
+            if (P.psin != Real(0)) { const Real dx = P.pcos * dpx - P.psin * dpy; dpy = P.psin * dpx + P.pcos * dpy; dpx = dx; }
         }
         ex(j) = X; ey(j) = Y; epx(j) = PX + dpx; epy(j) = PY + dpy; edl(j) = D; ew(j) = wgt; efresh(j) = 1;
         return dpx * dpx + dpy * dpy;
@@ -1151,30 +1186,34 @@ struct IonizeKernel {
         const int z = static_cast<int>(lev(i) + Real(0.5));
         if (z >= P.zmax) return;
         const Real X = x(i), Y = y(i), PX = px(i), PY = py(i), D = dl(i);
-        const PGeo pg = geometry(g, X, Y);
+        const RNodes pg = rate_nodes(g, X, Y);
         Real Ex = 0, Ey = 0, Ez = 0, EL = 0, Aamp = 0;
         if (P.field) {
-            const PFields F = gather(f, pg, nm, true);
+            const PFields F = xyz ? xy_gather(f.g3, xy_geometry(g, X, Y)) : gather(f, geometry(g, X, Y), nm, true);
             Ex = (F.Wx + F.By) * P.econv; Ey = (F.Wy - F.Bx) * P.econv; Ez = F.Ez * P.econv;   // E = W + (B_y, -B_x)
             if (P.laser) {
                 Aamp = Kokkos::sqrt(Kokkos::fmax(P.circular ? F.A : Real(2) * F.A, Real(0)));   // |a^|
                 EL = P.k0 * Aamp * P.econv;
+                if (P.psin != Real(0)) {   // laser.pol_angle: (x, y) -> (along, across the polarization)
+                    const Real ex1 = P.pcos * Ex + P.psin * Ey;
+                    Ey = P.pcos * Ey - P.psin * Ex; Ex = ex1;
+                }
             }
         }
         Real Rimp = 0;
         if (P.impact && has_imp && z == 0) {
             for (int c = 0; c < 3; ++c) {
                 const Real s = c == 0 ? P.s0 : (c == 1 ? P.s1 : P.s2);
-                if (s != Real(0)) Rimp += s * (pg.W[0] * imp(kl, pg.j, c) + pg.W[1] * imp(kl, pg.jn[1], c));
+                if (s != Real(0)) Rimp += s * pg([&](int j) { return imp(kl, j, c); });
             }
             Rimp = Kokkos::fmax(Rimp, Real(0));
         }
         Real lnwm = 0, kap = 1, pin = 0;   // delta electrons: ln W_max, kappa of the beams at this atom,
         if (P.delta && Rimp > Real(0)) {   // probability of an inner-shell ionization
-            const Real n2 = pg.W[0] * imp(kl, pg.j, 2) + pg.W[1] * imp(kl, pg.jn[1], 2);
+            const Real n2 = pg([&](int j) { return imp(kl, j, 2); });
             if (n2 > Real(0)) {
-                lnwm = (pg.W[0] * imp(kl, pg.j, 3) + pg.W[1] * imp(kl, pg.jn[1], 3)) / n2;
-                kap = (pg.W[0] * imp(kl, pg.j, 4) + pg.W[1] * imp(kl, pg.jn[1], 4)) / n2;
+                lnwm = pg([&](int j) { return imp(kl, j, 3); }) / n2;
+                kap = pg([&](int j) { return imp(kl, j, 4); }) / n2;
                 pin = Kokkos::fmin(P.s_in * n2 / Rimp, Real(1));
             }
         }
@@ -1276,7 +1315,7 @@ IonizeResult PlasmaSpecies::ionize(const SliceFields& f, const View3D& imp, int 
     View1D eflag;
     auto make = [&](bool create) {
         IonizeKernel K;
-        K.g = grid_.d; K.f = f; K.nm = nm_; K.P = ion_.P;
+        K.g = grid_.d; K.xyz = grid_.xyz(); K.f = f; K.nm = nm_; K.P = ion_.P;
         K.imp = imp; K.kl = kl; K.has_imp = imp.extent(0) > 0;
         K.dxi = dxi; K.key = key;
         K.x = x_; K.y = y_; K.px = px_; K.py = py_; K.dl = dl_; K.w = w_; K.lev = lev_; K.wq = wq_;
@@ -1417,6 +1456,21 @@ void PlasmaSpecies::deposit_charge_state(const View3D& out, int kl, int comp) co
     if (!ionizable_) return;
     const GridD g = grid_.d;
     auto x = x_; auto y = y_; auto px = px_; auto py = py_; auto dl = dl_; auto w = w_; auto lev = lev_;
+    if (grid_.xyz()) {   // splines in y as the other densities (the output divides their factor out)
+        const int M = grid_.N + 1;
+        Kokkos::parallel_for("ion.charge_state_xyz", Range(0, Np_), KOKKOS_LAMBDA(int i) {
+            const Real wz = w(i) * lev(i);
+            if (wz == Real(0)) return;
+            const Real D = dl(i);
+            const Real gd = (Real(1) + px(i) * px(i) + py(i) * py(i) + D * D) / (Real(2) * D * D);
+            const XYGeo p = xy_geometry(g, x(i), y(i));
+            for (int b = 0; b < 2; ++b) {
+                const Real iv = wz * gd * g.idy * g.inv_V(p.n[0][b] % M) * p.Wx[b];
+                for (int a = 0; a < 4; ++a) Kokkos::atomic_add(&out(kl, p.n[a][b], comp), iv * p.Wy[a]);
+            }
+        });
+        return;
+    }
     Kokkos::parallel_for("ion.charge_state", Range(0, Np_), KOKKOS_LAMBDA(int i) {
         const Real wz = w(i) * lev(i);
         if (wz == Real(0)) return;
@@ -1460,11 +1514,11 @@ void PlasmaSpecies::load_xyz(Real z, unsigned long long seed) {
                 if (ut > 0) { px = ut * gauss(rng); py = ut * gauss(rng); pz = ut * gauss(rng); }
                 px += udrift_[0]; py += udrift_[1]; pz += udrift_[2];
                 const double W = (parsed ? prof_.eval(x, y, z) : prof_.radial(std::abs(x))) * fz * (rb - ra) * dy;
-                if (W == 0) continue;
+                if (W == 0 && !ionizable_) continue;   // ionizable species: random numbers are keyed on the index
                 hx(i) = x; hy(i) = y; hpx(i) = px; hpy(i) = py;
                 hdl(i) = std::sqrt(1 + px * px + py * py + pz * pz) - pz;
                 hw(i) = W;
-                hl = std::max(hl, h); rl = std::max(rl, rb);
+                if (W != 0) { hl = std::max(hl, h); rl = std::max(rl, rb); }
                 ++i;
             }
         }
@@ -1480,6 +1534,7 @@ void PlasmaSpecies::load_xyz(Real z, unsigned long long seed) {
     nfam_ = i;
     npush_ = 0;
     xi_cur_ = 0;
+    init_records(z);
 }
 
 void PlasmaSpecies::deposit_xyz(const SliceSources& src, const SliceFields& f) const {
@@ -1487,13 +1542,18 @@ void PlasmaSpecies::deposit_xyz(const SliceSources& src, const SliceFields& f) c
     auto x = x_; auto y = y_; auto px = px_; auto py = py_; auto dl = dl_; auto w = w_;
     auto g3 = f.g3;
     const bool laser = f.laser;
-    const Real q = q_, qm = q_ / m_, idy = g.idy;
+    auto lev = lev_;
+    const bool ionz = ionizable_;
+    const Real q0 = q_, qm0 = q_ / m_, idy = g.idy;
+    const Real chif = frozen_ ? Real(0) : Real(1);   // immobile ions do not respond: no chi
     const int cn = q_ < 0 ? int(S3_NE) : int(S3_NI), M = grid_.N + 1;
     auto sv = src.sc3;
     clear_copies(sv);
     Kokkos::parallel_for("plasma.deposit_xyz", Range(0, Np_), KOKKOS_LAMBDA(int i) {
         const Real wi = w(i);
-        if (wi == Real(0)) return;
+        const Real zi = ionz ? lev(i) : Real(1);
+        if (wi == Real(0) || zi == Real(0)) return;   // (neutral atom)
+        const Real q = q0 * zi, qm = qm0 * zi;
         auto s = sv.access();
         const Real PX = px(i), PY = py(i), D = dl(i);
         const XYGeo p = xy_geometry(g, x(i), y(i));
@@ -1502,7 +1562,7 @@ void PlasmaSpecies::deposit_xyz(const SliceSources& src, const SliceFields& f) c
         const Real invd = Real(1) / D, pz = gam - D, ux = PX * invd, uy = PY * invd;
         Real v[S3_N];                                   // per unit weight of the node
         for (int c = 0; c < S3_N; ++c) v[c] = Real(0);
-        v[S3_RT] = Real(1); v[S3_JZ] = pz * invd; v[S3_CHI] = qm * invd; v[S3_RHO] = gam * invd;
+        v[S3_RT] = Real(1); v[S3_JZ] = pz * invd; v[S3_CHI] = chif * qm * invd; v[S3_RHO] = gam * invd;
         v[cn] = gam * invd / q; v[S3_JX] = ux; v[S3_JY] = uy;
         const int j = p.n[0][0] % M;
         for (int b = 0; b < 2; ++b) {
@@ -1522,11 +1582,13 @@ void PlasmaSpecies::deposit_xyz(const SliceSources& src, const SliceFields& f) c
 void PlasmaSpecies::deposit_rho_xyz(const View2D& bg) const {
     const GridD g = grid_.d;
     auto x = x_; auto y = y_; auto w = w_;
-    const Real q = q_ * g.idy;
+    auto lev = lev_;
+    const bool ionz = ionizable_;
+    const Real q0 = q_ * g.idy;
     Scatter2 sv(bg);
     Kokkos::parallel_for("plasma.deposit_rho_xyz", Range(0, Np_), KOKKOS_LAMBDA(int i) {
-        const Real wi = w(i);
-        if (wi == Real(0)) return;
+        const Real wi = w(i), q = ionz ? q0 * lev(i) : q0;
+        if (wi == Real(0) || q == Real(0)) return;
         auto s = sv.access();
         const XYGeo p = xy_geometry(g, x(i), y(i));
         for (int b = 0; b < 2; ++b) {
@@ -1539,15 +1601,20 @@ void PlasmaSpecies::deposit_rho_xyz(const View2D& bg) const {
 
 // S = dJ_perp/dxi without the B_perp part: sum q w [a W + u (u_x d_x W + u_y d_y W)]
 void PlasmaSpecies::deposit_S_xyz(const SliceFields& f, const SliceSources& src) const {
+    if (frozen_) return;   // J_perp = 0 and stays 0
     auto g3 = f.g3;
     const GridD g = grid_.d;
     auto x = x_; auto y = y_; auto px = px_; auto py = py_; auto dl = dl_; auto w = w_;
-    const Real q = q_ * g.idy, qm = q_ / m_;
+    auto lev = lev_;
+    const bool ionz = ionizable_;
+    const Real q0 = q_ * g.idy, qm0 = q_ / m_;
     auto sv = src.sc3;
     clear_copies(sv);
     Kokkos::parallel_for("plasma.deposit_S_xyz", Range(0, Np_), KOKKOS_LAMBDA(int i) {
         const Real wi = w(i);
-        if (wi == Real(0)) return;
+        const Real zi = ionz ? lev(i) : Real(1);
+        if (wi == Real(0) || zi == Real(0)) return;
+        const Real q = q0 * zi, qm = qm0 * zi;
         auto s = sv.access();
         const Real PX = px(i), PY = py(i), D = dl(i);
         const XYGeo p = xy_geometry(g, x(i), y(i));

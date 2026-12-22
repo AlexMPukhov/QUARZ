@@ -71,6 +71,11 @@ struct OpenPMDWriter::Impl {
     std::unique_ptr<openPMD::Series> series;
     std::string filename, backend;
     int nm = 0;   // m_max
+    bool xyz = false;                    // cartesian meshes [x][y][z]
+    int ny = 1;
+    double y0 = 0, dy = 0;               // xyz: planes y0 + i dy
+    const char* ax = "r";                // name of the first axis
+    size_t blocks() const { return xyz ? static_cast<size_t>(ny) : static_cast<size_t>(2 * nm + 1); }   // per (first axis, z)
     bool native = false, si = false;
     double n0 = 0;                       // m^-3
     double uL = 1, uT = 1, uE = 1, uB = 1, uPsi = 1, uN = 1, uRho = 1, uW = 1, uQ = 1, uM = 1, uP = 1;
@@ -98,6 +103,7 @@ OpenPMDWriter::OpenPMDWriter(const Config& cfg, const std::string& outdir, const
     I.box = box;
     I.dt = dt;
     I.rnodes.assign(grid.r.begin(), grid.r.end());
+    if (grid.xyz()) { I.xyz = true; I.ny = grid.ny; I.y0 = grid.y(0); I.dy = grid.Ly / grid.ny; I.ax = "x"; }
 
     // ---- units
     double n0cm3 = cfg.get_double("units.n0_cm3", 0.0);
@@ -128,6 +134,7 @@ OpenPMDWriter::OpenPMDWriter(const Config& cfg, const std::string& outdir, const
         I.rout = I.rnodes;
         for (size_t i = 0; i < I.rout.size(); ++i) { I.jl.push_back(static_cast<int>(i)); I.wr.push_back(0.0); }
     } else {
+        const double r0 = grid.r[0];   // 0; xyz with two walls: -X, the output covers |x| <= rmax
         const double rmax = std::min(R, cfg.get_double(key("openpmd_rmax"), cfg.get_double(prefix + "rmax", R)));
         double dr;
         if (cfg.has(key("openpmd_dr"))) {
@@ -135,16 +142,18 @@ OpenPMDWriter::OpenPMDWriter(const Config& cfg, const std::string& outdir, const
         } else {
             dr = grid.hmin();
             const int cap = 8192;
-            if (rmax / dr + 1 > cap) dr = rmax / (cap - 1);
+            const double len = r0 < 0 ? 2 * rmax : rmax;
+            if (len / dr + 1 > cap) dr = len / (cap - 1);
         }
         if (dr <= 0) throw std::runtime_error("output.openpmd_dr must be > 0");
-        const int nr = static_cast<int>(std::floor(rmax / dr * (1 + 1e-12))) + 1;
+        const int half = static_cast<int>(std::floor(rmax / dr * (1 + 1e-12)));   // nodes i dr, i = (-half) 0 .. half
+        const int i0 = r0 < 0 ? -half : 0, nr = half - i0 + 1;
         const int N = grid.N;
         int j = 0;
         for (int i = 0; i < nr; ++i) {
-            const double r = std::min(i * dr, R);
+            const double r = std::min((i + i0) * dr, R);
             while (j < N - 1 && grid.r[j + 1] <= r) ++j;
-            I.rout.push_back(i * dr);
+            I.rout.push_back((i + i0) * dr);
             I.jl.push_back(j);
             I.wr.push_back(std::clamp((r - grid.r[j]) / (grid.r[j + 1] - grid.r[j]), 0.0, 1.0));
         }
@@ -161,7 +170,7 @@ OpenPMDWriter::OpenPMDWriter(const Config& cfg, const std::string& outdir, const
     constexpr size_t max_attr_nodes = 8181;
     if (I.native && I.backend == "h5" && I.rout.size() > max_attr_nodes)
         throw std::runtime_error(
-            key("openpmd_grid") + " = native with " + std::to_string(I.rout.size()) + " radial nodes: this openPMD-api "
+            key("openpmd_grid") + " = native with " + std::to_string(I.rout.size()) + (I.xyz ? " x nodes: this openPMD-api " : " radial nodes: this openPMD-api ") +
             "has no coordinate data sets, so the nodes go into an HDF5 attribute, which holds at most " +
             std::to_string(max_attr_nodes) + " (64 KB). Use " + key("openpmd_grid") + " = uniform, the native output "
             "format, an openPMD-api with coordinate data sets (docs/openpmd_rectilinear.md), or " +
@@ -216,15 +225,16 @@ void OpenPMDWriter::close() {
 
 std::string OpenPMDWriter::description() const {
     const Impl& I = *impl_;
-    const double mb = 8.0 * (2 * I.nm + 1) * static_cast<double>(I.rout.size()) * I.box.nxi * 10 / 1048576.0;
+    const double mb = 8.0 * static_cast<double>(I.blocks()) * static_cast<double>(I.rout.size()) * I.box.nxi * 10 / 1048576.0;
     char b[640];
     std::snprintf(b, sizeof(b),
-                  "openPMD output: %s  (%s units; fields %s, %zu radial points%s; about %.0f MB per field output)",
+                  "openPMD output: %s  (%s units; fields %s, %s%s; about %.0f MB per field output)",
                   I.filename.c_str(), I.si ? "SI" : "normalised",
-                  I.native ? "on the native non-uniform nodes" : "on a uniform radial grid", I.rout.size(),
-                  I.native ? "" : (", dr = " + std::to_string(I.rout.size() > 1 ? I.rout[1] : 0.0)).c_str(), mb);
+                  I.native ? "on the native non-uniform nodes" : (I.xyz ? "on a uniform grid" : "on a uniform radial grid"),
+                  (I.xyz ? std::to_string(I.rout.size()) + " x " + std::to_string(I.ny) + " points in x, y" : std::to_string(I.rout.size()) + " radial points").c_str(),
+                  I.native ? "" : ((I.xyz ? ", dx = " : ", dr = ") + std::to_string(I.rout.size() > 1 ? I.rout[1] - I.rout[0] : 0.0)).c_str(), mb);
     std::string out = b;
-    if (!I.native && mb > 4.0 * 8.0 * (2 * I.nm + 1) * I.rnodes.size() * I.box.nxi * 10 / 1048576.0)
+    if (!I.native && mb > 4.0 * 8.0 * static_cast<double>(I.blocks()) * I.rnodes.size() * I.box.nxi * 10 / 1048576.0)
         out += "\n  note: the uniform openPMD grid is much finer than the native one; limit it with "
                "output.openpmd_rmax / output.openpmd_dr, or use output.openpmd_grid = native";
     return out;
@@ -251,27 +261,28 @@ void OpenPMDWriter::write(int step, double t, const FieldTable* T, const std::ve
     const double zmin = xi_to_user(I.box.xi_min + (K - 1) * dxi);
 
     if (T) {
-        const int nm = 2 * I.nm + 1;   // thetaMode components: C_0, C_1, S_1, C_2, S_2, ...
+        const int nm = I.xyz ? 1 : 2 * I.nm + 1;   // thetaMode components: C_0, C_1, S_1, C_2, S_2, ...
         const size_t NR = I.rout.size();
-        const Extent ext{static_cast<uint64_t>(nm), NR, static_cast<uint64_t>(K)};
+        const uint64_t d0 = I.xyz ? NR : static_cast<uint64_t>(nm), d1 = I.xyz ? static_cast<uint64_t>(I.ny) : NR;
+        const Extent ext{d0, d1, static_cast<uint64_t>(K)};
         const Offset off{0, 0, static_cast<uint64_t>(K - k0 - KL)};
-        const Extent cext{static_cast<uint64_t>(nm), NR, static_cast<uint64_t>(KL)};
+        const Extent cext{d0, d1, static_cast<uint64_t>(KL)};
         double dr = I.rout.size() > 1 ? I.rout[1] - I.rout[0] : 1.0;
         if (I.native)   // informative on a rectilinear axis: the smallest spacing (docs/openpmd_rectilinear.md)
             for (size_t i = 1; i < I.rout.size(); ++i) dr = std::min(dr, I.rout[i] - I.rout[i - 1]);
 #ifdef QUARZ_OPENPMD_GRID_COORDINATES
         std::string rpath;
         if (I.native) {
-            // radial node positions: one coordinate data set per iteration, <basePath>gridCoordinates/r,
+            // radial (x) node positions: one coordinate data set per iteration, <basePath>gridCoordinates/r,
             // referenced by every mesh (collective with parallel HDF5; rank 0 writes the values)
-            auto rc = it.gridCoordinates["r"];
+            auto rc = it.gridCoordinates[I.ax];
             rc.resetDataset(Dataset(Datatype::DOUBLE, {static_cast<uint64_t>(I.rout.size())}));
             if (I.box.k0 == 0) {
                 std::shared_ptr<double> buf(new double[I.rout.size()], std::default_delete<double[]>());
                 std::copy(I.rout.begin(), I.rout.end(), buf.get());
                 rc.storeChunk(buf, {0}, {static_cast<uint64_t>(I.rout.size())});
             }
-            rpath = it.gridCoordinatesPath("r");
+            rpath = it.gridCoordinatesPath(I.ax);
         }
 #endif
 
@@ -282,32 +293,60 @@ void OpenPMDWriter::write(int step, double t, const FieldTable* T, const std::ve
                 // geometry "other" (intended geometry first in geometryParameters) until the extension
                 // is part of the standard, so that readers of regular grids skip these meshes.
                 m.setGeometry("other");
-                m.setGeometryParameters(std::string("thetaMode;m=") + std::to_string(I.nm + 1) + ";imag=+");
+                m.setGeometryParameters(I.xyz ? std::string("cartesian") : std::string("thetaMode;m=") + std::to_string(I.nm + 1) + ";imag=+");
 #ifdef QUARZ_OPENPMD_GRID_COORDINATES
-                m.setGridCoordinates({rpath, ""});   // openPMD 2.0 form: coordinate data set
+                if (I.xyz) m.setGridCoordinates({rpath, "", ""}); else m.setGridCoordinates({rpath, ""});   // openPMD 2.0 form: coordinate data set
 #else
                 m.setAttribute("gridType", std::string("rectilinear"));   // interim form: attribute
-                m.setAttribute("gridCoordinates_r", I.rout);
+                m.setAttribute(std::string("gridCoordinates_") + I.ax, I.rout);
 #endif
                 // (the deprecated per-mesh copy quarz_r_nodes is no longer written: HDF5 attributes are
                 // limited to 64 KB, i.e. ~8190 nodes, and the run failed at the first output beyond that)
+            } else if (I.xyz) {
+                m.setGeometry(Mesh::Geometry::cartesian);
             } else {
                 m.setGeometry(Mesh::Geometry::thetaMode);
                 m.setGeometryParameters(std::string("m=") + std::to_string(I.nm + 1) + ";imag=+");
             }
             m.setDataOrder(Mesh::DataOrder::C);
-            m.setAxisLabels({"r", "z"});
-            m.setGridSpacing(std::vector<double>{dr, dxi});
-            m.setGridGlobalOffset({0.0, zmin});
+            if (I.xyz) {   // native nodes: gridCoordinates are relative to gridGlobalOffset, which stays 0 there
+                m.setAxisLabels({"x", "y", "z"});
+                m.setGridSpacing(std::vector<double>{dr, I.dy, dxi});
+                m.setGridGlobalOffset({I.native ? 0.0 : I.rout[0], I.y0, zmin});
+            } else {
+                m.setAxisLabels({"r", "z"});
+                m.setGridSpacing(std::vector<double>{dr, dxi});
+                m.setGridGlobalOffset({0.0, zmin});
+            }
             m.setGridUnitSI(I.uL);
             m.setUnitDimension(ud);
             m.setTimeOffset(0.0);
         };
         // one record component: modes of `name` resampled to rout, xi reversed
         auto store = [&](MeshRecordComponent rc, const std::string& name, double unit) {
-            rc.setPosition(std::vector<double>{0.0, 0.0});
+            rc.setPosition(std::vector<double>(I.xyz ? 3 : 2, 0.0));
             rc.setUnitSI(unit);
             rc.resetDataset(Dataset(Datatype::DOUBLE, ext));
+            if (I.xyz) {
+                const std::function<double(int, int)>& v = *T->find(name);
+                const int M = static_cast<int>(I.rnodes.size());
+                if (KL > 0) {
+                    std::shared_ptr<double> buf(new double[NR * static_cast<size_t>(I.ny) * KL], std::default_delete<double[]>());
+                    double* p = buf.get();
+                    for (size_t i = 0; i < NR; ++i) {
+                        const int j = I.jl[i];
+                        const double a = I.wr[i];
+                        for (int l = 0; l < I.ny; ++l)
+                            for (int kl = 0; kl < KL; ++kl) {
+                                const int k = rows[kl], n = l * M + j;
+                                p[(i * static_cast<size_t>(I.ny) + l) * KL + (KL - 1 - kl)] = a > 0 ? (1 - a) * v(k, n) + a * v(k, n + 1) : v(k, n);
+                            }
+                    }
+                    rc.storeChunk(buf, off, cext);
+                }
+                S.flush();
+                return;
+            }
             std::vector<const std::function<double(int, int)>*> f(nm, nullptr);
             f[0] = T->find(name);
             for (int q = 1; q <= I.nm; ++q) {
@@ -351,9 +390,9 @@ void OpenPMDWriter::write(int step, double t, const FieldTable* T, const std::ve
             for (int c = 0; c < 3; ++c)
                 if (T->find(name[c])) store(m[comp[c]], name[c], unit);
         };
-        const char* const rtz[3] = {"r", "t", "z"};
-        const char* const en[3] = {"er", "eth", "ez"};
-        const char* const bn[3] = {"br", "bth", "bz"};
+        const char* const rtz[3] = {I.ax, I.xyz ? "y" : "t", "z"};
+        const char* const en[3] = {I.xyz ? "ex" : "er", I.xyz ? "ey" : "eth", "ez"};
+        const char* const bn[3] = {I.xyz ? "bx" : "br", I.xyz ? "by" : "bth", "bz"};
         vector("E", rtz, en, udE, I.uE);
         vector("B", rtz, bn, udB, I.uB);
         auto scalar = [&](const std::string& rec, const std::string& name, const UD& ud, double unit) {

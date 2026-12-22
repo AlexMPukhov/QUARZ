@@ -11,7 +11,8 @@ usage: xyz_check.py uniform PLANAR_DIR XYZ_DIR [n]   a run uniform in y vs the p
        xyz_check.py half WALL_DIR SYMMETRIC_DIR       x_boundary = symmetric vs wall
        xyz_check.py growth DIR1 DIR2 ...              growth of a ripple in y of a laser sheet for several numbers of modes
        xyz_check.py drift DIR gamma                   free drift of the beam w vs the envelope of a drifting beam
-       xyz_check.py vacuum DIR n k0 w0 wy L0 xi0 a0 dt   vacuum diffraction of an elliptic Gaussian pulse vs the exact solution
+       xyz_check.py vacuum DIR n k0 w0 wy L0 xi0 a0 dt [phase]   vacuum diffraction of an elliptic Gaussian pulse vs the
+                                                      exact solution (phase: up to a constant phase, for laser.file)
 """
 import os
 import sys
@@ -130,6 +131,8 @@ elif what == "vacuum":   # vacuum propagation of the elliptic Gaussian beam: a^ 
         T = np.exp(-y ** 2 / (wy ** 2 * gy))[:, None] * np.exp(-x ** 2 / (w0 ** 2 * gx))[None] / np.sqrt(gx * gy)
         ph = e0[m] / nf * np.exp(2j * np.pi * np.fft.fftfreq(nf, dx)[m] * dx * np.arange(len(xi)))
         R += ph[:, None, None] * T[None]
+    if len(sys.argv) > 11:   # a pulse from a LASY file: its carrier phase counts from xi0, a constant factor
+        R *= np.exp(1j * np.angle((A * np.conj(R)).sum()))
     rms = lambda B, c, ax: 2 * np.sqrt((abs(B) ** 2 * c).sum() / (abs(B) ** 2).sum())   # noqa: E731
     Y = (y ** 2)[None, :, None]
     print("  t = %g (Z_y = %g, Z_x = %g): |a^ - exact| %.1e of the peak; w_y %.4f (exact %.4f), peak %.5f (%.5f)" % (

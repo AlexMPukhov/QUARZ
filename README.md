@@ -35,7 +35,12 @@ and the code refuses or converts them rather than misreading them:
   in the co-moving frame (v1.0.0: lab frame z = t − ξ); the beam import converts v1.0.0 openPMD files
   with the iteration time. The text outputs (`axis_*.txt`, `beams.txt`, `slices_*.txt`) give ξ = z − t.
 - **Three dimensions** (`grid.geometry = xyz`): planar x grid (stretched) and Fourier modes in y, for flat bunches and laser
-  sheets of finite length (section 1). Field files of this geometry have format version 4; the GUI does not show them yet.
+  sheets of finite length (section 1), with plasma ionization, trapping, openPMD output and LASY files. Field files of this
+  geometry have format version 4; the GUI does not show them yet. Errors of the first version (merged 2026-12) are corrected:
+  without plasma electrons (a gas before its ionization) and with walls on both sides (`x_boundary = wall`; also in `planar`) the
+  y-averaged B_y, and with it E_x, had an arbitrary constant made of round-off; a short laser pulse in a long box could give NaN from the second step on (|â| below 10⁻⁶⁰ far ahead of the pulse), and the
+  Coulomb scattering of beams took the plasma density at the edge plane y = −L_y/2 for every particle (wrong only if the density
+  depends on y).
 - **New since v1.0.0:** beams from native dumps and from openPMD files of QUARZ and other codes
   (`<beam>.profile = file | openpmd`), openPMD fields on the native radial nodes
   (`output.openpmd_grid = native`), stochastic radiation reaction (`pusher.rr_model`).
@@ -854,9 +859,32 @@ needs K ≈ L_y/σ_e. Leave some k_p⁻¹ of empty space between a finite driver
 depends on y, `planar` is n_y times cheaper.
 
 Beams are Gaussian in x (`sigma_x`) and `y_profile` in y; a macro-particle is a point, it moves in x, y, ξ, and it is not
-folded back at the ends of the y period. Not available with `xyz` (error at start): `x_boundary = periodic`, azimuthal modes, comb lines with
-OAM, `laser.file`, plasma ionization and trapping, declustering, smoothing, two-stage runs, openPMD field output, and
-parsed profiles for beams of macro-particles (analytic beams can use them).
+folded back at the ends of the y period.
+
+**No or very little plasma between two walls** (`planar` and `xyz`, `x_boundary = wall`): the y average of B_y is fixed only by
+the response of the electrons, which carry no net current J_x between the plates. Without electrons (⟨χ⟩X² < 10⁻⁹, X the width
+of the box) the field between two plates of one potential is taken, ∫E_x dx = 0. As soon as there are some electrons, however
+few, the uniform part of E_x adjusts to them. When a beam ionizes a gas without any other plasma, the first few macro-particles
+therefore shift E_x noticeably (in the section 39 deck the first electron raises the largest field by 70 % for a few slices and
+the ionization starts with a burst; the final ionized charge changes by only 0.04 %). With `x_boundary = symmetric` this uniform
+component does not exist.
+
+Ionization, trapping, LASY files and openPMD output work as in RZ (the sections below), with these differences:
+- **Ionization** (field, laser, beam impact, electron impact, target density): a plasma particle is a point in (x, y), so the
+  fields and rates are those at its own position; there is no ring to average over. Rates are deposited with hat
+  functions in x and in y (always positive), the charge itself with the splines above. The laser is linearly polarized at the
+  angle `laser.pol_angle` to x or circularly. The ionization losses of the laser enter its equation as an imaginary part of
+  χ(x, y); the matrix stays complex symmetric. Give an ionizable species enough particles in y (`<species>.ppc_y`).
+- **Trapping** (`<species>.trap`): one beam particle per converted plasma particle, at its own x and y (`trap_nphi` must be 1).
+- **LASY files** (`laser.file`): cartesian files are used with their full (x, y) dependence, `thetaMode` files with all their
+  modes. The pulse is propagated in vacuum plane wave by plane wave from the file's plane to the start of the run, with the
+  y wavenumbers of the box. The log gives the energy beyond `grid.ky_modes` and, for `x_boundary = symmetric`, the energy of the
+  part odd in x; both are dropped (warning above 10⁻³ and 10⁻⁶). `laser.y0` shifts the pulse in y.
+- **openPMD output**: cartesian meshes with axes x, y, z; the x axis is interpolated to a uniform grid or, with
+  `output.openpmd_grid = native`, keeps the nodes of the code.
+
+Not available with `xyz` (error at start): `x_boundary = periodic`, azimuthal modes, comb lines with OAM, declustering, smoothing,
+two-stage runs, and parsed profiles for beams of macro-particles (analytic beams can use them).
 
 ## 2. Numerics on the non-uniform grid
 
@@ -1316,6 +1344,7 @@ Errors name the position, e.g. `parser: unknown symbol 'q' … at position 2 in 
 | `laser.xi0` | — | centre of the pulse in ξ (keep ≳ 3 L0 behind the head of the box, `xi.max`) |
 | `laser.focus` | 0 | distance from the initial position to the focal plane (> 0: the pulse is still converging) |
 | `laser.polarization` | `linear` | `linear` (⟨a²⟩ = \|â\|²/2) or `circular` (⟨a²⟩ = \|â\|²) |
+| `laser.pol_angle` | 0 | xyz with linear polarization: angle of the polarization to x (rad); it sets the direction of the ionization field and of the residual momentum of the new electrons. A LASY file brings its own |
 | `laser.l` | 0 | azimuthal index ℓ of a Laguerre–Gaussian vortex LG₀ℓ: â = a0 N_ℓ (√2 r/w0)^ℓ (1 + is)^{−(ℓ+1)} exp(−r²/(w0²(1 + is))) e^{iℓθ} × the ξ profile, s = −focus/Z_R; N_ℓ = (e/ℓ)^{ℓ/2}, so `laser.a0` is the peak of \|â\| (on the ring r = w0 (ℓ/2)^{1/2}). 0 = Gaussian |
 | `laser.p` | 0 | radial index of the LG mode; only 0 is implemented |
 | `laser.m_max` | 0 | azimuthal modes of the envelope, m = −L … L (L ≤ `grid.m_max`); 0 = axisymmetric envelope (section 1, "Azimuthal modes of the laser") |
@@ -1374,7 +1403,7 @@ dephasing/depletion length. In the tests below, Δt ≤ Z_R/8 was sufficient.
 | `<species>.ionization.product` | `electrons` | species that receives the new electrons (mobile, negative; `ppc = 0` for an initially empty one) |
 | `<species>.trap` | 0 (1 if it receives delta electrons) | 1 = particles of this (mobile, non-ionizable) species that reach the quasi-static limit become beam particles (§1) |
 | `<species>.trap_beam` | `<species>_trapped` | name of that beam (created automatically; set its options under this name) |
-| `<species>.trap_nphi` | 1 | M = 0: beam particles per converted ring (equidistant azimuths, random offset) |
+| `<species>.trap_nphi` | 1 | M = 0 (xyz: only 1): beam particles per converted ring (equidistant azimuths, random offset) |
 | `<species>.ionization.field` | 1 | ADK by the plasma, beam and laser fields |
 | `<species>.ionization.impact` | 1 if a cross-section is known | beam impact ionization 0 → 1 |
 | `<species>.impact.M2`, `<species>.impact.C` | He, Ne, Ar, Kr, Xe, Rb: built in (§1) | Bethe parameters |
@@ -1499,7 +1528,7 @@ density are skipped.
 | `output.format` | `native` | `native` (QUARZ binary/text files), `openpmd`, or `both`. With `openpmd`, the native field files and particle dumps are not written; `axis_*`, `beams.txt` and `slices_*` always are. |
 | `output.openpmd_backend` | `h5` | `h5` (HDF5), `bp` (ADIOS2) or `json` |
 | `output.openpmd_file` | `openpmd/data_%06T` | file name pattern inside `output.dir` (`%T` = step: one file per output) |
-| `output.openpmd_grid` | `uniform` | `uniform`: fields interpolated onto a uniform radial grid (openPMD requires uniform spacing; readable by openPMD-viewer, yt, …); `native`: the code's non-uniform nodes, exact, geometry `other` |
+| `output.openpmd_grid` | `uniform` | `uniform`: fields interpolated onto a uniform radial grid (openPMD requires uniform spacing; readable by openPMD-viewer, yt, …); `native`: the code's non-uniform nodes, exact, geometry `other`. In xyz the same choice for the x axis |
 | `output.openpmd_dr`, `output.openpmd_rmax` | h_min, R | spacing and extent of the uniform radial grid (default h_min, at most 8192 points) |
 | `output.openpmd_options` | `{}` | JSON/TOML options passed to openPMD-api (compression, ADIOS2 engine, …) |
 | `units.n0_cm3` | — | plasma density for SI units in the openPMD files; without it the data are in normalised units (all `unitSI` = 1) |
@@ -1550,7 +1579,7 @@ frequent small dumps and rare full dumps can be combined (§6):
     e.g. `ez_c2`, `psi_s3`), the cos / sin amplitudes in f = f₀ + Σ_m (f_cm cos mθ + f_sm sin mθ).
     The m = 0 and m = 1 blocks are in the order of QUARZ ≤ 2.0; the blocks of m ≥ 2 follow per mode.
   - geometry `xyz` (format version 4): int32 version = 4, M, K, N_y; float64 t, x[M], ξ[K], y[N_y]; int32 ncomp; then blocks
-    {char name[16], float64 [K][N_y][M]} with the names `psi ez ex ey bx by bz ne ni rhob` (laser: `a_re a_im`).
+    {char name[16], float64 [K][N_y][M]} with the names `psi ez ex ey bx by bz ne ni rhob` (laser: `a_re a_im`; ionizable species: `nz_<species>`, Σ z n_z).
     `quarz_read.read_fields` returns arrays [ξ][y][x]. `axis_*.txt` is the line x = 0 of the plane y = 0; `laser.txt` has two more
     columns, the centroid in y and the rms spot size w_y.
 - **`axis_NNNNNN.txt`**: ξ (increasing, head last), E_z(0), ψ(0), n_e(0), ρ_b(0), and the focusing
@@ -2128,6 +2157,25 @@ every harmonic, the Green's function of ∂²/∂x² − (1 + k²) between walls
 | 3 MPI ranks vs serial (laser); restart with laser and particle bunch | bit-identical |
 | RTX 5090 (CUDA 13) vs CPU: blowout by a bunch (n_b = 1) and laser a₀ = 1, 2 steps | all fields ≤ 2·10⁻¹³ |
 | Speed, 201 × 64 nodes, K = 21, 2 particles per cell, one core of a Xeon E5-2697 v2 | 21 ms per slice (25 ms with a laser), 8 threads 5.4 times faster |
+
+**Ionization, scattering, trapping and LASY files in geometry xyz** (section 39; `xyz_ion_check.py`; openPMD: section 10; `ctest -R laser_file`):
+
+| test | result |
+|---|---|
+| No plasma, off-centre bunch between two walls (`planar` and `xyz`): y-averaged E_x vs the exact field between two plates | 5.4·10⁻⁴ of the peak (Δx = 0.05); E_x/n_b equal in all slices to 10⁻¹⁴ (before the correction the peak field was wrong by up to a factor of 2.7) |
+| Field ionization of He by an elliptic bunch vs an independent ADK integration in the stored fields | ionized charge @ADK@ |
+| Laser ionization of N to N⁵⁺, polarization at 0.5 rad to x, vs a cycle-resolved ADK calculation and test particles | ⟨z⟩(ξ) within 0.030, final 5.0000; ⟨p⊥²⟩ of the new electrons 0.993 of the test particles; direction 0.5000 rad |
+| Impact ionization of Ar by an elliptic 400 GeV proton bunch vs 1 − exp(−σ∫n_b) | total charge −6·10⁻⁴ (Gaussian), −4·10⁻⁴ (flat top in y); macro-particles −7.8·10⁻³, of which −8·10⁻³ is the bunch cut at 3σ |
+| Electron-impact ionization of Xe (100 eV) vs Lotz's formula | ionized fraction at the end −2.7·10⁻³ (statistics) |
+| Ionization losses of an elliptic pulse in H: laser energy vs the sum over the born electrons | −1.9638·10⁻³ vs −1.9670·10⁻³ (−1.6·10⁻³); without the losses the quiver energy is gained, +5·10⁻³ |
+| Coulomb scattering in a slab \|y\| < 4, empty at the ends of the period, vs a uniform plasma in `planar` | growth of ⟨p_x²⟩, ⟨p_y²⟩: ratios 1.001, 0.993 (statistics ~1 %) |
+| Trapping in a wake uniform in y vs `planar` | same particles in every row; x, ξ, p to 10⁻¹² |
+| Ionization injection (He, round driver and laser), 10 steps, vs RZ, Δξ = 0.04 → 0.02 (Δx = 0.03 → 0.02) | trapped charge 0.989 → 0.993 of RZ, ⟨γ⟩ 4.46 → 4.73 (RZ 4.75), σ_x 0.140 → 0.131 (RZ 0.13); H = γ − p_z − ψ of the first electrons conserved to 1.2·10⁻³ |
+| LASY file of a round pulse one Rayleigh length before its focus, `thetaMode` and cartesian, vs RZ | envelope 4·10⁻⁵ of the peak at the start, 2·10⁻³ at the focus in a plasma of density 0.01 |
+| The same in `ctest`: LG₀₁, elliptic pulse off centre from a cartesian E-field file, energy beyond the modes and odd in x | 2.2·10⁻³, 1.5·10⁻³ (vs the paraxial beams); both energies equal to the exact ones in all printed digits |
+| openPMD files (uniform and native x) vs the native files: fields, charge state, laser, beam | round-off (5·10⁻¹⁵, 2·10⁻¹⁶) |
+| Restart; 3 MPI ranks vs serial (ionization, laser losses, trapped beam with beam loading) | bit-identical |
+| RTX 5090 vs CPU: field and impact ionization of He | ionized charge identical (10⁻¹⁵) |
 
 **MPI vs serial** (`validation/cmp_runs.py` compares every output file; serial runs with
 `beams.xi_shape = ngp`, one OpenMP thread per rank, 2 cores; P = 3, 4 oversubscribed):
