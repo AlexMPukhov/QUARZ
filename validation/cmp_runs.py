@@ -72,11 +72,11 @@ for fa in sorted(glob.glob(os.path.join(a_dir, "*"))):
         A, B = read_fields(fa), read_fields(fb)
         fam = {}
         for k in A:
-            if isinstance(A[k], np.ndarray) and A[k].ndim == 2:
+            if isinstance(A[k], np.ndarray) and A[k].ndim >= 2:
                 base = re.sub(r"_[cs]\d*$", "", k)   # mode parts _c, _s, _c2, _s3, ... share the scale of f0
                 fam[base] = max(fam.get(base, 0.0), float(np.abs(A[k]).max()))
         for k in A:
-            if not (isinstance(A[k], np.ndarray) and A[k].ndim == 2):
+            if not (isinstance(A[k], np.ndarray) and A[k].ndim >= 2):
                 continue
             base = re.sub(r"_[cs]\d*$", "", k)
             note("fields", rel(A[k], B[k], fam[base]), name + ":" + k)

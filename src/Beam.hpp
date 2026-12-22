@@ -163,6 +163,8 @@ private:
 public:
     void deposit_analytic(const View3D& src) const;
     void deposit_analytic_parsed(const View3D& src) const;
+    void deposit_xyz(const View3D& src) const;            // geometry xyz: hat functions in x, cubic B-splines in y
+    void deposit_analytic_xyz(const View3D& src) const;   // geometry xyz: rigid beam from its density
 private:
 
     std::string name_;
@@ -193,6 +195,10 @@ private:
     Real an_n0_ = 0, an_sr_ = 1, an_xi0_ = 0, an_sxi_ = 1, an_len_ = 0, an_gamma_ = 1, an_cut_head_ = -1e300;
     Real an_x0_ = 0, an_y0_ = 0, an_xs_ = 0, an_ys_ = 0;
     bool an_flat_ = false;
+    // geometry xyz: profile in y (<beam>.y_profile): 0 Gaussian sigma_y, 1 uniform, 2 flat top of length_y whose
+    // edges are error functions of rms width edge_y (a flat top convolved with a Gaussian)
+    int yprof_ = 0;
+    Real sy0_ = 0, ylen_ = 0, yedge_ = 0;
     // parsed profile: density(x, y, xi) in units of n0
     bool parsed_ = false;
     Parser dens_;

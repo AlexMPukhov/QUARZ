@@ -1,4 +1,7 @@
 #include "PlasmaSpecies.hpp"
+#include "Slab.hpp"
+
+#include <Kokkos_ScatterView.hpp>
 #include "Config.hpp"
 
 #include <algorithm>
@@ -123,6 +126,43 @@ KOKKOS_INLINE_FUNCTION PFields gather(const SliceFields& f, const PGeo& p, int n
 }
 } // namespace
 
+// ============================================================================ geometry xyz (Slab.hpp)
+namespace {
+// the eight nodes of a particle: hat functions in x (cell j), cubic B-spline in y (planes iy)
+struct XYGeo {
+    int n[4][2];                 // flat node indices
+    Real Wx[2], dWx[2], Wy[4], dWy[4];
+};
+KOKKOS_INLINE_FUNCTION XYGeo xy_geometry(const GridD& g, Real x, Real y) {
+    XYGeo p;
+    int j, iy[4];
+    Real t;
+    g.weights(x, j, t);
+    const Real ih = g.inv_h(j);
+    p.Wx[0] = Real(1) - t; p.Wx[1] = t;
+    p.dWx[0] = -ih; p.dWx[1] = ih;
+    g.spline_y(y, iy, p.Wy, p.dWy);
+    const int M = g.N + 1;
+    for (int a = 0; a < 4; ++a) { p.n[a][0] = iy[a] * M + j; p.n[a][1] = p.n[a][0] + 1; }
+    return p;
+}
+// all G3_N components at once (contiguous per node: vectorized)
+KOKKOS_INLINE_FUNCTION PFields xy_gather(const View2D& g3, const XYGeo& p) {
+    Real v[G3_N];
+    for (int c = 0; c < G3_N; ++c) v[c] = Real(0);
+    for (int a = 0; a < 4; ++a) {
+        const Real w0 = p.Wy[a] * p.Wx[0], w1 = p.Wy[a] * p.Wx[1];
+        const Real* f = &g3(p.n[a][0], 0);          // node n, then node n + 1
+        for (int c = 0; c < G3_N; ++c) v[c] += w0 * f[c] + w1 * f[G3_N + c];
+    }
+    PFields o;
+    o.Wx = v[G3_WX]; o.Wy = v[G3_WY]; o.Ez = v[G3_EZ]; o.Bz = v[G3_BZ]; o.Bx = v[G3_BX]; o.By = v[G3_BY];
+    o.A = v[G3_A]; o.dA = v[G3_AX]; o.dAt = v[G3_AY];     // zero without a laser; d/dx, d/dy
+    return o;
+}
+using Scatter2 = Kokkos::Experimental::ScatterView<Real**, Kokkos::LayoutRight, ExecSpace>;
+} // namespace
+
 PlasmaSpecies::PlasmaSpecies(const Config& cfg, const std::string& name, const RadialGrid& grid,
                              const DensityProfile& prof, int m_max)
     : name_(name), grid_(grid), prof_(prof), m1_(m_max >= 1), nm_(m_max) {
@@ -180,11 +220,16 @@ PlasmaSpecies::PlasmaSpecies(const Config& cfg, const std::string& name, const R
     if (ntheta_ < 1) throw std::runtime_error(name + ".ntheta must be >= 1");
     if (grid.planar && ntheta_ != 1) throw std::runtime_error(name + ".ntheta: planar geometry has sheets (ntheta = 1)");
     if (grid.planar && decl_) throw std::runtime_error(name + ".declustering: not available in planar geometry");
+    if (grid.xyz()) {
+        ppcy_ = cfg.get_int(name + ".ppc_y", 1);
+        if (ppcy_ < 1) throw std::runtime_error(name + ".ppc_y must be >= 1");
+        if (ionizable_) throw std::runtime_error(name + ": ionization is not implemented for grid.geometry = xyz");
+    }
     if (m1_ && ntheta_ < 2 * nm_ + 2)
         throw std::runtime_error(name + ".ntheta must be >= 2 m_max + 2 = " + std::to_string(2 * nm_ + 2) +
                                  " with the azimuthal modes up to m_max = " + std::to_string(nm_) + " (4 m_max + 4 recommended)");
 
-    Nload_ = Np_ = grid.N * ppc_ * ntheta_;
+    Nload_ = Np_ = grid.N * ppc_ * ntheta_ * (grid.xyz() ? grid.ny * ppcy_ : 1);
     cap_ = std::max(Nload_, 1);
     x_ = View1D(name + ".x", cap_);
     y_ = View1D(name + ".y", cap_);
@@ -197,6 +242,7 @@ PlasmaSpecies::PlasmaSpecies(const Config& cfg, const std::string& name, const R
     lost_ = IView1D(name + ".lost", 1);
     // electrons receiving delta electrons: fast ones (beyond the quasi-static limit) become beam particles
     trap_ = cfg.get_bool(name + ".trap", mobile_ && !ionizable_ && receives_delta_electrons(cfg, name));
+    if (trap_ && grid.xyz()) throw std::runtime_error(name + ".trap: not implemented for grid.geometry = xyz");
     if (trap_) {
         if (ionizable_ || !mobile_) throw std::runtime_error(name + ".trap: only for mobile species without ionization (e.g. the electrons)");
         trap_beam_ = cfg.get_string(name + ".trap_beam", name + "_trapped");
@@ -227,9 +273,10 @@ double PlasmaSpecies::max_density(double z0, double z1, double R) const {
     for (int a = 0; a <= NZ; ++a) {
         const double z = z0 + (z1 - z0) * a / NZ;
         const double fz = prof_.parsed() ? density_factor_ : prof_.longitudinal(z) * density_factor_;
+        for (int iy = 0; iy < (grid_.xyz() ? grid_.ny : 1); ++iy)
         for (int b = 0; b <= NR; ++b) {
             const double r = grid_.planar ? grid_.r[0] + (R - grid_.r[0]) * b / NR : R * b / NR;
-            const double n = fz * (prof_.parsed() ? prof_.eval(r, 0.0, z) : prof_.radial(std::abs(r)));
+            const double n = fz * (prof_.parsed() ? prof_.eval(r, grid_.xyz() ? grid_.y(iy) : 0.0, z) : prof_.radial(std::abs(r)));
             nmax = std::max(nmax, n);
         }
     }
@@ -237,6 +284,7 @@ double PlasmaSpecies::max_density(double z0, double z1, double R) const {
 }
 
 void PlasmaSpecies::load(Real z, unsigned long long seed) {
+    if (grid_.xyz()) { load_xyz(z, seed); return; }
     auto hx = Kokkos::create_mirror_view(x_);
     auto hy = Kokkos::create_mirror_view(y_);
     auto hpx = Kokkos::create_mirror_view(px_);
@@ -448,6 +496,7 @@ int PlasmaSpecies::collect_trapped(std::vector<double>& out) {
 }
 
 void PlasmaSpecies::deposit(const SliceSources& s, const SliceFields& f) const {
+    if (grid_.xyz()) { deposit_xyz(s, f); return; }
     const GridD g = grid_.d;
     const bool laser = f.laser;
     auto aa = f.aa;
@@ -661,7 +710,9 @@ void PlasmaSpecies::push(const SliceFields& f, Real dxi) {
     const int nm = nm_;
     const bool trap = trap_;
     auto tw = tw_; auto txi = txi_; auto tpz = tpz_; auto ntrap = ntrap_;
-    const bool lmodes = f.laser && f.nlp > 0;
+    const bool xyz = grid_.xyz();
+    const bool lmodes = f.laser && (f.nlp > 0 || xyz);
+    const View2D g3 = f.g3;
     Kokkos::parallel_for("plasma.push", Range(0, Np_), KOKKOS_LAMBDA(int i) {
         const Real wi = w(i);
         if (wi == Real(0)) return;
@@ -672,8 +723,10 @@ void PlasmaSpecies::push(const SliceFields& f, Real dxi) {
             return;
         }
         const Real qm = qm0 * zi;
-        const PGeo p = geometry(g, X, Y);
-        const PFields F = gather(f, p, nm, true);
+        PGeo p;
+        if (xyz) { p.c = Real(1); p.s = Real(0); }   // Cartesian: the nodes come from xy_geometry
+        else p = geometry(g, X, Y);
+        const PFields F = xyz ? xy_gather(g3, xy_geometry(g, X, Y)) : gather(f, p, nm, true);
         const Real gam = (Real(1) + PX * PX + PY * PY + qm * qm * F.A + D * D) / (Real(2) * D);
         const Real invd = Real(1) / D;
         const Real fp = -Real(0.5) * qm * qm * F.dA * invd;   // ponderomotive force (laser), radial
@@ -730,6 +783,7 @@ void PlasmaSpecies::push(const SliceFields& f, Real dxi) {
                 pxn = -pxn;
                 for (int sl = 0; sl < ord; ++sl) { hist(sl, 0, i) = -hist(sl, 0, i); hist(sl, 2, i) = -hist(sl, 2, i); }
             }
+            if (xyz) yn = g.wrap_y(yn);
             x(i) = xn; y(i) = yn; px(i) = pxn; py(i) = pyn; dl(i) = dn;
             return;
         }
@@ -1380,6 +1434,140 @@ void PlasmaSpecies::charge_sums(double& zw, double& wsum) const {
     auto w = w_; auto lev = lev_;
     Kokkos::parallel_reduce("ion.sums", Range(0, Np_), KOKKOS_LAMBDA(int i, double& a, double& b) {
         a += w(i) * lev(i); b += w(i); }, zw, wsum);
+}
+
+// lattice: ppc sub-cells per x cell (as the planar sheets), ppc_y per plane spacing in y, particles at the centres;
+// weight = density x area of the sub-cell (particles per unit length in z)
+void PlasmaSpecies::load_xyz(Real z, unsigned long long seed) {
+    auto hx = Kokkos::create_mirror_view(x_), hy = Kokkos::create_mirror_view(y_);
+    auto hpx = Kokkos::create_mirror_view(px_), hpy = Kokkos::create_mirror_view(py_);
+    auto hdl = Kokkos::create_mirror_view(dl_), hw = Kokkos::create_mirror_view(w_);
+    std::mt19937_64 rng(seed);
+    std::normal_distribution<double> gauss(0.0, 1.0);
+    const bool parsed = prof_.parsed();
+    const double fz = parsed ? density_factor_ : prof_.longitudinal(z) * density_factor_;
+    const double dy = grid_.Ly / (grid_.ny * ppcy_);
+    double hl = 0, rl = 0;
+    int i = 0;
+    for (int l = 0; l < grid_.ny * ppcy_; ++l) {
+        const double y = -0.5 * grid_.Ly + (l + 0.5) * dy;
+        for (int j = 0; j < grid_.N; ++j) {
+            const double h = grid_.h[j];
+            for (int m = 0; m < ppc_; ++m) {
+                const double ra = grid_.r[j] + m * h / ppc_, rb = grid_.r[j] + (m + 1) * h / ppc_, x = 0.5 * (ra + rb);
+                double px = 0, py = 0, pz = 0;
+                const double ut = uth_.is_constant() ? uth_(0, 0, z) : uth_(x, y, z);
+                if (ut > 0) { px = ut * gauss(rng); py = ut * gauss(rng); pz = ut * gauss(rng); }
+                px += udrift_[0]; py += udrift_[1]; pz += udrift_[2];
+                const double W = (parsed ? prof_.eval(x, y, z) : prof_.radial(std::abs(x))) * fz * (rb - ra) * dy;
+                if (W == 0) continue;
+                hx(i) = x; hy(i) = y; hpx(i) = px; hpy(i) = py;
+                hdl(i) = std::sqrt(1 + px * px + py * py + pz * pz) - pz;
+                hw(i) = W;
+                hl = std::max(hl, h); rl = std::max(rl, rb);
+                ++i;
+            }
+        }
+    }
+    Kokkos::deep_copy(x_, hx); Kokkos::deep_copy(y_, hy);
+    Kokkos::deep_copy(px_, hpx); Kokkos::deep_copy(py_, hpy);
+    Kokkos::deep_copy(dl_, hdl); Kokkos::deep_copy(w_, hw);
+    Kokkos::deep_copy(hist_, 0.0);
+    Kokkos::deep_copy(lost_, 0);
+    Kokkos::deep_copy(fresh_, 0);
+    Np_ = i;
+    hload_ = hl; rload_ = rl;
+    nfam_ = i;
+    npush_ = 0;
+    xi_cur_ = 0;
+}
+
+void PlasmaSpecies::deposit_xyz(const SliceSources& src, const SliceFields& f) const {
+    const GridD g = grid_.d;
+    auto x = x_; auto y = y_; auto px = px_; auto py = py_; auto dl = dl_; auto w = w_;
+    auto g3 = f.g3;
+    const bool laser = f.laser;
+    const Real q = q_, qm = q_ / m_, idy = g.idy;
+    const int cn = q_ < 0 ? int(S3_NE) : int(S3_NI), M = grid_.N + 1;
+    auto sv = src.sc3;
+    clear_copies(sv);
+    Kokkos::parallel_for("plasma.deposit_xyz", Range(0, Np_), KOKKOS_LAMBDA(int i) {
+        const Real wi = w(i);
+        if (wi == Real(0)) return;
+        auto s = sv.access();
+        const Real PX = px(i), PY = py(i), D = dl(i);
+        const XYGeo p = xy_geometry(g, x(i), y(i));
+        const Real A = laser ? qm * qm * xy_gather(g3, p).A : Real(0);
+        const Real gam = (Real(1) + PX * PX + PY * PY + A + D * D) / (Real(2) * D);
+        const Real invd = Real(1) / D, pz = gam - D, ux = PX * invd, uy = PY * invd;
+        Real v[S3_N];                                   // per unit weight of the node
+        for (int c = 0; c < S3_N; ++c) v[c] = Real(0);
+        v[S3_RT] = Real(1); v[S3_JZ] = pz * invd; v[S3_CHI] = qm * invd; v[S3_RHO] = gam * invd;
+        v[cn] = gam * invd / q; v[S3_JX] = ux; v[S3_JY] = uy;
+        const int j = p.n[0][0] % M;
+        for (int b = 0; b < 2; ++b) {
+            const Real iv = wi * q * idy * g.inv_V(j + b);
+            for (int a = 0; a < 4; ++a) {
+                const int n = p.n[a][b];
+                const Real d = iv * p.Wx[b] * p.Wy[a];
+                v[S3_DRT] = (ux * p.dWx[b] * p.Wy[a] + uy * p.Wx[b] * p.dWy[a]) * iv;
+                s(n, S3_RT) += d; s(n, S3_DRT) += v[S3_DRT];
+                for (int c = S3_JZ; c <= S3_JY; ++c) s(n, c) += d * v[c];
+            }
+        }
+    });
+    sv.contribute_into(src.s3);
+}
+
+void PlasmaSpecies::deposit_rho_xyz(const View2D& bg) const {
+    const GridD g = grid_.d;
+    auto x = x_; auto y = y_; auto w = w_;
+    const Real q = q_ * g.idy;
+    Scatter2 sv(bg);
+    Kokkos::parallel_for("plasma.deposit_rho_xyz", Range(0, Np_), KOKKOS_LAMBDA(int i) {
+        const Real wi = w(i);
+        if (wi == Real(0)) return;
+        auto s = sv.access();
+        const XYGeo p = xy_geometry(g, x(i), y(i));
+        for (int b = 0; b < 2; ++b) {
+            const Real iv = wi * q * g.inv_V(p.n[0][b] % (g.N + 1)) * p.Wx[b];
+            for (int a = 0; a < 4; ++a) { s(p.n[a][b], 0) += iv * p.Wy[a]; s(p.n[a][b], 1) += iv * p.Wy[a]; }
+        }
+    });
+    sv.contribute_into(bg);
+}
+
+// S = dJ_perp/dxi without the B_perp part: sum q w [a W + u (u_x d_x W + u_y d_y W)]
+void PlasmaSpecies::deposit_S_xyz(const SliceFields& f, const SliceSources& src) const {
+    auto g3 = f.g3;
+    const GridD g = grid_.d;
+    auto x = x_; auto y = y_; auto px = px_; auto py = py_; auto dl = dl_; auto w = w_;
+    const Real q = q_ * g.idy, qm = q_ / m_;
+    auto sv = src.sc3;
+    clear_copies(sv);
+    Kokkos::parallel_for("plasma.deposit_S_xyz", Range(0, Np_), KOKKOS_LAMBDA(int i) {
+        const Real wi = w(i);
+        if (wi == Real(0)) return;
+        auto s = sv.access();
+        const Real PX = px(i), PY = py(i), D = dl(i);
+        const XYGeo p = xy_geometry(g, x(i), y(i));
+        const PFields F = xy_gather(g3, p);
+        const Real gam = (Real(1) + PX * PX + PY * PY + qm * qm * F.A + D * D) / (Real(2) * D);
+        const Real invd = Real(1) / D, fl = -Real(0.5) * qm * qm * invd;
+        const Real ux = PX * invd, uy = PY * invd;
+        const Real dD = qm * ((PX * F.Wx + PY * F.Wy) * invd - F.Ez);
+        const Real ax = (qm * (gam * F.Wx + PY * F.Bz) * invd + fl * F.dA) * invd - PX * dD * invd * invd;
+        const Real ay = (qm * (gam * F.Wy - PX * F.Bz) * invd + fl * F.dAt) * invd - PY * dD * invd * invd;
+        for (int b = 0; b < 2; ++b) {
+            const Real iv = wi * q * g.inv_V(p.n[0][b] % (g.N + 1));
+            for (int a = 0; a < 4; ++a) {
+                const Real W = p.Wx[b] * p.Wy[a], dW = ux * p.dWx[b] * p.Wy[a] + uy * p.Wx[b] * p.dWy[a];
+                s(p.n[a][b], S3_SX) += iv * (ax * W + ux * dW);
+                s(p.n[a][b], S3_SY) += iv * (ay * W + uy * dW);
+            }
+        }
+    });
+    sv.contribute_into(src.s3);
 }
 
 } // namespace quarz

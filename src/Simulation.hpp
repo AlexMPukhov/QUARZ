@@ -29,6 +29,7 @@
 #include "PlasmaSpecies.hpp"
 #include "Profiles.hpp"
 #include "RadialGrid.hpp"
+#include "Slab.hpp"
 #include "SliceData.hpp"
 
 #include <cstdio>
@@ -99,6 +100,12 @@ public:
 
     // slice-level kernels (public: they contain device lambdas, CUDA restriction)
     void zero_sources();
+    // geometry xyz: the same steps with sources and fields on the y planes (node index i (N + 1) + j)
+    int nodes() const { return grid_->nodes(); }
+    void background_xyz();
+    void combine_sources_xyz(int kl, Real ds);
+    void solve_slice_fields_xyz();
+    void store_slice_xyz(int kl);
     void combine_sources(int kl, Real ds = 0);   // ds > 0: sub-slice at xi_k + ds (beam rho - J_z extrapolated)
     void solve_slice_fields();                  // psi, E_z, W+, B_z, S, B+ from the sources in src_
     void filter_plasma_sources();               // radial smoothing of the plasma deposit (plasma.smooth_length)
@@ -114,6 +121,7 @@ public:
 
 private:
     void write_beam_output(int n);
+    std::shared_ptr<const FieldTable> field_table_xyz(const OutputGroup* g) const;
     void merge_partial_outputs();
 
     const Config& cfg_;
@@ -134,6 +142,9 @@ private:
     double nsub_step_ = 0;   // extra sub-slices in this time step (diagnostic)
     std::unique_ptr<RadialGrid> grid_;
     std::unique_ptr<FieldSolver> solver_;
+    std::unique_ptr<SlabSolver> slab_;   // geometry xyz: Fourier modes in y (Slab.hpp)
+    View2D bgx_;                         // geometry xyz: immobile charge on the planes (rho - J_z, rho)
+    View1D psix_;                        // geometry xyz: psi of the slice (true values on the planes)
     DensityProfile profile_;
     std::vector<std::unique_ptr<PlasmaSpecies>> species_;
     std::vector<std::unique_ptr<Beam>> beams_;

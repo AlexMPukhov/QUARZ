@@ -83,8 +83,11 @@ bunch driver {
 | `grid.regions` | — | `r_end:h` pairs, e.g. `0.05:0.0005 2.5:0.01 8:0.05`. Spacing h is used for r < r_end. Transitions are geometric. A coarse→fine transition starts early enough to reach the fine spacing at the boundary. In boxes longer than about 300 c/ω_p keep the cells inside the plasma at 0.02–0.03 or below and coarsen only outside it: the field noise of clustering plasma macro-particles grows with the cell size. QUARZ prints a note at the first step when a box longer than 300 has plasma in cells above 0.03. |
 | `grid.max_ratio` | 1.05 | maximum ratio of neighbouring cells |
 | `grid.file` | — | text file with one node radius per line (first 0, last R) |
-| `grid.geometry` | `rz` | `rz` \| `planar`: slab geometry (x, ξ), uniform in y (section 1, "Planar geometry") |
-| `grid.x_boundary` | `symmetric` | planar only: `symmetric` (x ∈ [0, X], symmetry plane x = 0) \| `wall` (x ∈ [−X, X], conducting walls) \| `periodic` (period 2X). `grid.rmax` is X; `wall` / `periodic` mirror the grid generated for [0, X]; a `grid.file` may give the whole box (first node < 0) |
+| `grid.geometry` | `rz` | `rz` \| `planar`: slab geometry (x, ξ), uniform in y (section 1, "Planar geometry") \| `xyz`: 3D, planar grid in x and Fourier modes in y (section 1, "Three dimensions") |
+| `grid.x_boundary` | `symmetric` | planar and xyz (there not `periodic`): `symmetric` (x ∈ [0, X], symmetry plane x = 0) \| `wall` (x ∈ [−X, X], conducting walls) \| `periodic` (period 2X). `grid.rmax` is X; `wall` / `periodic` mirror the grid generated for [0, X]; a `grid.file` may give the whole box (first node < 0) |
+| `grid.Ly` | — | xyz: period in y (y ∈ [−L_y/2, L_y/2)) |
+| `grid.ny` | — | xyz: number of uniform planes in y (≥ 4) |
+| `grid.ky_modes` | (n_y − 1)/3 | xyz: highest harmonic K of 2π/L_y; 3K + 1 ≤ n_y |
 
 The generated grid is written to `out/grid.txt` (j, r_j, h_j, V_j).
 
@@ -93,6 +96,8 @@ The generated grid is written to `out/grid.txt` (j, r_j, h_j, V_j).
 | key | default | meaning |
 |---|---|---|
 | `grid.m_max` (alias `modes`) | 0 | highest azimuthal mode M: modes m = 0 … M (0 = axisymmetric; at most 16) |
+| `solver.tolerance` | 1e-6 | xyz: relative residual of the conjugate gradients for B_x, B_y (the laser uses 0.01 of it) |
+| `solver.max_iter` | 50 | xyz: largest number of these iterations per solve; solves that stop above the tolerance are counted in the log |
 | `solver.picard` | 3 (M ≥ 1) | Picard iterations for the χ_m mode coupling of B⊥ |
 | `xi.convention` | — (required) | must be `z-t`: states that the deck uses ξ = z − t (v2.0.0 and later). Decks without it are refused, so that a v1 deck (ξ = t − z) cannot run unnoticed; `tools/convert_deck.py` converts a v1 deck and adds the key |
 | `xi.min`, `xi.max`, `xi.step` | —, 0, — | box (ξ = z − t; the head of the box is at `xi.max`) and slice spacing Δξ. The slices are xi.max, xi.max − Δξ, … |
@@ -173,6 +178,7 @@ Errors name the position, e.g. `parser: unknown symbol 'q' … at position 2 in 
 | `<species>.mass` | 1 | mass in units of m_e |
 | `<species>.mobile` | 1 | 0 = static background |
 | `<species>.ppc` | 4 | rings per radial cell. Fine cells automatically get more rings per unit volume. 0 = initially empty (mobile species, e.g. to receive ionization electrons). |
+| `<species>.ppc_y` | 1 | xyz: particles per plane spacing Δy (`ppc` counts those per x cell) |
 | `<species>.ntheta` | 1 (M = 0), 4M + 4 (M ≥ 1) | particles per ring, at equidistant azimuths (≥ 2M + 2) |
 | `<species>.uth` or `<species>.uth(x,y,z)` | 0 | isotropic thermal momentum spread (m_s c): a number or a function of position (z = lab position). With M = 0, the rms over the ring is used. |
 | `<species>.u_drift` | 0 0 0 | momentum (m_s c) added at loading (tests, e.g. mono-energetic electrons); the stream density is `density`, the lab density density·γ/Δ |
@@ -186,6 +192,9 @@ Errors name the position, e.g. `parser: unknown symbol 'q' … at position 2 in 
 | `laser.a0` | — | peak normalised vector potential at focus |
 | `laser.k0` | — | ω₀/ω_p; or `laser.lambda0_um` (wavelength in µm) together with `units.n0_cm3` |
 | `laser.w0` | — | spot size at focus: â ∝ exp(−r²/w0²) |
+| `laser.wy` | — | xyz (required): spot size in y, â ∝ exp(−y²/w_y²) at the focus; 0: uniform in y. `laser.w0` is the spot size in x |
+| `laser.y0`, `laser.y_order` | 0, 2 | xyz: centre in y; order n of a super-Gaussian exp(−\|y/w_y\|ⁿ) (n ≠ 2 only with the focus at the start) |
+| `laser.y_profile(y)` | — | xyz: optional real factor of the profile in y, e.g. a small ripple |
 | `laser.L0` | — | length: â ∝ exp(−(ξ − ξ0)²/L0²) (intensity FWHM = 1.177 L0) |
 | `laser.xi0` | — | centre of the pulse in ξ (keep ≳ 3 L0 behind the head of the box, `xi.max`) |
 | `laser.focus` | 0 | distance from the initial position to the focal plane (> 0: the pulse is still converging) |
@@ -193,8 +202,8 @@ Errors name the position, e.g. `parser: unknown symbol 'q' … at position 2 in 
 | `laser.l` | 0 | azimuthal index ℓ of a Laguerre–Gaussian vortex LG₀ℓ: â = a0 N_ℓ (√2 r/w0)^ℓ (1 + is)^{−(ℓ+1)} exp(−r²/(w0²(1 + is))) e^{iℓθ} × the ξ profile, s = −focus/Z_R; N_ℓ = (e/ℓ)^{ℓ/2}, so `laser.a0` is the peak of \|â\| (on the ring r = w0 (ℓ/2)^{1/2}). 0 = Gaussian |
 | `laser.p` | 0 | radial index of the LG mode; only 0 is implemented |
 | `laser.m_max` | 0 | azimuthal modes of the envelope, m = −L … L (L ≤ `grid.m_max`); 0 = axisymmetric envelope (section 1, "Azimuthal modes of the laser") |
-| `laser.x0`, `laser.y0` | 0 | transverse centre of the Gaussian / LG pulse (needs `laser.m_max` ≥ 1) |
-| `laser.angle_x`, `laser.angle_y` | 0 | propagation angles (rad) to the z axis: â × exp(ik₀(θ_x X + θ_y Y)), the centroid moves by θ_x t, θ_y t (paraxial; needs `laser.m_max` ≥ 1) |
+| `laser.x0`, `laser.y0` | 0 | transverse centre of the Gaussian / LG pulse or of the comb (needs `laser.m_max` ≥ 1) |
+| `laser.angle_x`, `laser.angle_y` | 0 | propagation angles (rad) to the z axis: â × exp(ik₀(θ_x X + θ_y Y)) (comb: every line with its wavenumber k₀ + κ_q), the centroid moves by θ_x t, θ_y t (paraxial; needs `laser.m_max` ≥ 1) |
 | `laser.picard` | 2 | Jacobi sweeps per slice for the coupling of the laser modes by χ_k, k ≠ 0 |
 | `laser.xi_scheme` | `bdf2` | ξ discretization of the envelope march: `bdf2` (second order, weakly dissipative, as in QuickPIC; default since 2026-11-10), `trapezoid` (neutral, second order; the earlier default), `euler` (first order) |
 | `laser.file` | — | LASY file (instead of `laser.a0`, `w0`, `L0`, `focus`, `polarization`); needs HDF5 ≥ 1.12 and `units.n0_cm3` |
@@ -331,6 +340,9 @@ species block by block and keeps its slices. As with native dumps, the momenta o
 | `<beam>.density(x,y,xi)` | — | beam density / n₀; the third variable is the co-moving ξ = z − t |
 | `<beam>.xi_range` | — | ξ interval that is sampled (`lo hi`, lo < hi) |
 | `<beam>.r_max` | — | radius that is sampled |
+| `<beam>.sigma_x`, `<beam>.sigma_y` | — | xyz: widths in x (the same quantity as `sigma_r`) and in y (default σ_x) |
+| `<beam>.y_profile` | `gaussian` | xyz: `gaussian` \| `uniform` (no dependence on y) \| `flattop`: length `length_y` between the half-height points, error-function edges of width `edge_y` |
+| `<beam>.emittance_x`, `<beam>.emittance_y` | — | xyz: normalized emittances in x (= `emit_n`) and y (default that of x); they may differ. The momentum spread is emittance / rms width; with `y_profile = uniform` there is none in y |
 | `<beam>.ppc` | `1 1` | sub-rings per radial grid cell, sub-slices per ξ cell |
 | `<beam>.ntheta` | 1 (M = 0), 4M + 4 (M ≥ 1) | particles per ring (≥ 2M + 2) |
 | `<beam>.rods` | 0 | > 0 (even): *rods*: that many momentum samples per radial position (antithetic pairs ±g, scaled to exact second moments per shell), each kept at every ξ. The transverse mixing of the rods then stays smooth along ξ: no macro-particle noise along the beam, also after the bunch has evolved (the default loader, with independent momenta per particle, is quiet at t = 0 but 10⁴–10⁵ times above the real shot noise after 1 m of drift; section 25). |

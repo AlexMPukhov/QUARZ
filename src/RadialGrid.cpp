@@ -88,7 +88,15 @@ std::vector<Real> RadialGrid::read_file(const std::string& filename) {
 RadialGrid::RadialGrid(const Config& cfg) {
     const std::string geo = cfg.get_string("grid.geometry", "rz");
     if (geo == "planar") planar = true;
-    else if (geo != "rz") throw std::runtime_error("grid.geometry must be rz or planar");
+    else if (geo == "xyz") {   // planar grid in x, Fourier modes on ny planes in y
+        planar = true;
+        Ly = cfg.get_double("grid.Ly");
+        ny = cfg.get_int("grid.ny");
+        if (!(Ly > 0) || ny < 4) throw std::runtime_error("grid.geometry = xyz: grid.Ly > 0 and grid.ny >= 4 required");
+        ky_modes = cfg.get_int("grid.ky_modes", (ny - 1) / 3);
+        if (ky_modes < 0 || 3 * ky_modes + 1 > ny)
+            throw std::runtime_error("grid.ky_modes: 0 <= ky_modes <= (grid.ny - 1)/3 (products of two fields must not alias into the modes)");
+    } else if (geo != "rz") throw std::runtime_error("grid.geometry must be rz, planar or xyz");
     if (planar) {
         const std::string xb_s = cfg.get_string("grid.x_boundary", "symmetric");
         if (xb_s == "symmetric") xb = XBoundary::Symmetric;
@@ -96,8 +104,10 @@ RadialGrid::RadialGrid(const Config& cfg) {
         else if (xb_s == "periodic") xb = XBoundary::Periodic;
         else throw std::runtime_error("grid.x_boundary must be symmetric, wall or periodic");
     } else if (cfg.has("grid.x_boundary")) {
-        throw std::runtime_error("grid.x_boundary: only with grid.geometry = planar");
+        throw std::runtime_error("grid.x_boundary: only with grid.geometry = planar or xyz");
     }
+    if (ny > 0 && xb == XBoundary::Periodic)
+        throw std::runtime_error("grid.geometry = xyz: grid.x_boundary = symmetric or wall (periodic in x is not implemented)");
     const std::string type = cfg.get_string("grid.type", "uniform");
     std::vector<Real> nodes;
     if (type == "uniform") {
@@ -174,6 +184,8 @@ void RadialGrid::finalize(const std::vector<Real>& nodes) {
     d.R0 = r[0];
     d.planar = planar;
     d.periodic = periodic();
+    d.ny = ny;
+    if (ny > 0) { d.Ly = Ly; d.y0 = -0.5 * Ly; d.dy = Ly / ny; d.idy = ny / Ly; }
     d.r = View1D("grid.r", N + 1);
     d.h = View1D("grid.h", N);
     d.inv_h = View1D("grid.inv_h", N);
@@ -200,6 +212,8 @@ Real RadialGrid::max_ratio() const {
 
 void RadialGrid::print_summary(std::ostream& os) const {
     if (planar) os << "Planar geometry (x, xi): " << geometry_name() << ", x in [" << r[0] << ", " << R << "]\n";
+    if (ny > 0) os << "Geometry xyz: periodic in y, Ly = " << Ly << ", " << ny << " planes (dy = " << Ly / ny << "), Fourier modes k = 0 .. "
+                   << ky_modes << " of 2 pi / Ly (shortest wavelength " << (ky_modes > 0 ? Ly / ky_modes : 0.0) << ")\n";
     os << (planar ? "Transverse grid: N = " : "Radial grid: N = ") << N << " cells, R = " << R << ", h_min = " << hmin() << " (at axis h_0 = "
        << h[0] << "), h_max = " << hmax() << ", max neighbour ratio = " << max_ratio() << "\n";
     if (max_ratio() > 1.25)

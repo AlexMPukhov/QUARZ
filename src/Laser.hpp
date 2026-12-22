@@ -55,11 +55,13 @@
 
 namespace quarz {
 
+class SlabSolver;   // Slab.hpp
+
 class Laser {
 public:
     // nm: grid.m_max (the laser modes laser.m_max must not exceed it)
     Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solver, const BeamGrid& box, Real t0, Real dt,
-          int nm = 0);
+          int nm = 0, SlabSolver* slab = nullptr);   // slab: geometry xyz (LaserXYZ.cpp)
 
     Real k0() const { return k0_; }
     int modes() const { return nl_; }        // laser.m_max L (0: axisymmetric envelope)
@@ -73,7 +75,7 @@ public:
     // slice k0-1 (applied at k0): (8 (2L + 1) + 1) M doubles (9 M for L = 0)
     void set_guard(const double* p);
     void get_guard(std::vector<double>& buf) const;   // the same for the last local slices
-    size_t guard_size() const { return (8 * static_cast<size_t>(nmod_) + 1) * static_cast<size_t>(grid_.N + 1); }
+    size_t guard_size() const { return 8 * static_cast<size_t>(nmod_) * static_cast<size_t>(Mn_) + static_cast<size_t>(grid_.N + 1); }
 
     // laser.ionization_losses (default on): the ionization of slice k adds to loss() the energy per unit volume and
     // unit xi that the laser must give (PlasmaSpecies::ionize); the advance of slice k+1, where the new electrons
@@ -107,7 +109,39 @@ public:
     void prepare_slice_modes(int kl, SliceFields& f);
     void advance_modes(int kl, const MScalar& chi);
 
+    // geometry xyz (LaserXYZ.cpp): the envelope in Fourier modes in y; a_(local slice, q (N + 1) + j, {Re, Im})
+    bool xyz() const { return slab_ != nullptr; }
+    int log_size() const { return nl_ > 0 || slab_ ? 7 : 5; }   // number of sums()
+    Kokkos::View<Real***, Kokkos::LayoutRight, HostSpace> envelope_planes() const;   // (slice, node, 2)
+    struct XStats { long solves = 0, iterations = 0, unconverged = 0; int worst = 0; double residual = 0; };
+    XStats take_stats() {
+        XStats r{xsolves_, xit_, xbad_, xworst_, xres_};
+        xsolves_ = xit_ = xbad_ = 0; xworst_ = 0; xres_ = 0;
+        return r;
+    }
+    // implementation (public for the device lambdas)
+    void setup_xyz();
+    void init_xyz(const Config& cfg, const View3D& a0tmp);
+    void prepare_slice_xyz(int kl, SliceFields& f);
+    void advance_slice_xyz(int kl, const View2D& s3) { if (dt_ > 0) advance_xyz(kl, s3); }
+    void advance_xyz(int kl, const View2D& s3);
+    std::vector<double> sums_xyz() const;
+    void xyz_load(const View3D& src, int l, const View2D& re, const View2D& im) const;
+    void xyz_abs2(const View3D& src, int l, const View1D& out) const;
+    void xyz_put(int kl, int comp, const View2D& g3, int gcomp) const;
+    void xyz_dot(const View2D& ur, const View2D& ui, const View2D& vr, const View2D& vi, Real* out) const;
+    void xyz_apply(const View2D& re, const View2D& im, const View2D& ore, const View2D& oim) const;
+    void xyz_precond(const View2D& rr, const View2D& ri, const View2D& zr, const View2D& zi) const;
+
 private:
+    SlabSolver* slab_ = nullptr;
+    int Mn_ = 0;                            // nodes per slice of the envelope arrays: N + 1, xyz: (2 K + 1)(N + 1)
+    View2D xw_[12];                         // xyz scratch, modes (q, j)
+    View1D xp_[2], xa0_, xa1_, xa2_, xV_;   // xyz scratch on the planes; <a^2> of the last slices; V_j
+    View3D xfac_;                           // xyz preconditioner factors (k, j, {Re c', Im c', Re 1/m, Im 1/m})
+    long xit_ = 0, xsolves_ = 0, xbad_ = 0;
+    int xworst_ = 0;
+    double xres_ = 0;
     const RadialGrid& grid_;
     BeamGrid box_;
     Real k0_ = 1, dt_ = 0;

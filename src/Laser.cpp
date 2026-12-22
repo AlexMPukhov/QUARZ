@@ -1,4 +1,5 @@
 #include "Laser.hpp"
+#include "Slab.hpp"
 #include "LaserFile.hpp"
 
 #include <algorithm>
@@ -22,8 +23,8 @@ KOKKOS_INLINE_FUNCTION Cx cdiv(Cx a, Cx b) {
 } // namespace
 
 Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solver, const BeamGrid& box, Real t0, Real dt,
-             int nm)
-    : grid_(grid), box_(box), dt_(dt), solver_(solver), nm_(nm) {
+             int nm, SlabSolver* slab)
+    : slab_(slab), grid_(grid), box_(box), dt_(dt), solver_(solver), nm_(nm) {
     const int M = grid.N + 1, KL = box.nloc;
     // ---- azimuthal modes of the envelope (laser.m_max): a^ = sum_{m=-L..L} a_m e^{i m theta}
     nl_ = cfg.get_int("laser.m_max", 0);
@@ -33,7 +34,7 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
     picard_ = cfg.get_int("laser.picard", 2);
     if (picard_ < 1) throw std::runtime_error("laser.picard must be >= 1");
     for (const char* k : {"laser.x0", "laser.y0", "laser.angle_x", "laser.angle_y"})
-        if (cfg.has(k) && nl_ == 0)
+        if (cfg.has(k) && nl_ == 0 && !(slab_ && std::string(k) == "laser.y0"))
             throw std::runtime_error(std::string(k) + ": an offset or tilted laser needs the azimuthal modes laser.m_max >= 1");
     // ---- carrier: laser.k0 = omega0/omega_p, or laser.lambda0_um with units.n0_cm3
     if (cfg.has("laser.k0")) {
@@ -79,11 +80,13 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
     if (cfg.get_int("laser.p", 0) != 0) throw std::runtime_error("laser.p: only radial index p = 0 is implemented");
 
     if (nl_ > 0 && l_ > nl_) throw std::runtime_error("laser.l must not exceed laser.m_max (the vortex is the mode m = l)");
-    a_ = View3D("laser.a", KL, M, 2 * nmod_);
-    an_ = View3D("laser.an", KL, M, 2 * nmod_);
-    pond_ = View3D("laser.pond", KL, M, nl_ > 0 ? 4 * (2 * np_ + 1) : 3);
-    guard_ = View3D("laser.guard", 4, M, 2 * nmod_);
-    carry_ = View3D("laser.carry", 2, M, 2 * nmod_);
+    Mn_ = slab_ ? M * slab_->nq() : M;
+    a_ = View3D("laser.a", KL, Mn_, 2 * nmod_);
+    an_ = View3D("laser.an", KL, Mn_, 2 * nmod_);
+    pond_ = View3D("laser.pond", KL, slab_ ? M * grid.ny : M, nl_ > 0 || slab_ ? 4 * (2 * np_ + 1) : 3);
+    guard_ = View3D("laser.guard", 4, Mn_, 2 * nmod_);
+    carry_ = View3D("laser.carry", 2, Mn_, 2 * nmod_);
+    if (slab_) setup_xyz();
     if (nl_ > 0) {
         lma_ = View2D("laser.lma", nl_ + 1, M); lmb_ = View2D("laser.lmb", nl_ + 1, M); lmc_ = View2D("laser.lmc", nl_ + 1, M);
         for (int m = 0; m <= nl_; ++m) {
@@ -114,7 +117,7 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
     };
     // the pulse of the m = 0 code (laser.m_max = 0: directly the envelope; with modes the axisymmetric pulse of a
     // file or comb, placed into the mode m = 0 by init_modes; the Gaussian is resampled there with offset and angle)
-    const View3D ainit = nl_ > 0 ? View3D("laser.ainit", KL, M, 2) : a_;
+    const View3D ainit = nl_ > 0 || slab_ ? View3D("laser.ainit", KL, M, 2) : a_;
     auto h = Kokkos::create_mirror_view(ainit);
     double head = 0, peak = 0;          // |a^| at the head of the box and the peak (the head must be free of light)
     std::function<std::complex<double>(int, double, double)> comb_field;   // offset / tilted comb (laser.m_max >= 1)
@@ -304,6 +307,7 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
             throw std::runtime_error("laser.x0, y0, angle_x, angle_y: for the Gaussian / LG pulse (laser.a0) and the comb (laser.comb_a), not with laser.file");
         init_modes(cfg, ainit, !(file || comb), comb && moved ? comb_field : std::function<std::complex<double>(int, double, double)>());
     }
+    if (slab_) init_xyz(cfg, ainit);
     Kokkos::deep_copy(an_, a_);
     // the head of the box must be free of light
     if (box.k0 == 0 && head > 1e-2 * peak)
@@ -316,7 +320,8 @@ std::string Laser::description() const {
     static const char* xsn[] = {"Crank-Nicolson in t, trapezoid in xi", "Crank-Nicolson in t, BDF2 in xi",
                                 "Crank-Nicolson in t, backward Euler in xi"};
     char m[64];
-    if (grid_.planar) std::snprintf(m, sizeof(m), "planar envelope a^(x, xi)");
+    if (slab_) std::snprintf(m, sizeof(m), "envelope a^(x, y, xi), Fourier modes in y");
+    else if (grid_.planar) std::snprintf(m, sizeof(m), "planar envelope a^(x, xi)");
     else if (nl_ > 0) std::snprintf(m, sizeof(m), "envelope modes m = -%d .. %d", nl_, nl_);
     else if (l_ > 0) std::snprintf(m, sizeof(m), "LG_0%d vortex, a^ e^{i %d theta}", l_, l_);
     else std::snprintf(m, sizeof(m), "m = 0 envelope");
@@ -344,7 +349,7 @@ void Laser::set_guard(const double* p) {
     size_t o = 0;
     const int nc = 2 * nmod_;
     for (int l = 0; l < 4; ++l)
-        for (int j = 0; j < M; ++j)
+        for (int j = 0; j < Mn_; ++j)
             for (int c = 0; c < nc; ++c) h(l, j, c) = p[o++];
     Kokkos::deep_copy(guard_, h);
     auto hl = Kokkos::create_mirror_view(ploss_);
@@ -358,16 +363,17 @@ void Laser::get_guard(std::vector<double>& buf) const {
     auto hc = Kokkos::create_mirror_view_and_copy(HostSpace(), carry_);
     const int M = grid_.N + 1, KL = box_.nloc, nc = 2 * nmod_;
     for (int d = 2; d >= 1; --d)
-        for (int j = 0; j < M; ++j)
+        for (int j = 0; j < Mn_; ++j)
             for (int c = 0; c < nc; ++c) buf.push_back(ha(KL - d, j, c));
     for (int l = 0; l < 2; ++l)
-        for (int j = 0; j < M; ++j)
+        for (int j = 0; j < Mn_; ++j)
             for (int c = 0; c < nc; ++c) buf.push_back(hc(l, j, c));
     auto hl = Kokkos::create_mirror_view_and_copy(HostSpace(), ploss_);   // losses of the last local slice
     for (int j = 0; j < M; ++j) buf.push_back(hl(j));
 }
 
 void Laser::prepare_slice(int kl, SliceFields& f) {
+    if (slab_) { prepare_slice_xyz(kl, f); return; }
     if (nl_ > 0) { prepare_slice_modes(kl, f); return; }
     const int M = grid_.N + 1;
     auto a = a_; auto g = guard_; auto pond = pond_;
@@ -583,6 +589,7 @@ void Laser::advance_slice(int kl, const MScalar& chis) {
 }
 
 std::vector<double> Laser::sums() const {
+    if (slab_) return sums_xyz();
     auto h = Kokkos::create_mirror_view_and_copy(HostSpace(), a_);
     std::vector<double> S(nl_ > 0 ? 7 : 5, 0.0);
     const int M = grid_.N + 1, KL = box_.nloc, nl = nl_;

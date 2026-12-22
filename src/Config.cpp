@@ -329,8 +329,15 @@ void Config::apply_standard_names() {
     }
     for (const std::string& b : beams) {
         rename(b + ".sigma_z", b + ".sigma_xi");
-        merge(b + ".sigma_x", b + ".sigma_y", b + ".sigma_r");
-        merge(b + ".emittance_x", b + ".emittance_y", b + ".emit_n");
+        // geometry xyz: sigma_y and emittance_y are keys of their own (default: the values of x)
+        const bool xyz = kv_.count("grid.geometry") && trim(kv_["grid.geometry"]) == "xyz";
+        if (xyz) {
+            rename(b + ".sigma_x", b + ".sigma_r");
+            rename(b + ".emittance_x", b + ".emit_n");
+        } else {
+            merge(b + ".sigma_x", b + ".sigma_y", b + ".sigma_r");
+            merge(b + ".emittance_x", b + ".emittance_y", b + ".emit_n");
+        }
         rename(b + ".energy_spread", b + ".espread");
         rename(b + ".macroparticles", b + ".nparticles");
         rename(b + ".file_species", b + ".openpmd_species");
@@ -430,7 +437,15 @@ void Config::apply_standard_names() {
             const double sr = number(kv_[b + ".sigma_r"], "key '" + b + ".sigma_r'");
             const double cut = kv_.count(b + ".cut") ? number(kv_[b + ".cut"], "key '" + b + ".cut'") : 3.0;
             const double pi = 3.14159265358979323846;
-            const double Pr = 1.0 - std::exp(-0.5 * cut * cut);
+            double Pr = 1.0 - std::exp(-0.5 * cut * cut);
+            if (xyz) {   // 2 pi sr^2 Pr = int dx dy of the profile: Gaussian in x, <beam>.y_profile in y
+                const double er = std::erf(cut / std::sqrt(2.0)), s2p = std::sqrt(2 * pi);
+                const auto val = [&](const std::string& k, double dflt) { return kv_.count(k) ? number(kv_[k], "key '" + k + "'") : dflt; };
+                const std::string yp = kv_.count(b + ".y_profile") ? trim(kv_[b + ".y_profile"]) : std::string("gaussian");
+                const double iy = yp == "gaussian" ? s2p * val(b + ".sigma_y", sr) * er
+                                : yp == "uniform" ? val("grid.Ly", 0.0) : val(b + ".length_y", 0.0);
+                Pr = s2p * sr * er * iy / (2 * pi * sr * sr);
+            }
             double vol;                                     // weight sum per unit peak density, in k_p^-3
             if (prof == "gaussian") {
                 if (!kv_.count(b + ".sigma_xi")) throw std::runtime_error("Config: " + b + ".charge needs " + b + ".sigma_z");

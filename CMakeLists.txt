@@ -48,6 +48,8 @@ add_library(quarz_core
   src/RadialGrid.cpp
   src/Tridiag.cpp
   src/FieldSolver.cpp
+  src/Slab.cpp
+  src/LaserXYZ.cpp
   src/Profiles.cpp
   src/Parser.cpp
   src/PlasmaSpecies.cpp

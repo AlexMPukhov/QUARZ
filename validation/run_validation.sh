@@ -2,7 +2,7 @@
 # Validation suite of QUARZ (results quoted in README §7).
 #
 # usage: cd validation && ./run_validation.sh [options] [sections]
-#   sections   numbers 1..37 (default: all)
+#   sections   numbers 1..38 (default: all)
 #   -q         quick mode: reduced sizes, ~2-3 min on 2 cores (regression test after code changes)
 #   -j N       run N sections in parallel (OpenMP threads are split between them)
 #   -c         compare with the stored reference (reference_full.txt / reference_quick.txt):
@@ -15,7 +15,7 @@ cd "$(dirname "$0")"
 QS=../build/quarz; QUICK=0; JOBS=1; CMP=0; UPD=0
 while getopts "qj:cx:u" o; do case $o in q) QUICK=1;; j) JOBS=$OPTARG;; c) CMP=1;; x) QS=$OPTARG;; u) UPD=1;; *) exit 2;; esac; done
 shift $((OPTIND-1))
-SECTIONS=${*:-$(seq 1 37)}
+SECTIONS=${*:-$(seq 1 38)}
 export OMP_PROC_BIND=${OMP_PROC_BIND:-false}
 NCORES=$(nproc); export OMP_NUM_THREADS=${OMP_NUM_THREADS:-$(( NCORES / JOBS > 0 ? NCORES / JOBS : 1 ))}
 MPIRUN=""; if command -v mpirun > /dev/null 2>&1; then MPIRUN="mpirun --oversubscribe -np"; [ "$(id -u)" = "0" ] && MPIRUN="mpirun --allow-run-as-root --oversubscribe -np"; fi
@@ -1151,6 +1151,72 @@ sec37() {
     OMP_NUM_THREADS=1 $QS $C output.dir=out_pl_rsB restart.from=out_pl_rsA/checkpoints/chk_000002 > /dev/null
     echo " restart (periodic box, laser, particle witness), serial:"; python3 restart_check.py out_pl_rsA out_pl_rsB 0 || true
     rm -rf out_pl_* out_pl_*.log
+}
+
+sec38() {
+    echo "== 38. geometry xyz (x, y, xi): planar grid in x, Fourier modes in y =="
+    local U="grid.dr=0.1 xi.step=0.05 grid.Ly=8 grid.ny=16 driver.y_profile=uniform driver.n0=2 xi.min=-9"
+    echo " driver uniform in y (n_b = 2, blowout) vs grid.geometry = planar, every field at every y:"
+    grep -v "grid.Ly\|grid.ny\|ppc_y\|sigma_y\|laser.wy" xyz_beam.in > out_3d_beam.in; grep -v "grid.Ly\|grid.ny\|ppc_y\|laser.wy" xyz_laser.in > out_3d_laser.in
+    $QS out_3d_beam.in grid.geometry=planar grid.dr=0.1 xi.step=0.05 driver.n0=2 xi.min=-9 output.dir=out_3d_up > /dev/null
+    $QS xyz_beam.in $U output.dir=out_3d_ux > /dev/null; python3 xyz_check.py uniform out_3d_up out_3d_ux 0
+    local UL="grid.dr=0.1 laser.a0=1 time.steps=2 output.every=2"
+    echo " laser uniform in y (a0 = 1), after 2 steps, vs planar:"
+    $QS out_3d_laser.in grid.geometry=planar $UL output.dir=out_3d_lp > /dev/null
+    $QS xyz_laser.in $UL grid.Ly=8 grid.ny=16 laser.wy=0 output.dir=out_3d_lx > /dev/null; python3 xyz_check.py uniform out_3d_lp out_3d_lx 2
+    local S="nb=1e-4 sx=0.5 sxi=1 s0=4"
+    echo " linear wake of an elliptic Gaussian bunch (sigma_x = 0.5, sigma_y = 1.5, n_b = 1e-4) vs linear theory:"
+    for d in $(q "0.1:0.04 0.05:0.02" ""); do
+        $QS xyz_beam.in grid.dr=${d%:*} xi.step=${d#*:} output.dir=out_3d_l > /dev/null; echo "  dx = ${d%:*}, dxi = ${d#*:}:"; python3 xyz_check.py linear out_3d_l 8 $S sy=1.5
+    done
+    $QS xyz_beam.in grid.dr=0.1 xi.step=0.04 driver.x0=1 driver.y0=-3 output.dir=out_3d_lo > /dev/null
+    echo "  bunch centred at x = 1, y = -3:"; python3 xyz_check.py linear out_3d_lo 8 $S sy=1.5 x0=1 y0=-3
+    local F="grid.Ly=160 grid.ny=32 driver.sigma_y=20 xi.step=$(q 0.02 0.04) grid.type=regions grid.max_ratio=1.05"; local G="grid.regions=1.5:$(q 0.015 0.03) 8:0.15"
+    echo " flat bunch (sigma_y = 20), stretched x grid 0.015 -> 0.15 (quick 0.03 -> 0.15), vs linear theory; plane y = 0 vs planar for sigma_y = 20 and 40 (difference ~ 1/sigma_y^2):"
+    $QS xyz_beam.in $F "$G" output.dir=out_3d_f > /dev/null; python3 xyz_check.py linear out_3d_f 8 $S sy=20
+    $QS out_3d_beam.in grid.geometry=planar grid.type=regions grid.max_ratio=1.05 "$G" xi.step=$(q 0.02 0.04) output.dir=out_3d_fp > /dev/null; python3 xyz_check.py limit out_3d_f out_3d_fp
+    $QS xyz_beam.in $F "$G" grid.Ly=320 driver.sigma_y=40 output.dir=out_3d_f4 > /dev/null; python3 xyz_check.py limit out_3d_f4 out_3d_fp
+    echo " symmetric half box vs the box with two walls (n_b = 1):"
+    for b in wall symmetric; do $QS xyz_beam.in driver.n0=1 grid.dr=0.1 xi.step=$(q 0.04 0.08) grid.x_boundary=$b output.dir=out_3d_$b > /dev/null; done
+    python3 xyz_check.py half out_3d_wall out_3d_symmetric
+    echo " round drivers vs RZ (m = 0, twice finer): laser a0 = 1.5 (w0 = 2) with passive test particles, $(q 20 5) steps of 2:"
+    local B="beams=w w.profile=file w.file=xyz_testp.txt w.passive=1 output.beam_every=$(q 20 5) output.every=$(q 20 5) time.steps=$(q 20 5)"
+    grep -v "grid.geometry\|x_boundary" out_3d_laser.in > out_3d_rz.in
+    $QS out_3d_rz.in $B electrons.ppc=4 grid.dr=0.05 xi.step=$(q 0.05 0.1) output.dir=out_3d_rr > /dev/null
+    $QS xyz_laser.in $B grid.dr=$(q 0.1 0.15) xi.step=$(q 0.05 0.1) grid.ny=$(q 96 64) output.dir=out_3d_rx > /dev/null
+    for n in 0 $(q 20 5); do python3 xyz_check.py round out_3d_rx out_3d_rr 4 7.5 $n; done; python3 xyz_check.py particles out_3d_rr out_3d_rx $(q 20 5)
+    local N="driver.n0=10 driver.xi0=-3 xi.min=-11"
+    echo " strong blowout, narrow round bunch (n_b = 10, sigma_r = 0.3), before the closure of the bubble:"
+    $QS linear.in xi.convention=z-t grid.type=uniform grid.rmax=8 xi.max=0 driver.analytic=1 $N driver.sigma_r=0.3 driver.sigma_xi=1 driver.gamma=20000 \
+        grid.dr=0.02 electrons.ppc=4 xi.step=$(q 0.01 0.02) output.fields=all output.dir=out_3d_sr > /dev/null
+    $QS xyz_beam.in $N driver.sigma_x=0.3 driver.sigma_y=0.3 grid.Ly=$(q 16 10) grid.dr=0.1 grid.ny=$(q 160 80) xi.step=$(q 0.02 0.04) output.dir=out_3d_s > /dev/null
+    python3 xyz_check.py round out_3d_s out_3d_sr 3 5
+    echo " vacuum diffraction of an elliptic pulse (w_x = 2, w_y = 3, k0 = 20) vs the exact solution:"
+    $QS xyz_laser.in laser.w0=2 laser.wy=3 grid.rmax=14 grid.Ly=30 grid.ny=64 laser.a0=0.1 electrons.density=1e-9 electrons.ppc=1 time.dt=$(q 2 4) time.steps=$(q 20 10) \
+        output.every=$(q 20 10) output.fields=a grid.dr=$(q 0.1 0.2) xi.step=$(q 0.05 0.1) output.dir=out_3d_v > /dev/null
+    python3 xyz_check.py vacuum out_3d_v $(q 20 10) 20 2 3 1.5 -4 0.1 $(q 2 4)
+    echo " self-focusing of a 1 % ripple in y of a guided laser sheet (a0 = 1), number of modes K = 5, 10$(q ", 21" ""):"
+    for n in $(q "16 32 64" "16 32"); do
+        $QS xyz_laser.in grid.rmax=16 grid.dr=0.4 grid.Ly=12 my_constants.X=8 electrons.ppc=2 laser.a0=1 laser.w0=4 laser.wy=0 laser.L0=3 laser.xi0=-7 xi.min=-14 xi.step=0.1 \
+            time.dt=5 time.steps=$(q 40 10) output.every=10 output.fields=a "plasma.density(x,y,z)=1 + x^2/X^2" "laser.y_profile(y)=1 + 0.01*cos(2*pi*y/12)" grid.ny=$n output.dir=out_3d_g$n > /dev/null
+    done
+    python3 xyz_check.py growth out_3d_g16 out_3d_g32 $(q out_3d_g64 "")
+    echo " free drift of a macro-particle bunch (emittance_x = 1, emittance_y = 5) vs sigma^2 = sigma_0^2 + (eps t / (gamma sigma_0))^2; Gaussian and flat top in y:"
+    for y in "w.sigma_y=2" "w.y_profile=flattop w.length_y=6 w.edge_y=0.5"; do
+        $QS xyz_beam.in grid.dr=0.2 grid.ny=16 xi.min=-8 xi.step=0.1 beams=w w.n0=1e-7 w.sigma_x=0.5 $y w.sigma_xi=1 w.xi0=-4 w.gamma=100 w.emittance_x=1 w.emittance_y=5 \
+            w.nparticles=$(q 1000000 100000) time.dt=5 time.steps=12 output.every=0 output.dir=out_3d_d > /dev/null; python3 xyz_check.py drift out_3d_d 100
+    done
+    local M="xyz_laser.in laser.a0=1 grid.dr=0.3 grid.ny=32 xi.step=0.1 output.every=1"
+    if [ -n "$MPIRUN" ]; then
+        OMP_NUM_THREADS=1 $QS $M time.steps=2 output.dir=out_3d_m1 > /dev/null
+        OMP_NUM_THREADS=1 $MPIRUN 3 -x OMP_NUM_THREADS=1 $QS $M time.steps=2 output.dir=out_3d_m3 > /dev/null 2>&1
+        echo " laser (a0 = 1), 3 MPI ranks vs serial:"; python3 cmp_runs.py out_3d_m1 out_3d_m3 1e-8 --exact axis,fields 2>/dev/null
+    fi
+    local C="$M beams=w w.n0=0.05 w.sigma_x=0.3 w.sigma_y=0.6 w.sigma_xi=0.3 w.xi0=-7 w.gamma=20 w.emittance_x=0.1 w.nparticles=20000 time.steps=4 checkpoint.every=2 checkpoint.keep=0"
+    OMP_NUM_THREADS=1 $QS $C output.dir=out_3d_rsA > /dev/null
+    OMP_NUM_THREADS=1 $QS $C output.dir=out_3d_rsB restart.from=out_3d_rsA/checkpoints/chk_000002 > /dev/null
+    echo " restart (laser, particle witness), serial:"; python3 restart_check.py out_3d_rsA out_3d_rsB 0 || true
+    rm -rf out_3d_*
 }
 
 MODE=$(q full quick); TMP=$(mktemp -d); T0=$(date +%s)

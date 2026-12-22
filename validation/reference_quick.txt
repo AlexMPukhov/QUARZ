@@ -1,3 +1,4 @@
+gcc (GCC) 15.3.0
 == 1. linear wake vs Green's function (n_b = 0.001) ==
 uniform dr=0.01         : max|Ez|=3.5004e-04  rel.err Ez(r=0)=1.261e-03  psi(0)=6.393e-04  (Er-Bth)(r=0.5)=2.108e-03
 stretched 0.002 -> 0.05 : max|Ez|=3.5004e-04  rel.err Ez(r=0)=1.179e-03  psi(0)=3.740e-04  (Er-Bth)(r=0.5)=1.595e-03
@@ -591,4 +592,39 @@ QUARZ M = 1 (dt = 10):  t   max|x_c| QUARZ / linear 3D   L2 rel. diff x_c(xi)   
  periodic box with a laser (a0 = 1), 3 MPI ranks vs serial:
   bit-identical (axis beamlog fields): OK;  within 0 (-): OK
  restart (periodic box, laser, particle witness), serial:
+  8 output files of the restarted run vs the uninterrupted run: max rel. difference 0.00e+00  OK
+== 38. geometry xyz (x, y, xi): planar grid in x, Fourier modes in y ==
+ driver uniform in y (n_b = 2, blowout) vs grid.geometry = planar, every field at every y:
+  uniform in y vs planar (largest difference, relative to the field scale): psi 3.5e-15, ez 7.3e-15, ex 8.9e-15, ey 5.9e-16, bx 2.3e-16, by 8.2e-15, bz 3.5e-16, ne 1.5e-14, ni 1.2e-15, rhob 1.1e-15
+ laser uniform in y (a0 = 1), after 2 steps, vs planar:
+  uniform in y vs planar (largest difference, relative to the field scale): psi 1.0e-14, ez 5.3e-15, ex 8.9e-15, ey 2.8e-15, bx 1.7e-15, by 2.9e-15, bz 2.1e-16, ne 3.1e-14, ni 1.2e-15, a_re 1.3e-15, a_im 1.2e-15
+ linear wake of an elliptic Gaussian bunch (sigma_x = 0.5, sigma_y = 1.5, n_b = 1e-4) vs linear theory:
+  bunch centred at x = 1, y = -3:
+  max|Ez| 5.5375e-05; largest error over the box / largest field: psi 1.6e-02, ez 1.4e-02, wx 4.9e-02, wy 1.7e-02, bx 9.0e-04, by 4.2e-03
+ flat bunch (sigma_y = 20), stretched x grid 0.015 -> 0.15 (quick 0.03 -> 0.15), vs linear theory; plane y = 0 vs planar for sigma_y = 20 and 40 (difference ~ 1/sigma_y^2):
+  max|Ez| 6.6587e-05; largest error over the box / largest field: psi 2.3e-03, ez 2.0e-03, wx 4.5e-03, wy 2.2e-03, bx 1.2e-04, by 3.4e-04
+  plane y = 0 vs planar: psi 1.64e-03, ez 1.67e-03, ex 1.03e-03, by 1.02e-03
+  plane y = 0 vs planar: psi 4.14e-04, ez 4.55e-04, ex 2.74e-04, by 2.57e-04
+ symmetric half box vs the box with two walls (n_b = 1):
+  largest difference of psi, E, B_perp, n_e over x >= 0: below 1e-11 of the maximum  OK
+ round drivers vs RZ (m = 0, twice finer): laser a0 = 1.5 (w0 = 2) with passive test particles, 5 steps of 2:
+  t = 0, round driver, xyz vs RZ (rms difference / rms field, s <= 7.5, r < 4): Ez along x 1.3e-02, along y 5.1e-03; psi along x 2.4e-03, along y 1.8e-03; W along x 1.1e-02, along y 6.9e-03; a^ along x 1.7e-11, along y 1.4e-04 (max); max|Ez| on the axis 0.3630 (RZ 0.3651)
+  t = 10, round driver, xyz vs RZ (rms difference / rms field, s <= 7.5, r < 4): Ez along x 1.3e-02, along y 5.0e-03; psi along x 2.4e-03, along y 1.9e-03; W along x 1.2e-02, along y 7.4e-03; a^ along x 8.0e-04, along y 8.0e-04 (max); max|Ez| on the axis 0.3545 (RZ 0.3563)
+  60 test particles, rms difference / rms change since the start: x 1.1e-02, y 3.8e-03, px 1.1e-02, py 5.3e-03, pz 6.4e-03
+ strong blowout, narrow round bunch (n_b = 10, sigma_r = 0.3), before the closure of the bubble:
+  t = 0, round driver, xyz vs RZ (rms difference / rms field, s <= 5, r < 3): Ez along x 1.5e-02, along y 1.5e-02; psi along x 1.9e-03, along y 1.5e-03; W along x 3.3e-02, along y 3.0e-02; max|Ez| on the axis 0.5109 (RZ 0.5087)
+ vacuum diffraction of an elliptic pulse (w_x = 2, w_y = 3, k0 = 20) vs the exact solution:
+  t = 40 (Z_y = 90, Z_x = 40): |a^ - exact| 2.6e-03 of the peak; w_y 3.2831 (exact 3.2839), peak 0.08047 (0.08031)
+ self-focusing of a 1 % ripple in y of a guided laser sheet (a0 = 1), number of modes K = 5, 10:
+  ny =  16: ripple of the energy per plane 2.000 % at t = 0 -> 2.0153 % (t = 50)
+  ny =  32: ripple of the energy per plane 2.000 % at t = 0 -> 2.0153 % (t = 50)
+  growth ln(q/q0) at the end: 0.00767, 0.00767
+ free drift of a macro-particle bunch (emittance_x = 1, emittance_y = 5) vs sigma^2 = sigma_0^2 + (eps t / (gamma sigma_0))^2; Gaussian and flat top in y:
+  sigma_x: 0.4947 -> 1.2988 (theory 1.2993), largest relative error 5.7e-04; emittance 0.991, constant to 7.1e-10
+  sigma_y: 1.9786 -> 2.4789 (theory 2.4838), largest relative error 2.0e-03; emittance 4.951, constant to 2.0e-10
+  sigma_x: 0.4920 -> 1.2994 (theory 1.2983), largest relative error 1.2e-03; emittance 0.985, constant to 1.3e-09
+  sigma_y: 1.8021 -> 2.4575 (theory 2.4530), largest relative error 1.8e-03; emittance 4.999, constant to 2.4e-09
+ laser (a0 = 1), 3 MPI ranks vs serial:
+  bit-identical (axis fields): OK;  within 1e-08 (beamlog): OK
+ restart (laser, particle witness), serial:
   8 output files of the restarted run vs the uninterrupted run: max rel. difference 0.00e+00  OK

@@ -183,6 +183,7 @@ void Simulation::parse_group(OutputGroup& g, const std::string& pre, bool main) 
 
     // fields: base names; "all" (default) or "none"
     std::vector<std::string> allowed = {"psi", "ez", "er", "eth", "br", "bth", "bz", "ne", "ni", "rhob"};
+    if (slab_) allowed = {"psi", "ez", "ex", "ey", "bx", "by", "bz", "ne", "ni", "rhob"};
     for (int i : ion_sp_) allowed.push_back("nz_" + species_[i]->name());
     if (laser_) allowed.push_back("a");
     const auto fl = cfg.get_list(pre + "fields");
@@ -490,18 +491,19 @@ void Simulation::read_checkpoint(const std::string& dir) {
         }
     }
     if (laser_) {
-        const int M = grid_->N + 1, KL = box_.nloc, k0 = box_.k0;
+        const int KL = box_.nloc, k0 = box_.k0;
+        const int Me = static_cast<int>(laser_->envelope().extent(1));   // N + 1 (geometry xyz: times the modes in y)
         const int nc = static_cast<int>(laser_->envelope().extent(2));   // 2 (2 laser.m_max + 1)
-        View3D a("restart.a", KL, M, nc);
+        View3D a("restart.a", KL, Me, nc);
         auto h = Kokkos::create_mirror_view(a);
         for (const auto& f : files) {
-            if (f.env.size() != static_cast<size_t>(f.nloc) * M * nc)
-                throw std::runtime_error("restart: the laser envelope of the checkpoint has another number of modes (laser.m_max)");
+            if (f.env.size() != static_cast<size_t>(f.nloc) * Me * nc)
+                throw std::runtime_error("restart: the laser envelope of the checkpoint has another number of modes (laser.m_max, grid.ky_modes)");
             for (int kf = 0; kf < f.nloc; ++kf) {
                 const int kl = f.k0 + kf - k0;
                 if (kl < 0 || kl >= KL) continue;
-                for (int j = 0; j < M; ++j)
-                    for (int c = 0; c < nc; ++c) h(kl, j, c) = f.env[(static_cast<size_t>(kf) * M + j) * nc + c];
+                for (int j = 0; j < Me; ++j)
+                    for (int c = 0; c < nc; ++c) h(kl, j, c) = f.env[(static_cast<size_t>(kf) * Me + j) * nc + c];
             }
         }
         Kokkos::deep_copy(a, h);

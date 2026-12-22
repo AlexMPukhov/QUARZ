@@ -9,6 +9,9 @@ fields_NNNNNN.bin (version 3):
     mode 0 names: psi ez er eth br bth bz ne ni rhob
     mode m >= 1: <name>_c, <name>_s (m = 1), <name>_c<m>, <name>_s<m> (m >= 2) with
         f(r, theta) = f0 + sum_m [ f_cm cos(m theta) + f_sm sin(m theta) ]
+    Version 4 (grid.geometry = xyz): int32 version(=4), M (x nodes), K, Ny; float64 t, x[M], xi[K], y[Ny], int32 ncomp, then
+    { char name[16], float64 data[K][Ny][M] } with the names psi ez ex ey bx by bz ne ni rhob (a_re a_im); read_fields
+    returns x, y, xi and arrays [xi, y, x]. The plasma density is that of the modes 0 .. grid.ky_modes in y.
     (vectors: er, eth, br, bth are polar components; m_max = 0 or 1 is the flag mode1 of QUARZ <= 2.0)
 beam_<name>_NNNNNN.bin:
     header: char magic[8] = "QUARZDMP", int32 version (=1), int32 columns (7, or 10 with spin), int64 n;
@@ -24,13 +27,22 @@ import numpy as np
 def read_fields(fn):
     with open(fn, "rb") as f:
         ver, M, K, m1 = np.fromfile(f, dtype=np.int32, count=4)
-        if ver not in (2, 3):
+        if ver not in (2, 3, 4):
             raise ValueError("unknown QUARZ field file version %d" % ver)
         if ver == 2:
             warnings.warn(f"{fn}: QUARZ v1 field file (xi = t - z), converted to xi = z - t", stacklevel=2)
         t = np.fromfile(f, dtype=np.float64, count=1)[0]
         r = np.fromfile(f, dtype=np.float64, count=M)
         xi = np.fromfile(f, dtype=np.float64, count=K)
+        if ver == 4:   # geometry xyz: the fourth header number is Ny
+            Ny = int(m1)
+            y = np.fromfile(f, dtype=np.float64, count=Ny)
+            nc = np.fromfile(f, dtype=np.int32, count=1)[0]
+            out = {"t": t, "x": r, "y": y, "xi": xi, "mode1": False, "m_max": 0}
+            for _ in range(nc):
+                name = f.read(16).split(b"\0")[0].decode()
+                out[name] = np.fromfile(f, dtype=np.float64, count=M * K * Ny).reshape(K, Ny, M)
+            return out
         nc = np.fromfile(f, dtype=np.int32, count=1)[0]
         out = {"t": t, "r": r, "xi": xi, "mode1": bool(m1), "m_max": int(m1)}
         for _ in range(nc):
@@ -158,7 +170,7 @@ def head_first(d):
     s = -xi (distance behind the head; increasing). Convenient for wake analysis, where the plasma
     response is integrated from the head. The arrays [K][M] are reversed along K, "xi" too."""
     K = len(d["xi"])
-    out = {k: (v[::-1] if isinstance(v, np.ndarray) and v.ndim == 2 and v.shape[0] == K else v) for k, v in d.items()}
+    out = {k: (v[::-1] if isinstance(v, np.ndarray) and v.ndim >= 2 and v.shape[0] == K else v) for k, v in d.items()}
     out["xi"] = d["xi"][::-1]
     out["s"] = -out["xi"]
     return out

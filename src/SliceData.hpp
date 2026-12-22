@@ -15,10 +15,21 @@
 // layout.  The views a0/ar/ai (scalars) and r0/i0/r1/i1/r2/i2 (vectors) are aliases of the first rows.
 #pragma once
 
+#include <Kokkos_ScatterView.hpp>
+#include <type_traits>
+
 #include "Types.hpp"
 #include <string>
 
 namespace quarz {
+
+// Clears the private copies of a reused ScatterView. Without copies (GPU: atomics; Serial backend) it writes straight
+// into the target array, and reset() would erase what the other species and the beams have deposited there.
+template <class DT, class L, class D, class O, class Dup, class C>
+void clear_copies(const Kokkos::Experimental::ScatterView<DT, L, D, O, Dup, C>& sv) {
+    if constexpr (std::is_same_v<Dup, Kokkos::Experimental::ScatterDuplicated>) { auto s = sv; s.reset(); }
+}
+
 
 // largest m_max supported by the fixed-size mode tables in the kernels
 constexpr int MAX_MODES = 16;
@@ -74,6 +85,8 @@ struct SliceSources {
     MScalar ni;     // density of positive plasma species (incl. immobile background)
     MVector jp;     // J+ = J_x + i J_y
     MVector S;      // dJ+/dxi + i chi B+   (explicit remainder)
+    View2D s3;      // geometry xyz: the sources on the y planes, s3(node, comp) (Slab.hpp); empty otherwise
+    Kokkos::Experimental::ScatterView<Real**, Kokkos::LayoutRight, ExecSpace> sc3;   // its deposit buffers
 
     SliceSources() = default;
     explicit SliceSources(int M, int ms = 1)
@@ -94,6 +107,7 @@ struct SliceFields {
     View2D lp, dlp, lpr;
     int nlp = 0;
     bool laser = false;
+    View2D g3;      // geometry xyz: the fields at the particles, g3(node, comp) (Slab.hpp); empty otherwise
     int nm = 0;     // m_max: the modes evaluated at the particles
     // scratch
     View1D t1, t2, t3, t4, rhs;

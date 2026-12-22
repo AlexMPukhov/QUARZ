@@ -12,6 +12,10 @@ Section numbers (§) refer to the README.md of https://github.com/AlexMPukhov/QU
   - modes m = 1 … M (when present): the same names with `_c` / `_s` (m = 1) and `_c<m>` / `_s<m>` (m ≥ 2,
     e.g. `ez_c2`, `psi_s3`), the cos / sin amplitudes in f = f₀ + Σ_m (f_cm cos mθ + f_sm sin mθ).
     The m = 0 and m = 1 blocks are in the order of QUARZ ≤ 2.0; the blocks of m ≥ 2 follow per mode.
+  - geometry `xyz` (format version 4): int32 version = 4, M, K, N_y; float64 t, x[M], ξ[K], y[N_y]; int32 ncomp; then blocks
+    {char name[16], float64 [K][N_y][M]} with the names `psi ez ex ey bx by bz ne ni rhob` (laser: `a_re a_im`).
+    `quarz_read.read_fields` returns arrays [ξ][y][x]. `axis_*.txt` is the line x = 0 of the plane y = 0; `laser.txt` has two more
+    columns, the centroid in y and the rms spot size w_y.
 - **`axis_NNNNNN.txt`**: ξ (increasing, head last), E_z(0), ψ(0), n_e(0), ρ_b(0), and the focusing
   slope (E_r − B_θ)/r at the first node. With m = 1 it adds W_x(0) and W_y(0),
   the transverse force on the axis. Fixed-width columns (11 significant digits).
