@@ -355,6 +355,13 @@ void FieldSolver::solve(OpKind k, const View1D& rhs, const View1D& f, const View
     const bool flux0 = (o.lo == 2);
     const bool cyc = o.cyclic;
     const Real fc = flux_coef_, fc0 = flux_coef0_;
+    // planar, B_y between two walls (dB_y/dx given at both): without electrons the constant is free. The solution of zero
+    // mean is taken (as in SlabSolver::solve_b, which explains it); width of the box X = r_N - r_0, limit <chi> X^2 < 1e-9
+    bool pin = false;
+    if (flux && flux0 && !cyc) {
+        const Real X = grid_.r[N] - grid_.r[0];
+        pin = !has_chi || !(mean(chi) * X * X > Real(1e-9));
+    }
     Kokkos::parallel_for("fs.prep", Range(0, N + 1), KOKKOS_LAMBDA(int j) {
         const bool dirichlet_row = (j == N && (!flux || cyc)) || (j == 0 && !regular);
         if (dirichlet_row) { bw(j) = b0(j); dw(j) = Real(0); return; }
@@ -362,7 +369,14 @@ void FieldSolver::solve(OpKind k, const View1D& rhs, const View1D& f, const View
         dw(j) = scale * rhs(j);
         if (j == N && flux) dw(j) -= fc * wall(N);
         if (j == 0 && flux0) dw(j) += fc0 * wall(0);
+        if (j == 0 && pin) bw(j) -= Kokkos::fabs(b0(j));
     });
+    if (pin) {
+        tri_.solve(o.a, bw, o.c, dw, f);
+        const Real m = mean(f);
+        Kokkos::parallel_for("fs.zero_mean", Range(0, N + 1), KOKKOS_LAMBDA(int j) { f(j) -= m; });
+        return;
+    }
     if (cyc) {
         // without chi (or with chi = 0 everywhere) the periodic problem is singular
         const bool singular = !has_chi || !(mean(chi) > Real(0));

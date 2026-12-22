@@ -83,7 +83,7 @@ public:
     std::vector<double> output_kernel(bool field) const;
 
     // implementation (public only because nvcc needs device lambdas in public functions)
-    void factor(OpKind op, const View1D& chi, SlabFactor& F) const;
+    void factor(OpKind op, const View1D& chi, SlabFactor& F, bool pin = false) const;   // pin: see solve_b, no plasma
     void tri_solve(const SlabFactor& F, const View2D& rhs, const View2D& x, Real scale) const;
     void negate(const View2D& f) const;
     void zero_dirichlet(OpKind op, const View2D& f) const;
