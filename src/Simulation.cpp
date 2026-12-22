@@ -90,7 +90,7 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
         if (m1_) throw std::runtime_error("grid.geometry = planar: grid.m_max must be 0 (no azimuthal modes in planar geometry)");
         if (cfg.get_int("laser.l", 0) != 0) throw std::runtime_error("laser.l (vortex): RZ only");
         if (cfg.get_int("laser.m_max", 0) != 0) throw std::runtime_error("laser.m_max: RZ only (planar geometry has no azimuthal modes)");
-        if (cfg.has("laser.file")) throw std::runtime_error("laser.file (LASY input): RZ only so far");
+        if (cfg.has("laser.file") && !slab_) throw std::runtime_error("laser.file (LASY input): not in the geometry planar (RZ and xyz)");
         if (periodic_ && (cfg.has("boundary.read") || cfg.has("boundary.write")))
             throw std::runtime_error("boundary.read / boundary.write (two-stage runs): not with a periodic planar box");
     }
@@ -253,7 +253,7 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
     bsrc = View3D("bsrc", KL, Mn, b_ncomp(nm_));
     diag_base_ = d_ncomp(nm_);
     diag = View3D("diag", KL, Mn, diag_base_ + static_cast<int>(ion_sp_.size()));
-    if (any_impact) imp_ = View3D("impact", KL, M, any_delta ? 5 : 3);   // delta electrons: + W_max, kappa sums
+    if (any_impact) imp_ = View3D("impact", KL, slab_ ? Mn : M, any_delta ? 5 : 3);   // delta electrons: + W_max, kappa sums
     {   // electron-impact ionization by the plasma electrons
         std::vector<IonSpeciesInfo*> ions;
         for (int s : ion_sp_) ions.push_back(&species_[s]->ion_info_mut());
@@ -263,8 +263,8 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
             if (el != "discrete" && el != "continuous")
                 throw std::runtime_error("ionization.electron_loss must be discrete or continuous");
             ei_discrete_ = el == "discrete";
-            eimp_ = View3D("eimp", eit_.T, 2 * EI_NB, M);
-            ntg_ = View2D("ei.targets", eit_.T, M);
+            eimp_ = View3D("eimp", eit_.T, 2 * EI_NB, slab_ ? Mn : M);
+            ntg_ = View2D("ei.targets", eit_.T, slab_ ? Mn : M);
             for (size_t s = 0; s < species_.size(); ++s) {
                 const auto& sp = *species_[s];
                 if (sp.mobile() && !sp.ionizable() && sp.charge() == -1 && sp.mass() == 1 &&
@@ -372,7 +372,7 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
         if (P == 1 && fresh_laser)
             laserlog_ << "# step t a_max w_rms xi_centroid L_rms energy (int |a|^2 dV)"
                       << (laser_->modes() > 0 ? " x_centroid y_centroid" : (slab_ ? " y_centroid w_y_rms" : "")) << "\n";
-        for (int i : ion_sp_) species_[i]->set_laser(laser_->k0(), laser_->circular());
+        for (int i : ion_sp_) species_[i]->set_laser(laser_->k0(), laser_->circular(), laser_->pol_angle());
     }
     if (!ion_sp_.empty()) {
         if (P == 1) ionlog_.open(outdir_ + "/ionization.txt", std::ios::out | log_mode);
@@ -1246,6 +1246,10 @@ std::shared_ptr<const FieldTable> Simulation::field_table_xyz(const OutputGroup*
     add("ne", [t](int k, int n) { return t->D(k, n, D_NE0); });
     add("ni", [t](int k, int n) { return t->D(k, n, D_NI0); });
     add("rhob", [t](int k, int n) { return t->B(k, n, B_RHO0); });
+    for (size_t s = 0; s < ion_sp_.size(); ++s) {   // ion charge density of every ionizable species
+        const int c = diag_base_ + static_cast<int>(s);
+        add("nz_" + species_[ion_sp_[s]]->name(), [t, c](int k, int n) { return t->D(k, n, c); });
+    }
     if (laser_ && (!g || g->wants("a_re"))) {
         T->L = laser_->envelope_planes();
         add("a_re", [t](int k, int n) { return t->L(k, n, 0); });

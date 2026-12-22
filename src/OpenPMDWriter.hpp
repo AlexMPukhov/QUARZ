@@ -16,6 +16,10 @@
 //   form); otherwise they are in the attribute "gridCoordinates_r" with gridType "rectilinear" (interim
 //   form). Both carry geometry "other" and geometryParameters
 //   "thetaMode;m=...;imag=+" until the extension is in the standard.
+// Geometry xyz (grid.geometry = xyz): cartesian meshes, axes (x, y, z), data order C, shape [x][y][z], vector components
+//   x, y, z; y = -Ly/2 + i Ly/ny (periodic: the plane y = Ly/2 is not repeated), z = xi. The x axis is interpolated to
+//   a uniform grid or, with openpmd_grid = native, keeps the nodes (geometry "other", geometryParameters "cartesian",
+//   gridCoordinates/x or gridCoordinates_x). Every rank writes its own slices.
 // Particles: every beam is a species with position (x, y, z = xi, co-moving), positionOffset (0),
 //   momentum, weighting, charge and mass; the species attribute quarz_particle_stride records
 //   particle_stride (the file then holds every n-th particle with unchanged weights).

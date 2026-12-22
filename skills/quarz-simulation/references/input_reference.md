@@ -199,6 +199,7 @@ Errors name the position, e.g. `parser: unknown symbol 'q' … at position 2 in 
 | `laser.xi0` | — | centre of the pulse in ξ (keep ≳ 3 L0 behind the head of the box, `xi.max`) |
 | `laser.focus` | 0 | distance from the initial position to the focal plane (> 0: the pulse is still converging) |
 | `laser.polarization` | `linear` | `linear` (⟨a²⟩ = \|â\|²/2) or `circular` (⟨a²⟩ = \|â\|²) |
+| `laser.pol_angle` | 0 | xyz with linear polarization: angle of the polarization to x (rad); it sets the direction of the ionization field and of the residual momentum of the new electrons. A LASY file brings its own |
 | `laser.l` | 0 | azimuthal index ℓ of a Laguerre–Gaussian vortex LG₀ℓ: â = a0 N_ℓ (√2 r/w0)^ℓ (1 + is)^{−(ℓ+1)} exp(−r²/(w0²(1 + is))) e^{iℓθ} × the ξ profile, s = −focus/Z_R; N_ℓ = (e/ℓ)^{ℓ/2}, so `laser.a0` is the peak of \|â\| (on the ring r = w0 (ℓ/2)^{1/2}). 0 = Gaussian |
 | `laser.p` | 0 | radial index of the LG mode; only 0 is implemented |
 | `laser.m_max` | 0 | azimuthal modes of the envelope, m = −L … L (L ≤ `grid.m_max`); 0 = axisymmetric envelope (section 1, "Azimuthal modes of the laser") |
@@ -257,7 +258,7 @@ dephasing/depletion length. In the tests below, Δt ≤ Z_R/8 was sufficient.
 | `<species>.ionization.product` | `electrons` | species that receives the new electrons (mobile, negative; `ppc = 0` for an initially empty one) |
 | `<species>.trap` | 0 (1 if it receives delta electrons) | 1 = particles of this (mobile, non-ionizable) species that reach the quasi-static limit become beam particles (§1) |
 | `<species>.trap_beam` | `<species>_trapped` | name of that beam (created automatically; set its options under this name) |
-| `<species>.trap_nphi` | 1 | M = 0: beam particles per converted ring (equidistant azimuths, random offset) |
+| `<species>.trap_nphi` | 1 | M = 0 (xyz: only 1): beam particles per converted ring (equidistant azimuths, random offset) |
 | `<species>.ionization.field` | 1 | ADK by the plasma, beam and laser fields |
 | `<species>.ionization.impact` | 1 if a cross-section is known | beam impact ionization 0 → 1 |
 | `<species>.impact.M2`, `<species>.impact.C` | He, Ne, Ar, Kr, Xe, Rb: built in (§1) | Bethe parameters |
@@ -382,7 +383,7 @@ density are skipped.
 | `output.format` | `native` | `native` (QUARZ binary/text files), `openpmd`, or `both`. With `openpmd`, the native field files and particle dumps are not written; `axis_*`, `beams.txt` and `slices_*` always are. |
 | `output.openpmd_backend` | `h5` | `h5` (HDF5), `bp` (ADIOS2) or `json` |
 | `output.openpmd_file` | `openpmd/data_%06T` | file name pattern inside `output.dir` (`%T` = step: one file per output) |
-| `output.openpmd_grid` | `uniform` | `uniform`: fields interpolated onto a uniform radial grid (openPMD requires uniform spacing; readable by openPMD-viewer, yt, …); `native`: the code's non-uniform nodes, exact, geometry `other` |
+| `output.openpmd_grid` | `uniform` | `uniform`: fields interpolated onto a uniform radial grid (openPMD requires uniform spacing; readable by openPMD-viewer, yt, …); `native`: the code's non-uniform nodes, exact, geometry `other`. In xyz the same choice for the x axis |
 | `output.openpmd_dr`, `output.openpmd_rmax` | h_min, R | spacing and extent of the uniform radial grid (default h_min, at most 8192 points) |
 | `output.openpmd_options` | `{}` | JSON/TOML options passed to openPMD-api (compression, ADIOS2 engine, …) |
 | `units.n0_cm3` | — | plasma density for SI units in the openPMD files; without it the data are in normalised units (all `unitSI` = 1) |

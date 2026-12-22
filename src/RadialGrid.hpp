@@ -63,6 +63,15 @@ struct GridD {
         dW[3] = Real(0.5) * t * t * idy;
     }
 
+    // hat functions in y: the two planes and their weights
+    KOKKOS_INLINE_FUNCTION void hat_y(Real y, int* iy, Real* W) const {
+        const Real s = (y - y0) * idy, f = Kokkos::floor(s), t = s - f;
+        int i0 = static_cast<int>(f) % ny;
+        if (i0 < 0) i0 += ny;
+        iy[0] = i0; iy[1] = (i0 + 1) % ny;
+        W[0] = Real(1) - t; W[1] = t;
+    }
+
     // transverse position of a particle: RZ radius and the cos/sin of its azimuth; planar: x (y is cyclic, ignored)
     KOKKOS_INLINE_FUNCTION void position(Real x, Real y, Real& r, Real& c, Real& s) const {
         if (planar) { r = x; c = Real(1); s = Real(0); return; }

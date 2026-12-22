@@ -168,7 +168,7 @@ void SlabSolver::ddy(const View2D& f, const View2D& df) const {   // (c cos + s 
 }
 
 // ---------------------------------------------------------------------------- tridiagonal systems in x
-void SlabSolver::factor(OpKind op, const View1D& chi, SlabFactor& F) const {
+void SlabSolver::factor(OpKind op, const View1D& chi, SlabFactor& F, bool pin) const {
     const int N = N_;
     const XOp& o = ops_[oi(op)];
     if (F.cp.extent(0) == 0) { F.cp = View2D("slab.cp", K_ + 1, M_); F.im = View2D("slab.im", K_ + 1, M_); }
@@ -182,7 +182,8 @@ void SlabSolver::factor(OpKind op, const View1D& chi, SlabFactor& F) const {
         Real prev = Real(0);
         for (int j = 0; j <= N; ++j) {
             const bool dir = (j == 0 && d0) || (j == N && dN);
-            const Real bj = dir ? b(j) : b(j) - k2 - (hc ? chi(j) : Real(0));
+            Real bj = dir ? b(j) : b(j) - k2 - (hc ? chi(j) : Real(0));
+            if (pin && k == 0 && j == 0) bj -= Kokkos::fabs(b(0));
             const Real mi = Real(1) / (bj - (j > 0 ? a(j) * prev : Real(0)));
             im(k, j) = mi;
             prev = j < N ? c(j) * mi : Real(0);
@@ -268,7 +269,19 @@ void SlabSolver::solve_b(const View2D& s3, const View2D& g3) {
     const int M = M_, N = N_;
     prepare_chi(s3);
     factor(OpKind::L0, chi0_, Px_);
-    factor(OpKind::L1F, chi0_, Py_);
+    // Between two walls the y average of B_y is fixed by the plasma response only: with chi = 0 any constant solves
+    // d^2 B_y/dx^2 = d_x J_z with dB_y/dx = J_z at both walls, and round-off would choose it. Without electrons (chi so
+    // small that it is lost in round-off) take the solution of zero mean: int B_y dx = int E_x dx = 0 between plates of
+    // one potential, which is also the limit chi -> 0 of a uniform plasma. The extra diagonal term of `pin` makes the
+    // system regular and leaves x_0 = 0 for a compatible right-hand side.
+    Real cs = 0, vs = 0;
+    {
+        auto c0 = chi0_; auto V = V_;
+        Kokkos::parallel_reduce("slab.chi_mean", Range(0, M), KOKKOS_LAMBDA(int j, Real& a, Real& b) { a += V(j) * c0(j); b += V(j); }, cs, vs);
+    }
+    const bool empty = ops_[2].lo == 2 && !(cs * vs > Real(1e-9));   // <chi> X^2, X = width of the box = sum V
+    if (empty) factor(OpKind::L1F, View1D(), Py_, true);
+    else factor(OpKind::L1F, chi0_, Py_);
     // right-hand sides:  (L - chi) B_x = -(d_y J_z + S_y),   (L - chi) B_y = d_x J_z + S_x
     to_modes(s3, S3_JZ, m1_, true);
     ddy(m1_, m2_);
@@ -292,7 +305,14 @@ void SlabSolver::solve_b(const View2D& s3, const View2D& g3) {
         });
     }
     zero_dirichlet(OpKind::L1F, m2_);
-    pcg(OpKind::L1F, Py_, m2_, row_view(b_, 1));
+    if (empty) {
+        auto by = row_view(b_, 1); auto V = V_;
+        tri_solve(Py_, m2_, by, Real(1));
+        Real m = 0;
+        Kokkos::parallel_reduce("slab.by_mean", Range(0, M), KOKKOS_LAMBDA(int j, Real& a) { a += V(j) * by(0, j); }, m);
+        m /= vs;
+        Kokkos::parallel_for("slab.by_shift", Range(0, M), KOKKOS_LAMBDA(int j) { by(0, j) -= m; });
+    } else pcg(OpKind::L1F, Py_, m2_, row_view(b_, 1));
     to_planes(row_view(b_, 0), g3, G3_BX, true);
     to_planes(row_view(b_, 1), g3, G3_BY, true);
 }

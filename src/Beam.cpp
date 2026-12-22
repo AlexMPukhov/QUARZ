@@ -1131,6 +1131,7 @@ void Beam::deposit_impact(const View3D& imp) const {
     const Real z2 = q_ * q_;
     const bool dl = imp.extent(2) > 3;   // delta-electron sums
     const Real Mb = m_, qs = q_;
+    if (analytic_ && grid_.xyz()) { deposit_impact_xyz(imp); return; }
     if (analytic_) {   // rigid analytic beam: m = 0 density at every node
         const int K = bg_.nloc, M = grid_.N + 1;
         const Real xmin = bg_.xi_min, dxi = bg_.dxi;
@@ -1190,7 +1191,7 @@ void Beam::deposit_impact(const View3D& imp) const {
     const int k0 = bg_.k0, nloc = bg_.nloc;
     const bool ngp = bg_.ngp;
     const Real R = grid_.R;
-    const bool zstep = zstep_;
+    const bool zstep = zstep_, xyz = g.xyz();
     const Real vzmin = vz_min_;
     Kokkos::parallel_for("beam.impact", Range(0, Np_), KOKKOS_LAMBDA(int i) {
         const Real wi = w(i);
@@ -1217,9 +1218,23 @@ void Beam::deposit_impact(const View3D& imp) const {
         g.weights(r, j, t);
         const Real Wr[2] = {Real(1) - t, t};
         const Real Wk[2] = {Real(1) - tk, tk};
+        int iy[2] = {0, 0};
+        Real Wy[2] = {1, 0};
+        if (xyz) g.hat_y(Y, iy, Wy);
         for (int a = 0; a < (ngp ? 1 : 2); ++a) {
             const int kk = k + a - k0;
             if (kk < 0 || kk >= nloc) continue;
+            if (xyz) {   // hat functions in x and y (as the interpolation to the atoms)
+                for (int q = 0; q < 4; ++q) {
+                    const int jx = j + q % 2, n = iy[q / 2] * (g.N + 1) + jx;
+                    const Real d = wi * Wk[a] * Wr[q % 2] * Wy[q / 2] * g.inv_V(jx) * g.idy * idxi * fl;
+                    Kokkos::atomic_add(&imp(kk, n, 0), d * c0);
+                    Kokkos::atomic_add(&imp(kk, n, 1), d * c1);
+                    Kokkos::atomic_add(&imp(kk, n, 2), d * c2);
+                    if (dl) { Kokkos::atomic_add(&imp(kk, n, 3), d * c2 * lw); Kokkos::atomic_add(&imp(kk, n, 4), d * c2 * ka); }
+                }
+                continue;
+            }
             for (int b = 0; b < 2; ++b) {
                 const int jj = b == 0 ? j : g.right(j);
                 const Real d = wi * Wk[a] * Wr[b] * g.inv_V(jj) * idxi * fl;
@@ -1231,6 +1246,52 @@ void Beam::deposit_impact(const View3D& imp) const {
                     Kokkos::atomic_add(&imp(kk, jj, 4), d * c2 * ka);
                 }
             }
+        }
+    });
+}
+
+// geometry xyz, rigid beam: the impact sources from its density at the nodes
+void Beam::deposit_impact_xyz(const View3D& imp) const {
+    const GridD g = grid_.d;
+    const int M = grid_.N + 1, ny = g.ny;
+    const Real xmin = bg_.xi_min, dxi = bg_.dxi, z2 = q_ * q_, gam = an_gamma_;
+    const int k0 = bg_.k0;
+    const Real b2 = Real(1) - Real(1) / (gam * gam), be = std::sqrt(b2), L = std::log(b2 * gam * gam) - b2;
+    const bool dl = imp.extent(2) > 3;
+    Real lw = 0, ka = 0;
+    if (dl) delta_kin(m_, q_, gam, b2 * gam * gam, lw, ka);
+    const Real c0 = z2 * be, c1 = z2 * L / be, c2 = z2 / be, c3 = c2 * lw, c4 = c2 * ka;
+    const Real n0 = an_n0_, s2 = an_sr_ * an_sr_, xi0 = an_xi0_, sxi = an_sxi_, len = an_len_, cut = an_cut_head_;
+    const Real x0 = an_x0_, y0 = an_y0_, xs = an_xs_, ys = an_ys_, sy = sy0_, yl = ylen_, ye = yedge_;
+    const bool flat = an_flat_, parsed = parsed_;
+    const int yp = yprof_;
+    const ParserExec f = parsed_ ? dens_.exec() : ParserExec();
+    Kokkos::parallel_for("beam.impact_analytic_xyz", Range(0, bg_.nloc * ny), KOKKOS_LAMBDA(int kn) {
+        const int k = kn / ny, i = kn % ny;
+        const Real xi = xmin + (k0 + k) * dxi, Y = g.y0 + i * g.dy;
+        Real fxi = Real(1), fy = Real(1);
+        if (!parsed) {
+            if (xi < cut) return;
+            if (flat) fxi = (Kokkos::fabs(xi - xi0) <= Real(0.5) * len) ? Real(1) : Real(0);
+            else fxi = Kokkos::exp(-Real(0.5) * (xi - xi0) * (xi - xi0) / (sxi * sxi));
+            if (fxi == Real(0)) return;
+            if (yp != 1) {   // Gaussian or flat top, with the neighbouring periodic images
+                fy = Real(0);
+                const Real d = g.wrap_y(Y - (y0 + ys * (xi - xi0)));
+                for (int m = -1; m <= 1; ++m) {
+                    const Real e = d + m * g.Ly, i2 = Real(0.70710678118654752) / ye;
+                    if (yp == 0) fy += Kokkos::exp(-Real(0.5) * e * e / (sy * sy));
+                    else fy += Real(0.5) * (Kokkos::erf((e + Real(0.5) * yl) * i2) - Kokkos::erf((e - Real(0.5) * yl) * i2));
+                }
+            }
+        }
+        const Real cx = x0 + xs * (xi - xi0);
+        for (int j = 0; j < M; ++j) {
+            const Real r = g.r(j) - cx;
+            const Real n = parsed ? f(g.r(j), Y, xi_to_user(xi)) : n0 * fxi * fy * Kokkos::exp(-Real(0.5) * r * r / s2);
+            const int q = i * M + j;
+            imp(k, q, 0) += c0 * n; imp(k, q, 1) += c1 * n; imp(k, q, 2) += c2 * n;
+            if (dl) { imp(k, q, 3) += c3 * n; imp(k, q, 4) += c4 * n; }
         }
     });
 }
@@ -1527,6 +1588,7 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
             // per transverse axis; elastic: |p| is kept. Random numbers from a hash of the particle's
             // state at the start of the step (independent of its memory index and rank).
             auto bild = [&](int comp) {
+                if (xyz) return bil3(diag, comp);
                 return (Real(1) - tk) * ((Real(1) - t) * diag(k, j, comp) + t * diag(k, j1, comp)) +
                        tk * ((Real(1) - t) * diag(k1, j, comp) + t * diag(k1, j1, comp));
             };

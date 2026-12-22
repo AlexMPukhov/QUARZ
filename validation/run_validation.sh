@@ -2,7 +2,7 @@
 # Validation suite of QUARZ (results quoted in README §7).
 #
 # usage: cd validation && ./run_validation.sh [options] [sections]
-#   sections   numbers 1..38 (default: all)
+#   sections   numbers 1..39 (default: all)
 #   -q         quick mode: reduced sizes, ~2-3 min on 2 cores (regression test after code changes)
 #   -j N       run N sections in parallel (OpenMP threads are split between them)
 #   -c         compare with the stored reference (reference_full.txt / reference_quick.txt):
@@ -15,7 +15,7 @@ cd "$(dirname "$0")"
 QS=../build/quarz; QUICK=0; JOBS=1; CMP=0; UPD=0
 while getopts "qj:cx:u" o; do case $o in q) QUICK=1;; j) JOBS=$OPTARG;; c) CMP=1;; x) QS=$OPTARG;; u) UPD=1;; *) exit 2;; esac; done
 shift $((OPTIND-1))
-SECTIONS=${*:-$(seq 1 38)}
+SECTIONS=${*:-$(seq 1 39)}
 export OMP_PROC_BIND=${OMP_PROC_BIND:-false}
 NCORES=$(nproc); export OMP_NUM_THREADS=${OMP_NUM_THREADS:-$(( NCORES / JOBS > 0 ? NCORES / JOBS : 1 ))}
 MPIRUN=""; if command -v mpirun > /dev/null 2>&1; then MPIRUN="mpirun --oversubscribe -np"; [ "$(id -u)" = "0" ] && MPIRUN="mpirun --allow-run-as-root --oversubscribe -np"; fi
@@ -174,6 +174,11 @@ sec10() {
             fi
             $QS $H output.dir=out_opmd_uni > /dev/null 2>&1
             echo " uniform openPMD grid vs interpolated native data (expected round-off):"; python3 check_openpmd.py out_opmd_uni uniform | tail -1
+            local X="xyz_ion.in xi.step=0.1 grid.ny=20 grid.type=regions w.n0=0.1 w.sigma_x=0.3 w.sigma_y=0.6 w.sigma_xi=0.3 w.xi0=-6 w.gamma=20 w.nparticles=2000 beams.xi_shape=ngp output.beam_every=1 output.format=both
+                laser.k0=20 laser.a0=0.01 laser.w0=1 laser.wy=1 laser.L0=0.5 laser.xi0=-5"
+            for g in native uniform; do $QS $X "beams=driver w" "grid.regions=1:0.05 4:0.2" output.openpmd_grid=$g output.dir=out_opmd_x$g > /dev/null 2>&1; done
+            echo " geometry xyz, cartesian meshes (x, y, z) with a laser and an ionized gas vs native files, native x nodes and uniform x (expected round-off):"
+            python3 check_openpmd.py out_opmd_xnative native | tail -1; python3 check_openpmd.py out_opmd_xuniform uniform | tail -1
             if command -v mpirun > /dev/null 2>&1; then
                 MPIRUN="mpirun --oversubscribe -np"; [ "$(id -u)" = "0" ] && MPIRUN="mpirun --allow-run-as-root --oversubscribe -np"
                 OMP_NUM_THREADS=1 $MPIRUN 2 $QS $H output.format=openpmd output.dir=out_opmd_p2 > /dev/null 2>&1
@@ -1217,6 +1222,67 @@ sec38() {
     OMP_NUM_THREADS=1 $QS $C output.dir=out_3d_rsB restart.from=out_3d_rsA/checkpoints/chk_000002 > /dev/null
     echo " restart (laser, particle witness), serial:"; python3 restart_check.py out_3d_rsA out_3d_rsB 0 || true
     rm -rf out_3d_*
+}
+
+sec39() {
+    echo "== 39. geometry xyz: ionization, scattering, trapping, LASY files (openPMD output: section 10) =="
+    grep -v "grid.Ly\|grid.ny\|ppc_y\|sigma_y\|laser.wy" xyz_beam.in > out_3i_beam.in
+    grep -v "laser.a0\|laser.w\|laser.L0\|laser.k0" xyz_laser.in > out_3i_file.in; grep -v "grid.geometry\|x_boundary\|grid.Ly\|grid.ny\|ppc_y" out_3i_file.in > out_3i_filerz.in
+    echo " no plasma, off-centre bunch between two walls: y-averaged E_x vs the exact field between two plates (planar; xyz):"
+    grep -v "grid.Ly\|grid.ny\|ppc_y\|sigma_y\|gas" xyz_ion.in > out_3i_evp.in; grep -v "gas" xyz_ion.in > out_3i_ev3.in
+    local E="plasma.species=electrons driver.x0=0.7 grid.dr=0.05 xi.step=0.05"
+    $QS out_3i_evp.in grid.geometry=planar $E output.dir=out_3i_ep > /dev/null; python3 xyz_ion_check.py empty out_3i_ep 25 0.4 0.7 1 -3
+    $QS out_3i_ev3.in $E grid.ny=40 output.dir=out_3i_e3 > /dev/null; python3 xyz_ion_check.py empty out_3i_e3 25 0.4 0.7 1 -3 0.9 10
+    echo " field (ADK) ionization of He by an elliptic bunch vs an independent ADK in the stored fields:"
+    $QS xyz_ion.in grid.dr=$(q 0.05 0.1) grid.ny=$(q 80 40) xi.step=$(q 0.01 0.02) output.dir=out_3i_adk > /dev/null; python3 xyz_ion_check.py adk out_3i_adk 1e17 4 He 1e-4
+    echo " laser ionization of N (a0 = 0.1, wide spot, polarization at 0.5 rad to x) vs cycle-resolved ADK and test particles:"
+    $QS ion_laser.in grid.geometry=xyz grid.x_boundary=wall grid.Ly=4 grid.ny=16 grid.dr=0.1 xi.step=0.04 gas.ppc=$(q 4 2) gas.ppc_y=2 laser.wy=0 laser.pol_angle=0.5 gas.ionization.born_dump=1 output.dir=out_3i_las > /dev/null
+    python3 xyz_ion_check.py laser out_3i_las 1e17 132 0.1 3 -10 1e-6 0.5
+    local I="xyz_ion.in units.n0_cm3=1e15 gas.element=Ar gas.density=1e-3 gas.ppc=2 gas.ionization.quiet=1 gas.ionization.field=0 gas.ionization.impact=1 gas.ionization.nsplit=20000 xi.min=-100 xi.step=$(q 0.5 1)
+        driver.charge=1 driver.mass=1836.15 driver.n0=10 driver.sigma_x=1 driver.sigma_y=1.5 driver.sigma_xi=15 driver.xi0=-50 driver.gamma=427 grid.rmax=5 grid.dr=$(q 0.1 0.2) grid.Ly=16 grid.ny=$(q 80 40)"
+    local C="1e15 4.22:37.93 10 1 1.5 15 -50 427 1e-3"
+    echo " beam impact ionization of Ar (elliptic 400 GeV proton bunch) vs 1 - exp(-sigma int n_b): rigid Gaussian, flat top in y, macro-particles (cut at 3 sigma: charge -0.8 %):"
+    $QS $I output.dir=out_3i_i1 > /dev/null; python3 xyz_ion_check.py impact out_3i_i1 $C
+    $QS $I driver.y_profile=flattop driver.length_y=6 driver.edge_y=0.5 output.dir=out_3i_i2 > /dev/null; python3 xyz_ion_check.py impact out_3i_i2 $C 6 0.5
+    $QS $I driver.analytic=0 driver.rigid=1 driver.nparticles=$(q 4000000 500000) output.dir=out_3i_i3 > /dev/null; python3 xyz_ion_check.py impact out_3i_i3 $C
+    echo " electron-impact ionization of Xe by mono-energetic electrons vs Lotz's formula (as section 23a):"
+    $QS eimpact.in grid.geometry=xyz grid.x_boundary=wall grid.Ly=3 grid.ny=12 grid.dr=0.25 ea.ppc=1 eb.ppc=1 ea.ppc_y=1 eb.ppc_y=1 xe.ppc=2 xe.ppc_y=2 ea.tail_dump=0 eb.tail_dump=0 xe.ionization.born_dump=0 \
+        output.dir=out_3i_ei > /dev/null; python3 eimpact_check.py rate out_3i_ei 1e16 0.0198 0.0005 0.0005 Xe:1e-4:0
+    local L="ion_loss.in grid.geometry=xyz grid.x_boundary=wall grid.rmax=12 grid.dr=$(q 0.3 0.4) grid.Ly=24 grid.ny=48 laser.w0=4 laser.wy=5 time.steps=$(q 20 8) xi.step=$(q 0.05 0.1) gas.ppc=2 gas.ppc_y=1"
+    echo " ionization losses of an elliptic pulse (H, a0 = 0.012): laser energy vs the sum over the born electrons:"
+    $QS $L output.dir=out_3i_on > /dev/null; $QS $L laser.ionization_losses=0 output.dir=out_3i_off > /dev/null; python3 xyz_ion_check.py loss out_3i_on out_3i_off 13.598 20 2 0.03
+    echo " Coulomb scattering in a plasma slab |y| < 4 (n = 0 at the ends of the period) vs planar, uniform plasma (statistical error ~ 1 %):"
+    local W="beams=w w.n0=1e-7 w.sigma_x=0.3 w.sigma_xi=0.5 w.xi0=-2 w.gamma=100 w.nparticles=$(q 40000 20000) units.n0_cm3=1e17 scattering.factor=1e4 xi.min=-4 xi.step=0.1 grid.dr=0.2 time.dt=1 time.steps=10 output.every=10 output.beam_every=10"
+    $QS out_3i_beam.in grid.geometry=planar $W output.dir=out_3i_sp > /dev/null
+    $QS xyz_beam.in $W w.sigma_y=0.5 grid.Ly=16 grid.ny=32 "plasma.density(x,y,z)=0.5*(tanh((y+4)/0.5)-tanh((y-4)/0.5))" output.dir=out_3i_sx > /dev/null; python3 xyz_ion_check.py scatter out_3i_sp out_3i_sx
+    echo " trapping: plasma electrons beyond gamma/Delta = 3, wake uniform in y vs planar (one row in y = the planar particles):"
+    local U="driver.n0=1.5 xi.min=-14 grid.dr=0.05 xi.step=$(q 0.02 0.04) electrons.trap=1 electrons_trapped.passive=1 pusher.max_qsa_factor=3 time.dt=1 time.steps=1 output.every=1 output.beam_every=1"
+    $QS out_3i_beam.in $U grid.geometry=planar output.dir=out_3i_up > /dev/null; $QS xyz_beam.in $U driver.y_profile=uniform grid.Ly=4 grid.ny=16 output.dir=out_3i_ux > /dev/null
+    python3 xyz_ion_check.py uniform out_3i_up out_3i_ux 1 electrons_trapped 4
+    echo " ionization injection (trap.in, round driver and laser), $(q 10 4) steps, vs RZ:"
+    local T="time.steps=$(q 10 4) output.every=$(q 10 4) output.beam_every=$(q 10 4)"
+    $QS trap.in $T output.dir=out_3i_tr > /dev/null; $QS xyz_trap.in $T $(q "grid.ny=128" "grid.ny=96 he.ppc_y=1") output.dir=out_3i_tx > /dev/null
+    python3 xyz_ion_check.py trap out_3i_tx $(q 10 4) hel_trapped; python3 xyz_ion_check.py charge out_3i_tr out_3i_tx $(q 10 4) hel_trapped
+    if python3 ../tools/make_lasy_gaussian.py out_3i_t.h5 20 2 1.5 0.1 2> /dev/null && python3 ../tools/make_lasy_gaussian.py out_3i_c.h5 20 2 1.5 0.1 1e17 cartesian 2> /dev/null; then
+        local V="units.n0_cm3=1e17 laser.file_z=40 grid.rmax=14 electrons.density=0.01 xi.step=$(q 0.05 0.1) time.dt=4 time.steps=$(q 10 0) output.every=10"
+        if $QS out_3i_filerz.in $V grid.dr=0.05 laser.file=out_3i_t.h5 output.dir=out_3i_fr > /dev/null 2>&1; then
+            echo " a round pulse from a LASY file (one Rayleigh length before its focus), thetaMode and cartesian file, vs RZ:"
+            for f in t c; do
+                $QS out_3i_file.in $V $([ $f = c ] && echo time.steps=0) grid.Ly=28 grid.ny=80 grid.dr=0.2 laser.file=out_3i_$f.h5 output.dir=out_3i_f$f > /dev/null; python3 xyz_check.py round out_3i_f$f out_3i_fr 6 8 0
+            done
+            [ "$QUICK" = 0 ] && python3 xyz_check.py round out_3i_ft out_3i_fr 6 8 10
+        else echo " LASY files: skipped (a build without HDF5)"; fi
+    else echo " LASY files: skipped (no h5py)"; fi
+    local M="xyz_trap.in grid.ny=32 grid.Ly=6 grid.regions=4:0.15 xi.step=0.1 beams.xi_shape=ngp hel_trapped.passive=0 he.density=0.01 he.ionization.impact=1 time.steps=4 output.every=2 output.beam_every=2"
+    OMP_NUM_THREADS=1 $QS $M checkpoint.every=2 checkpoint.keep=0 output.dir=out_3i_rA > /dev/null
+    OMP_NUM_THREADS=1 $QS $M checkpoint.every=2 checkpoint.keep=0 restart.from=out_3i_rA/checkpoints/chk_000002 output.dir=out_3i_rB > /dev/null
+    echo " restart (ionization, laser losses, trapped beam with beam loading), serial:"; python3 restart_check.py out_3i_rA out_3i_rB 0 || true
+    if [ -n "$MPIRUN" ]; then
+        rm -rf out_3i_rA/checkpoints
+        OMP_NUM_THREADS=1 $MPIRUN 3 $QS $M output.dir=out_3i_rP > /dev/null 2>&1
+        echo " the same, 3 MPI ranks vs serial:"; python3 cmp_runs.py out_3i_rA out_3i_rP 1e-10 || true
+    fi
+    rm -rf out_3i_*
 }
 
 MODE=$(q full quick); TMP=$(mktemp -d); T0=$(date +%s)

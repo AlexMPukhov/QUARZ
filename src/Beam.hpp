@@ -164,6 +164,7 @@ public:
     void deposit_analytic(const View3D& src) const;
     void deposit_analytic_parsed(const View3D& src) const;
     void deposit_xyz(const View3D& src) const;            // geometry xyz: hat functions in x, cubic B-splines in y
+    void deposit_impact_xyz(const View3D& imp) const;
     void deposit_analytic_xyz(const View3D& src) const;   // geometry xyz: rigid beam from its density
 private:
 

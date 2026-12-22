@@ -67,15 +67,16 @@ public:
     int modes() const { return nl_; }        // laser.m_max L (0: axisymmetric envelope)
     int pmodes() const { return np_; }       // modes of <a^2> passed to the particles: min(2L, grid.m_max)
     bool circular() const { return circular_; }
+    Real pol_angle() const { return pol_; }   // geometry xyz, linear polarization (field ionization)
     std::string description() const;
 
     // start of a sweep: the envelope advanced in the previous sweep becomes the current one
     void begin_step();
     // from the upstream rank: a^n of slices k0-2, k0-1, the carry (X, G) of slice k0-1 and the ionization losses of
-    // slice k0-1 (applied at k0): (8 (2L + 1) + 1) M doubles (9 M for L = 0)
+    // slice k0-1 (applied at k0): (8 (2L + 1) + 1) M doubles (9 M for L = 0; xyz: 8 (2K + 1) M + ny M)
     void set_guard(const double* p);
     void get_guard(std::vector<double>& buf) const;   // the same for the last local slices
-    size_t guard_size() const { return 8 * static_cast<size_t>(nmod_) * static_cast<size_t>(Mn_) + static_cast<size_t>(grid_.N + 1); }
+    size_t guard_size() const { return 8 * static_cast<size_t>(nmod_) * static_cast<size_t>(Mn_) + ploss_.extent(0); }
 
     // laser.ionization_losses (default on): the ionization of slice k adds to loss() the energy per unit volume and
     // unit xi that the laser must give (PlasmaSpecies::ionize); the advance of slice k+1, where the new electrons
@@ -125,8 +126,10 @@ public:
     void prepare_slice_xyz(int kl, SliceFields& f);
     void advance_slice_xyz(int kl, const View2D& s3) { if (dt_ > 0) advance_xyz(kl, s3); }
     void advance_xyz(int kl, const View2D& s3);
+    void xyz_losses(int kl);
     std::vector<double> sums_xyz() const;
     void xyz_load(const View3D& src, int l, const View2D& re, const View2D& im) const;
+    double xyz_peak(int kl) const;
     void xyz_abs2(const View3D& src, int l, const View1D& out) const;
     void xyz_put(int kl, int comp, const View2D& g3, int gcomp) const;
     void xyz_dot(const View2D& ur, const View2D& ui, const View2D& vr, const View2D& vi, Real* out) const;
@@ -138,6 +141,9 @@ private:
     int Mn_ = 0;                            // nodes per slice of the envelope arrays: N + 1, xyz: (2 K + 1)(N + 1)
     View2D xw_[12];                         // xyz scratch, modes (q, j)
     View1D xp_[2], xa0_, xa1_, xa2_, xV_;   // xyz scratch on the planes; <a^2> of the last slices; V_j
+    View1D xci_;                            // xyz: absorbing part of chi (ionization losses) on the planes
+    bool xlossy_ = false;                   // xyz: xci_ is not zero in this slice
+    Real pol_ = 0;                          // laser.pol_angle (xyz): direction of a linear polarization, rad from x
     View3D xfac_;                           // xyz preconditioner factors (k, j, {Re c', Im c', Re 1/m, Im 1/m})
     long xit_ = 0, xsolves_ = 0, xbad_ = 0;
     int xworst_ = 0;
@@ -157,7 +163,7 @@ private:
     View3D carry_;       // (2, M, 2): X, G of the previous slice (bdf2/euler: X_{k-1}, X_{k-2})
     bool losses_ = true; // laser.ionization_losses
     bool loss_ip_ = true;// laser.ionization_potential_loss (read by the ionizable species; here for the run summary)
-    View1D ploss_;       // (M): ionization losses of the previous slice (energy per volume and xi), consumed by advance_slice
+    View1D ploss_;       // (M; xyz: the nodes of all planes): ionization losses of the previous slice (energy per volume and xi), consumed by advance_slice
     View1D la_, lb_, lc_;                   // L0 coefficients
     View1D aa_tmp_;                         // scratch
     View1D cpr_, cpi_, dpr_, dpi_;          // Thomas scratch (complex)

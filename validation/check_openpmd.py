@@ -11,7 +11,39 @@ n0 = S.get_attribute('quarz_n0_SI') if 'quarz_n0_SI' in S.attributes else None
 worst = 0.0
 for n, it in S.iterations.items():
     t = it.time
-    if 'E' in it.meshes:
+    xyz = 'E' in it.meshes and 'x' in it.meshes['E']
+    if xyz:   # geometry xyz: cartesian meshes [x][y][z]
+        f = read_fields(f'{d}/fields_{n:06d}.bin')
+        x, y, xi = f['x'], f['y'], f['xi']
+        SC = io.Mesh_Record_Component.SCALAR
+        recs = [('E', {'x': 'ex', 'y': 'ey', 'z': 'ez'}), ('B', {'x': 'bx', 'y': 'by', 'z': 'bz'}), ('psi', {SC: 'psi'}), ('n_e', {SC: 'ne'}),
+                ('n_i', {SC: 'ni'}), ('rho_beam', {SC: 'rhob'})]
+        if 'laserEnvelope' in it.meshes: recs.append(('laserEnvelope', {'re': 'a_re', 'im': 'a_im'}))
+        recs += [('n_z_' + k[3:], {SC: k}) for k in f if k.startswith('nz_')]
+        for rec, comps in recs:
+            m = it.meshes[rec]
+            for c, name in comps.items():
+                rc = m[c]; a = rc.load_chunk(); S.flush()
+                assert a.shape == (a.shape[0], len(y), len(xi)) and list(m.axis_labels) == ['x', 'y', 'z']
+                o, h = m.grid_global_offset, m.grid_spacing
+                assert abs(o[2] - xi[0]) < 1e-9 * max(1, abs(xi[0])) and abs(o[1] - y[0]) < 1e-9 and abs(h[1] - (y[1] - y[0])) < 1e-9
+                nat = f[name].transpose(2, 1, 0)
+                if mode == 'uniform':
+                    xx = o[0] + np.arange(a.shape[0]) * h[0]
+                    j = np.clip(np.searchsorted(x, xx, side='right') - 1, 0, len(x) - 2); t = ((xx - x[j]) / (x[j + 1] - x[j]))[:, None, None]
+                    nat = (1 - t) * nat[j] + t * nat[j + 1]
+                den = np.abs(nat).max() or 1.0
+                worst = max(worst, np.abs(a - nat).max() / den)
+        print(f'iteration {n}: t = {it.time:g} ({it.time_unit_SI:.3e} s), meshes {sorted(it.meshes)}  geometry {it.meshes["E"].geometry}')
+        if ext == 'h5':
+            from openpmd_rectilinear import read_mesh
+            mm = read_mesh(f'{d}/openpmd/data_{n:06d}.h5', 'E', 'z', iteration=n)
+            gU = it.meshes['E'].grid_unit_SI
+            xr = x if mode == 'native' else xx
+            e_x = max(np.abs(mm.axes[k] - v * gU).max() / (np.abs(v).max() * gU) for k, v in (('x', xr), ('y', y), ('z', xi)))
+            print(f'  generic reader (tools/openpmd_rectilinear.py): geometry {mm.geometry}, nodes {e_x:.1e}')
+            worst = max(worst, e_x)
+    elif 'E' in it.meshes:
         f = read_fields(f'{d}/fields_{n:06d}.bin')
         r = f['r']; xi = f['xi']
         for rec, comps in [('E', {'r': 'er', 't': 'eth', 'z': 'ez'}), ('B', {'r': 'br', 't': 'bth', 'z': 'bz'}),
