@@ -199,7 +199,8 @@ elif what == "scatter":
         n = [int(sorted(glob.glob(d + "/beam_w_*.bin"))[i][-10:-4]) for i in (0, -1)]
         p = [read_beam(f"{d}/beam_w_{k:06d}.bin") for k in n]
         v += [(p[1][k] ** 2).mean() - (p[0][k] ** 2).mean() for k in ("px", "py")]
-    print("  growth of <p_x^2>, <p_y^2>: planar %.4e, %.4e; xyz %.4e, %.4e (ratios %.3f, %.3f)" % (*v, v[2] / v[0], v[3] / v[1]))
+    print("  growth of <p_x^2>, <p_y^2>: planar %.4e, %.4e; xyz %.4e, %.4e (ratios %.3f, %.3f)  %s [verdict]"
+          % (*v, v[2] / v[0], v[3] / v[1], "OK" if max(abs(v[2] / v[0] - 1), abs(v[3] / v[1] - 1)) < 0.03 else "FAIL"))
 elif what == "empty":   # E_x' = n_b between two plates of one potential: int E_x dx = 0
     n0, sx, x0, sxi, xi0 = map(float, sys.argv[3:8])
     from scipy.special import erf

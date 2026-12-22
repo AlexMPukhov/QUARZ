@@ -57,6 +57,9 @@ max relative difference openPMD vs native: 0.00e+00
 ALL PASS
  uniform openPMD grid vs interpolated native data (expected round-off):
 max relative difference openPMD vs native: 4.12e-16
+ geometry xyz, cartesian meshes (x, y, z) with a laser and an ionized gas vs native files, native x nodes and uniform x (expected round-off):
+max relative difference openPMD vs native: 2.02e-16
+max relative difference openPMD vs native: 4.87e-15
  2 MPI ranks vs serial (expected 0):
 out_opmd_uni vs out_opmd_p2: iterations [0, 2, 4], max rel diff 0.00e+00
  2 MPI ranks vs serial, native nodes (expected 0):
@@ -676,3 +679,40 @@ QUARZ M = 1 (dt = 5):  t   max|x_c| QUARZ / linear 3D   L2 rel. diff x_c(xi)   m
   bit-identical (axis fields): OK;  within 1e-08 (beamlog): OK
  restart (laser, particle witness), serial:
   8 output files of the restarted run vs the uninterrupted run: max rel. difference 0.00e+00  OK
+== 39. geometry xyz: ionization, scattering, trapping, LASY files (openPMD output: section 10) ==
+ no plasma, off-centre bunch between two walls: y-averaged E_x vs the exact field between two plates (planar; xyz):
+  largest |E_x - exact| over all slices 5.4e-04 of the peak field; largest change of E_x/n_b between slices 9.0e-15
+  largest |E_x - exact| over all slices 5.4e-04 of the peak field; largest change of E_x/n_b between slices 8.8e-15
+ field (ADK) ionization of He by an elliptic bunch vs an independent ADK in the stored fields:
+  He: ionized charge code 4.88281e-03, expected 4.88873e-03 +- 8.3e-06 (statistics of whole particles): -0.72 sigma (-1.2e-03)
+    expected <z>: |x| < 0.5, |y| < 1: 0.9819; |x| < 0.5, |y| > 1: 0.4711; |x| > 0.5, |y| < 1: 1.0889
+ laser ionization of N (a0 = 0.1, wide spot, polarization at 0.5 rad to x) vs cycle-resolved ADK and test particles:
+  <z>(xi): largest |code - cycle-resolved| 0.030 (final 5.0000 vs 5.0000); <p_perp^2> of the born electrons / test particles 0.993; direction of p_perp 0.5000 rad (laser.pol_angle = 0.5)
+ beam impact ionization of Ar (elliptic 400 GeV proton bunch) vs 1 - exp(-sigma int n_b): rigid Gaussian, flat top in y, macro-particles (cut at 3 sigma: charge -0.8 %):
+  ionized fraction at the centre: code 9.9265e-03, analytic 9.9897e-03; total charge -6.4e-04; rms difference over the nodes 4.5e-03
+  ionized fraction at the centre: code 9.9636e-03, analytic 9.9897e-03; total charge -4.1e-04; rms difference over the nodes 4.5e-03
+  ionized fraction at the centre: code 9.8725e-03, analytic 9.9897e-03; total charge -7.8e-03; rms difference over the nodes 1.1e-02
+ electron-impact ionization of Xe by mono-energetic electrons vs Lotz's formula (as section 23a):
+  E = 100.16 eV, sigma(Xe -> +1) = 4.8809e-16 cm^2;  electron density (lab) code 9.99556e+12, expected 1.00039e+13 cm^-3
+  ionized fraction code / expected:  xi = -250: 1.2557e-04 / 1.2892e-04   xi = -500: 2.5525e-04 / 2.5731e-04   xi = -1000: 5.1268e-04 / 5.1405e-04   (max rel. diff 2.6e-02)
+ ionization losses of an elliptic pulse (H, a0 = 0.012): laser energy vs the sum over the born electrons:
+  losses on: dW/W = -1.9638e-03, predicted -1.9670e-03 (4887 births): ratio - 1 = -1.6e-03; losses off: +1.4360e-03, quiver energy gained +1.4286e-03: +5.2e-03  OK
+ Coulomb scattering in a plasma slab |y| < 4 (n = 0 at the ends of the period) vs planar, uniform plasma (statistical error ~ 1 %):
+  growth of <p_x^2>, <p_y^2>: planar 7.0053e-04, 6.9591e-04; xyz 6.9801e-04, 7.0070e-04 (ratios 0.996, 1.007)  OK [verdict]
+ trapping: plasma electrons beyond gamma/Delta = 3, wake uniform in y vs planar (one row in y = the planar particles):
+  286 particles in planar, 16 times as many in xyz; largest difference: charge per unit y 0.0e+00, x 5.3e-13, xi 8.0e-15, px 9.5e-14, pz 1.8e-13
+ ionization injection (trap.in, round driver and laser), 10 steps, vs RZ:
+  1446 electrons converted per step at gamma 3.67: smallest H = 0.16117, 1 - max psi = 0.16090; after 10 steps gamma 5.27, H of these electrons changed by rms 1.2e-03, max 1.5e-03
+  RZ:  charge 1.4972e-03, <gamma> 4.7525, <xi> -7.3771, sigma_x 0.1302, sigma_y 0.1308 (8181 particles; random azimuths) [verdict]
+  xyz: charge 1.4802e-03, <gamma> 4.4580, <xi> -7.3648, sigma_x 0.1404, sigma_y 0.1383 (15913 particles); charge ratio 0.9886
+ a round pulse from a LASY file (one Rayleigh length before its focus), thetaMode and cartesian file, vs RZ:
+  t = 0, round driver, xyz vs RZ (rms difference / rms field, s <= 8, r < 6): Ez along x 4.4e-03, along y 4.6e-03; psi along x 4.3e-03, along y 4.6e-03; W along x 1.6e-02, along y 4.6e-03; a^ along x 3.7e-05, along y 3.3e-05 (max); max|Ez| on the axis 0.0000 (RZ 0.0000)
+  t = 0, round driver, xyz vs RZ (rms difference / rms field, s <= 8, r < 6): Ez along x 4.4e-03, along y 4.6e-03; psi along x 4.3e-03, along y 4.6e-03; W along x 1.6e-02, along y 4.6e-03; a^ along x 3.7e-05, along y 3.3e-05 (max); max|Ez| on the axis 0.0000 (RZ 0.0000)
+  t = 40, round driver, xyz vs RZ (rms difference / rms field, s <= 8, r < 6): Ez along x 1.0e-02, along y 1.0e-02; psi along x 9.6e-03, along y 9.7e-03; W along x 3.4e-02, along y 1.2e-02; a^ along x 2.0e-03, along y 2.0e-03 (max); max|Ez| on the axis 0.0000 (RZ 0.0000)
+ restart (ionization, laser losses, trapped beam with beam loading), serial:
+  11 output files of the restarted run vs the uninterrupted run: max rel. difference 0.00e+00  OK
+ the same, 3 MPI ranks vs serial:
+  axis     max rel diff 0.00e+00  (axis_000000.txt col 0)
+  beamlog  max rel diff 3.78e-13  (beams.txt col 7)
+  dumps    max rel diff 0.00e+00  (beam_driver_000000.bin:x)
+  fields   max rel diff 0.00e+00  (fields_000000.bin:psi)

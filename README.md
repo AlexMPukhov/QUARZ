@@ -2163,12 +2163,12 @@ every harmonic, the Green's function of ∂²/∂x² − (1 + k²) between walls
 | test | result |
 |---|---|
 | No plasma, off-centre bunch between two walls (`planar` and `xyz`): y-averaged E_x vs the exact field between two plates | 5.4·10⁻⁴ of the peak (Δx = 0.05); E_x/n_b equal in all slices to 10⁻¹⁴ (before the correction the peak field was wrong by up to a factor of 2.7) |
-| Field ionization of He by an elliptic bunch vs an independent ADK integration in the stored fields | ionized charge @ADK@ |
+| Field ionization of He by an elliptic bunch vs an independent ADK integration in the stored fields | ionized charge 4.8828·10⁻³ vs 4.8887·10⁻³ (−0.7 σ of the finite number of particles) |
 | Laser ionization of N to N⁵⁺, polarization at 0.5 rad to x, vs a cycle-resolved ADK calculation and test particles | ⟨z⟩(ξ) within 0.030, final 5.0000; ⟨p⊥²⟩ of the new electrons 0.993 of the test particles; direction 0.5000 rad |
 | Impact ionization of Ar by an elliptic 400 GeV proton bunch vs 1 − exp(−σ∫n_b) | total charge −6·10⁻⁴ (Gaussian), −4·10⁻⁴ (flat top in y); macro-particles −7.8·10⁻³, of which −8·10⁻³ is the bunch cut at 3σ |
 | Electron-impact ionization of Xe (100 eV) vs Lotz's formula | ionized fraction at the end −2.7·10⁻³ (statistics) |
 | Ionization losses of an elliptic pulse in H: laser energy vs the sum over the born electrons | −1.9638·10⁻³ vs −1.9670·10⁻³ (−1.6·10⁻³); without the losses the quiver energy is gained, +5·10⁻³ |
-| Coulomb scattering in a slab \|y\| < 4, empty at the ends of the period, vs a uniform plasma in `planar` | growth of ⟨p_x²⟩, ⟨p_y²⟩: ratios 1.001, 0.993 (statistics ~1 %) |
+| Coulomb scattering in a slab \|y\| < 4, empty at the ends of the period, vs a uniform plasma in `planar` | growth of ⟨p_x²⟩, ⟨p_y²⟩: ratios within 1 % of 1 (statistics ~1 %) |
 | Trapping in a wake uniform in y vs `planar` | same particles in every row; x, ξ, p to 10⁻¹² |
 | Ionization injection (He, round driver and laser), 10 steps, vs RZ, Δξ = 0.04 → 0.02 (Δx = 0.03 → 0.02) | trapped charge 0.989 → 0.993 of RZ, ⟨γ⟩ 4.46 → 4.73 (RZ 4.75), σ_x 0.140 → 0.131 (RZ 0.13); H = γ − p_z − ψ of the first electrons conserved to 1.2·10⁻³ |
 | LASY file of a round pulse one Rayleigh length before its focus, `thetaMode` and cartesian, vs RZ | envelope 4·10⁻⁵ of the peak at the start, 2·10⁻³ at the focus in a plasma of density 0.01 |
