@@ -1299,7 +1299,7 @@ sec40() {
     echo " the same with laser.second_derivative = on:"; python3 laser_dispersion_check.py out_disp_on 3 2
     if [ -n "$MPIRUN" ]; then
         OMP_NUM_THREADS=1 $MPIRUN 3 $QS $D laser.second_derivative=on output.dir=out_disp_p > /dev/null 2>&1
-        echo " the same, 3 MPI ranks vs serial (expected: 0):"; python3 cmp_fields.py out_disp_on out_disp_p || true
+        echo " the same, 3 MPI ranks vs serial (expected: 0):"; python3 cmp_runs.py out_disp_on out_disp_p 1e-10 || true
     fi
     rm -rf out_disp_*
 }
