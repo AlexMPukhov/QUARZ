@@ -74,6 +74,12 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
     else if (xs == "euler") xi_scheme_ = 2;
     else throw std::runtime_error("laser.xi_scheme must be trapezoid, bdf2 or euler");
 
+    // laser.second_derivative = on: the second derivative along s = z (Laser.hpp), off by default (bit-identical)
+    d2_ = cfg.get_bool("laser.second_derivative", false);
+    if (d2_ && (slab_ || nl_ > 0 || grid.periodic()))
+        throw std::runtime_error("laser.second_derivative: only with the axisymmetric or planar envelope (no laser.m_max, no xyz, no periodic box)");
+    if (d2_ && xi_scheme_ == 0) throw std::runtime_error("laser.second_derivative needs laser.xi_scheme = bdf2 or euler");
+
     (void)t0;
     // Laguerre-Gaussian vortex LG_0l (laser.l = l >= 1): a = Re[a^(r) e^{i l theta} e^{-i k0 xi}], so |a^|^2 and the
     // plasma response stay axisymmetric and the envelope obeys the same equation with grad_perp^2 -> L_l = L_0 - l^2/r^2.
@@ -88,8 +94,8 @@ Laser::Laser(const Config& cfg, const RadialGrid& grid, const FieldSolver& solve
     a_ = View3D("laser.a", KL, Mn_, 2 * nmod_);
     an_ = View3D("laser.an", KL, Mn_, 2 * nmod_);
     pond_ = View3D("laser.pond", KL, slab_ ? M * grid.ny : M, nl_ > 0 || slab_ ? 4 * (2 * np_ + 1) : 3);
-    guard_ = View3D("laser.guard", 4, Mn_, 2 * nmod_);
-    carry_ = View3D("laser.carry", 2, Mn_, 2 * nmod_);
+    guard_ = View3D("laser.guard", d2_ ? 6 : 4, Mn_, 2 * nmod_);
+    carry_ = View3D("laser.carry", d2_ ? 4 : 2, Mn_, 2 * nmod_);
     if (slab_) setup_xyz();
     if (nl_ > 0) {
         lma_ = View2D("laser.lma", nl_ + 1, M); lmb_ = View2D("laser.lmb", nl_ + 1, M); lmc_ = View2D("laser.lmc", nl_ + 1, M);
@@ -364,6 +370,7 @@ std::string Laser::description() const {
     std::snprintf(b, sizeof(b), "Laser envelope: k0 = omega0/omega_p = %g, %s polarisation (%s, %s)",
                   k0_, circular_ ? "circular" : "linear", m, xsn[xi_scheme_]);
     std::string s = b;
+    if (d2_) s += "\n  second derivative of the envelope along s = z kept (laser.second_derivative); the steps are planes z = s";
     s += !losses_ ? "\n  ionization losses: off (laser.ionization_losses = 0)"
          : loss_ip_ ? "\n  ionization losses: on (ionization energy, birth quiver and drift energy taken from the laser)"
                     : "\n  ionization losses: on without Ip (birth quiver and drift energy; laser.ionization_potential_loss = 0)";
@@ -384,7 +391,7 @@ void Laser::set_guard(const double* p) {
     const int M = static_cast<int>(ploss_.extent(0));
     size_t o = 0;
     const int nc = 2 * nmod_;
-    for (int l = 0; l < 4; ++l)
+    for (int l = 0; l < static_cast<int>(guard_.extent(0)); ++l)
         for (int j = 0; j < Mn_; ++j)
             for (int c = 0; c < nc; ++c) h(l, j, c) = p[o++];
     Kokkos::deep_copy(guard_, h);
@@ -401,7 +408,7 @@ void Laser::get_guard(std::vector<double>& buf) const {
     for (int d = 2; d >= 1; --d)
         for (int j = 0; j < Mn_; ++j)
             for (int c = 0; c < nc; ++c) buf.push_back(ha(KL - d, j, c));
-    for (int l = 0; l < 2; ++l)
+    for (int l = 0; l < static_cast<int>(carry_.extent(0)); ++l)
         for (int j = 0; j < Mn_; ++j)
             for (int c = 0; c < nc; ++c) buf.push_back(hc(l, j, c));
     auto hl = Kokkos::create_mirror_view_and_copy(HostSpace(), ploss_);   // losses of the last local slice
@@ -456,6 +463,7 @@ void Laser::advance_slice(int kl, const MScalar& chis) {
     const Real dxi = box_.dxi, dt = dt_, k0 = k0_;
     const bool first = (kl == 0);
     const int scheme = xi_scheme_;
+    const bool d2 = d2_;
     const bool axis0 = (l_ > 0) || (grid_.planar && grid_.xb == XBoundary::Wall);   // a^ = 0 at a planar wall too
     const bool per = grid_.periodic();
     auto sw = sw_;
@@ -472,6 +480,17 @@ void Laser::advance_slice(int kl, const MScalar& chis) {
         const Real s0 = Real(2) / (dt * dxi);
         const Real s1 = cd * s0, s2 = Real(4) / dt;
         const Cx alpha{s1, -s2 * k0};   // trapezoid: 8/(dt dxi) - 4 i k0 / dt
+        // laser.second_derivative (Laser.hpp):  D X = -(dt/2) H (a^n + X/2) + V/4,  D V = H X,  D = i k0 - d/dxi.
+        // With D X_k = dd X_k + (c1 X_{k-1} + c2 X_{k-2}) / (2 dxi) and V_k eliminated:
+        //     [alpha - beta H] X_k = 2 H a^n + hist(X) + hV / (dt dd),   beta = 1 - 1/(dt dd),   hV = hist part of D V,
+        //     V_k = (H X_k - hV) / dd.   Off: beta = 1, hV = 0.
+        const Cx dd{-cd * Real(0.5) / dxi, k0};
+        const Cx beta = d2 ? csub(Cx{Real(1), Real(0)}, cdiv(Cx{Real(1) / dt, Real(0)}, dd)) : Cx{Real(1), Real(0)};
+        auto hV = [&](int j) -> Cx {
+            const Cx v1 = first ? Cx{g(4, j, 0), g(4, j, 1)} : Cx{carry(2, j, 0), carry(2, j, 1)};
+            const Cx v2 = first ? Cx{g(5, j, 0), g(5, j, 1)} : Cx{carry(3, j, 0), carry(3, j, 1)};
+            return cscale(Real(0.5) / dxi, cadd(cscale(c1, v1), cscale(c2, v2)));
+        };
         // H = L - chi + i chi_i at node j: chi_i = P / (k0 <a^2>) absorbs the ionization losses P of the previous slice
         auto Hd = [&](int j, Real bj) -> Cx {
             Real ci = 0;
@@ -577,12 +596,21 @@ void Laser::advance_slice(int kl, const MScalar& chis) {
             // [8/(dt dxi) - 4 i k0/dt - H] X_k = 8/(dt dxi) X_{k-1} + 4/dt G_{k-1} + 2 H a^n_k
             const Cx hist = scheme == 0 ? cadd(cscale(c1 * s0, Xp(j)), cscale(s2, Gp(j)))
                                         : cadd(cscale(c1 * s0, Xp(j)), cscale(c2 * s0, Gp(j)));
-            const Cx rhs = cadd(hist, cscale(Real(2), Ha));
-            const Cx diag = csub(alpha, hd);
-            const Real low = -aj, up = -cj;
-            const Cx m = csub(diag, cscale(low, cprev));
-            const Cx cpj = cdiv(Cx{up, Real(0)}, m);
-            const Cx dpj = cdiv(csub(rhs, cscale(low, dprev)), m);
+            Cx rhs = cadd(hist, cscale(Real(2), Ha));
+            Cx m, cpj, dpj;
+            if (d2) {
+                rhs = cadd(rhs, cdiv(cscale(Real(1) / dt, hV(j)), dd));
+                const Cx low = cscale(-aj, beta), up = cscale(-cj, beta);
+                m = csub(csub(alpha, cmul(beta, hd)), cmul(low, cprev));
+                cpj = cdiv(up, m);
+                dpj = cdiv(csub(rhs, cmul(low, dprev)), m);
+            } else {
+                const Cx diag = csub(alpha, hd);
+                const Real low = -aj, up = -cj;
+                m = csub(diag, cscale(low, cprev));
+                cpj = cdiv(Cx{up, Real(0)}, m);
+                dpj = cdiv(csub(rhs, cscale(low, dprev)), m);
+            }
             cpr(j) = cpj.re; cpi(j) = cpj.im; dpr(j) = dpj.re; dpi(j) = dpj.im;
             cprev = cpj; dprev = dpj;
         }
@@ -596,6 +624,21 @@ void Laser::advance_slice(int kl, const MScalar& chis) {
         }
         // carry for the next slice: X and G = i k0 X + (dt/4) H (X + 2 a^n); then a^(n+1) = a^n + X
         auto Y = [&](int j) -> Cx { return Cx{an(kl, j, 0) + Real(2) * a(kl, j, 0), an(kl, j, 1) + Real(2) * a(kl, j, 1)}; };
+        if (d2) {   // V_k = (H X_k - hV) / dd; carry(2, 3) = (V_k, V_{k-1})
+            auto X = [&](int j) -> Cx { return Cx{an(kl, j, 0), an(kl, j, 1)}; };
+            for (int j = 0; j <= N; ++j) {
+                const Cx vp = first ? Cx{g(4, j, 0), g(4, j, 1)} : Cx{carry(2, j, 0), carry(2, j, 1)};
+                Cx V{0, 0};
+                if (j < N && !(axis0 && j == 0)) {
+                    Cx HX = cmul(Hd(j, lb(j)), X(j));
+                    if (j > 0) HX = cadd(HX, cscale(la(j), X(j - 1)));
+                    HX = cadd(HX, cscale(lc(j), X(j + 1)));
+                    V = cdiv(csub(HX, hV(j)), dd);
+                }
+                carry(3, j, 0) = vp.re; carry(3, j, 1) = vp.im;
+                carry(2, j, 0) = V.re; carry(2, j, 1) = V.im;
+            }
+        }
         if (scheme != 0) {   // bdf2 / euler: carry = (X_k, X_{k-1})
             for (int j = 0; j <= N; ++j) {
                 const Cx xp = Xp(j);
