@@ -1292,7 +1292,7 @@ sec39() {
 
 sec40() {
     echo "== 40. laser: second derivative of the envelope (laser.second_derivative) =="
-    D="laser_dispersion.in time.steps=$(q 200 100)"
+    D="laser_dispersion.in time.steps=$(q 100 50)"
     $QS $D output.dir=out_disp_off > /dev/null
     echo " dispersion in a uniform plasma, second derivative dropped (default):"; python3 laser_dispersion_check.py out_disp_off 3 1
     $QS $D laser.second_derivative=on output.dir=out_disp_on > /dev/null

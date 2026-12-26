@@ -538,6 +538,16 @@ frequency shift (depletion).
   `laser.xi_scheme = trapezoid | euler` selects the others; all give the same
   results in `benchmarks/quickpic_laser` (Euler is first order). Differences
   towards the back of the box, or a wrong sign of ∇⊥², are unstable.
+- **Second derivative kept** (`laser.second_derivative = on`, default off; m = 0 envelope with BDF2 or Euler). The
+  steps are then planes z = s, and the equation is ∂_s²â + 2D∂_sâ + Hâ = 0 with D = ik₀ − ∂_ξ, H = ∇⊥² − χ. The code solves
+  its forward wave to the next order, ∂_sâ = −(2D − (2D)⁻¹H)⁻¹Hâ:
+  - light of frequency ω gets the index (4 + 3χ)/(4 + χ) (exact: (1 + χ)^{1/2}; without the term: 1 + χ/2);
+    here χ = −1/ω². This matters for strongly red-shifted light, ω of a few ω_p;
+  - in the code: DX = −(Δs/2)H(â + X/2) + V/4, DV = HX, one more stored field per slice and still one tridiagonal solve;
+  - both roots of the march in ξ are damped. The backward wave stays outside the model, and light with
+    k⊥ close to 2ω is not described (as in GEM-PIC-RZ);
+  - with the density and the drive constant in s the steps in t and in z are the same thing without this term. With it,
+    compare with planes z = s, not with snapshots at fixed t. Do not combine it with beams that are compared at fixed t.
 - **Ponderomotive force on plasma particles:** with ⟨a²⟩ = |â|²/2 (linear
   polarization; |â|² for circular):
   - γ = (1 + p⊥² + q̂²⟨a²⟩ + Δ²)/(2Δ);
@@ -1355,6 +1365,7 @@ Errors name the position, e.g. `parser: unknown symbol 'q' … at position 2 in 
 | `laser.angle_x`, `laser.angle_y` | 0 | propagation angles (rad) to the z axis: â × exp(ik₀(θ_x X + θ_y Y)) (comb: every line with its wavenumber k₀ + κ_q), the centroid moves by θ_x t, θ_y t (paraxial; needs `laser.m_max` ≥ 1) |
 | `laser.picard` | 2 | Jacobi sweeps per slice for the coupling of the laser modes by χ_k, k ≠ 0 |
 | `laser.xi_scheme` | `bdf2` | ξ discretization of the envelope march: `bdf2` (second order, weakly dissipative, as in QuickPIC; default since 2026-11-10), `trapezoid` (neutral, second order; the earlier default), `euler` (first order) |
+| `laser.second_derivative` | off | keep the second derivative of the envelope along s = z (forward wave to the next order; section 1, "Laser driver"); not with `laser.m_max`, xyz, periodic boxes or the trapezoid |
 | `laser.file` | — | LASY file (instead of `laser.a0`, `w0`, `L0`, `focus`, `polarization`); needs HDF5 ≥ 1.12 and `units.n0_cm3` |
 | `laser.file_z` | 0 | distance from the pulse centre at t = 0 to the file's plane (1/k_p; > 0: the pulse still travels to it) |
 | `laser.file_t_center_fs` | centroid | file time (fs) placed at `laser.xi0` |
