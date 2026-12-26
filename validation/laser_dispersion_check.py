@@ -16,7 +16,9 @@ d, k0, model = sys.argv[1], float(sys.argv[2]), int(sys.argv[3])
 F = [read_fields(f) for f in sorted(glob.glob(d + "/fields_*.bin"))]
 r = np.asarray(F[0]["r"]); x = -np.asarray(F[0]["xi"]); R = r[-1]          # x = t - z
 w = np.arange(2.0, 5.01, 0.25)
-E = np.exp(1j * np.outer(w - k0, x))
+# smooth cut over the last 6 / k_p: slow light (w close to K/2) reaches the end of the box; a sharp cut would spread it over the spectrum
+W = np.where(x > x.max() - 6, np.cos(np.pi / 12 * (x - x.max() + 6)) ** 2, 1.0)
+E = np.exp(1j * np.outer(w - k0, x)) * W
 for n in (1, 4):
     kp = jn_zeros(0, n)[-1] / R; K2 = 1 + kp ** 2
     A = np.array([E @ ((f["a_re"] + 1j * f["a_im"]) @ (j0(kp * r) * r)) for f in F])

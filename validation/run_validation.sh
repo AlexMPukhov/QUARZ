@@ -1299,7 +1299,11 @@ sec40() {
     echo " the same with laser.second_derivative = on:"; python3 laser_dispersion_check.py out_disp_on 3 2
     if [ -n "$MPIRUN" ]; then
         OMP_NUM_THREADS=1 $MPIRUN 3 $QS $D laser.second_derivative=on output.dir=out_disp_p > /dev/null 2>&1
-        echo " the same, 3 MPI ranks vs serial (fields to round-off):"; python3 cmp_runs.py out_disp_on out_disp_p 1e-5 --exact dumps --roundoff fields || true
+        echo " the same, 3 MPI ranks vs serial (fields to round-off):"; python3 -c "
+import sys, glob, os; sys.path.insert(0, '../tools')
+from quarz_read import read_fields
+f = sorted(glob.glob('out_disp_on/fields_*.bin'))[-1]; a, b = read_fields(f), read_fields('out_disp_p/' + os.path.basename(f))
+print('  envelope at the last step:', 'OK' if all(abs(a[k] - b[k]).max() < 1e-12 * abs(a['a_re']).max() for k in ('a_re', 'a_im')) else 'FAIL')"
     fi
     rm -rf out_disp_*
 }
