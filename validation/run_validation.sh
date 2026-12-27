@@ -2,7 +2,7 @@
 # Validation suite of QUARZ (results quoted in README §7).
 #
 # usage: cd validation && ./run_validation.sh [options] [sections]
-#   sections   numbers 1..39 (default: all)
+#   sections   numbers 1..40 (default: all)
 #   -q         quick mode: reduced sizes, ~2-3 min on 2 cores (regression test after code changes)
 #   -j N       run N sections in parallel (OpenMP threads are split between them)
 #   -c         compare with the stored reference (reference_full.txt / reference_quick.txt):
@@ -15,7 +15,7 @@ cd "$(dirname "$0")"
 QS=../build/quarz; QUICK=0; JOBS=1; CMP=0; UPD=0
 while getopts "qj:cx:u" o; do case $o in q) QUICK=1;; j) JOBS=$OPTARG;; c) CMP=1;; x) QS=$OPTARG;; u) UPD=1;; *) exit 2;; esac; done
 shift $((OPTIND-1))
-SECTIONS=${*:-$(seq 1 39)}
+SECTIONS=${*:-$(seq 1 40)}
 export OMP_PROC_BIND=${OMP_PROC_BIND:-false}
 NCORES=$(nproc); export OMP_NUM_THREADS=${OMP_NUM_THREADS:-$(( NCORES / JOBS > 0 ? NCORES / JOBS : 1 ))}
 MPIRUN=""; if command -v mpirun > /dev/null 2>&1; then MPIRUN="mpirun --oversubscribe -np"; [ "$(id -u)" = "0" ] && MPIRUN="mpirun --allow-run-as-root --oversubscribe -np"; fi
@@ -1288,6 +1288,24 @@ sec39() {
         echo " the same, 3 MPI ranks vs serial:"; python3 cmp_runs.py out_3i_rA out_3i_rP 1e-10 || true
     fi
     rm -rf out_3i_*
+}
+
+sec40() {
+    echo "== 40. laser: second derivative of the envelope (laser.second_derivative) =="
+    D="laser_dispersion.in time.steps=$(q 100 50)"
+    $QS $D output.dir=out_disp_off > /dev/null
+    echo " dispersion in a uniform plasma, second derivative dropped (default):"; python3 laser_dispersion_check.py out_disp_off 3 1
+    $QS $D laser.second_derivative=on output.dir=out_disp_on > /dev/null
+    echo " the same with laser.second_derivative = on:"; python3 laser_dispersion_check.py out_disp_on 3 2
+    if [ -n "$MPIRUN" ]; then
+        OMP_NUM_THREADS=1 $MPIRUN 3 $QS $D laser.second_derivative=on output.dir=out_disp_p > /dev/null 2>&1
+        echo " the same, 3 MPI ranks vs serial (fields to round-off):"; python3 -c "
+import sys, glob, os; sys.path.insert(0, '../tools')
+from quarz_read import read_fields
+f = sorted(glob.glob('out_disp_on/fields_*.bin'))[-1]; a, b = read_fields(f), read_fields('out_disp_p/' + os.path.basename(f))
+print('  envelope at the last step:', 'OK' if all(abs(a[k] - b[k]).max() < 1e-12 * abs(a['a_re']).max() for k in ('a_re', 'a_im')) else 'FAIL')"
+    fi
+    rm -rf out_disp_*
 }
 
 MODE=$(q full quick); TMP=$(mktemp -d); T0=$(date +%s)

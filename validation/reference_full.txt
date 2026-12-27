@@ -1,4 +1,3 @@
-gcc (GCC) 15.3.0
 == 1. linear wake vs Green's function (n_b = 0.001) ==
 uniform dr=0.01         : max|Ez|=3.5004e-04  rel.err Ez(r=0)=1.261e-03  psi(0)=6.393e-04  (Er-Bth)(r=0.5)=2.108e-03
 stretched 0.002 -> 0.05 : max|Ez|=3.5004e-04  rel.err Ez(r=0)=1.179e-03  psi(0)=3.740e-04  (Er-Bth)(r=0.5)=1.595e-03
@@ -720,3 +719,12 @@ QUARZ M = 1 (dt = 5):  t   max|x_c| QUARZ / linear 3D   L2 rel. diff x_c(xi)   m
   beamlog  max rel diff 3.78e-13  (beams.txt col 7)
   dumps    max rel diff 0.00e+00  (beam_driver_000000.bin:x)
   fields   max rel diff 0.00e+00  (fields_000000.bin:psi)
+== 40. laser: second derivative of the envelope (laser.second_derivative) ==
+ dispersion in a uniform plasma, second derivative dropped (default):
+  k_perp = 0.240: phase rate vs exact, largest relative error 7.1e-02 (w = 2), 3.0e-02 (w = 3), 1.1e-02 (w = 5); vs the model 3.5e-04; |amplitude ratio - 1| <= 8.6e-04
+  k_perp = 1.179: phase rate vs exact, largest relative error 1.8e-01 (w = 2), 7.3e-02 (w = 3), 2.6e-02 (w = 5); vs the model 2.0e-03; |amplitude ratio - 1| <= 2.6e-03
+ the same with laser.second_derivative = on:
+  k_perp = 0.240: phase rate vs exact, largest relative error 5.6e-03 (w = 2), 1.1e-03 (w = 3), 5.7e-04 (w = 5); vs the model 4.5e-04; |amplitude ratio - 1| <= 2.5e-03
+  k_perp = 1.179: phase rate vs exact, largest relative error 3.8e-02 (w = 2), 6.9e-03 (w = 3), 1.7e-03 (w = 5); vs the model 3.3e-03; |amplitude ratio - 1| <= 1.8e-02
+ the same, 3 MPI ranks vs serial (fields to round-off):
+  envelope at the last step: OK

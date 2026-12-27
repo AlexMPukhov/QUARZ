@@ -38,7 +38,18 @@
 // azimuthal gradient. The ionization losses act as an absorbing chi_0 (azimuthal average). laser.m_max = 0: the
 // m = 0 code above, unchanged (bit-identical).
 // Limitations: the d/dxi discretisation is accurate while the local wavenumber stays close to k0
-// (|k - k0| dxi << 1); no second time derivative (no backward-propagating light).
+// (|k - k0| dxi << 1); no second time derivative (no backward-propagating light) unless laser.second_derivative = on.
+//
+// Second derivative (laser.second_derivative = on, default off; m = 0 envelope, bdf2 or euler). With the steps read as
+// planes z = s (t and s give the same equation when the second derivative is dropped) the full wave equation is
+//     d2a/ds2 + 2 D da/ds + H a = 0,   D = i k0 - d/dxi,  H = grad_perp^2 - chi.
+// Its forward wave to the next order (one step of the continued fraction, Pade [1/1] of the square root) is
+//     da/ds = -(2 D - (2 D)^-1 H)^-1 H a,
+// so that light of frequency w in a plasma has the index (4 + 3 chi)/(4 + chi), chi = -1/w^2 (the exact index is
+// sqrt(1 + chi), without the term 1 + chi/2). Written for the increment X with an auxiliary field V:
+//     D X = -(ds/2) H (a + X/2) + V/4,   D V = H X :
+// both are marched from the head of the box like the envelope itself (both roots are damped in xi), with one
+// tridiagonal solve per slice. No backward wave.
 #pragma once
 
 #include "Beam.hpp"
@@ -76,12 +87,13 @@ public:
     // slice k0-1 (applied at k0): (8 (2L + 1) + 1) M doubles (9 M for L = 0; xyz: 8 (2K + 1) M + ny M)
     void set_guard(const double* p);
     void get_guard(std::vector<double>& buf) const;   // the same for the last local slices
-    size_t guard_size() const { return 8 * static_cast<size_t>(nmod_) * static_cast<size_t>(Mn_) + ploss_.extent(0); }
+    size_t guard_size() const { return (d2_ ? 12 : 8) * static_cast<size_t>(nmod_) * static_cast<size_t>(Mn_) + ploss_.extent(0); }
 
     // laser.ionization_losses (default on): the ionization of slice k adds to loss() the energy per unit volume and
     // unit xi that the laser must give (PlasmaSpecies::ionize); the advance of slice k+1, where the new electrons
     // first enter chi, removes it with an absorbing (imaginary) susceptibility  chi -> chi - i P / (k0 <a^2>),
     // which takes  d(k0^2 <a^2>)/dt = -P  from the cycle-averaged laser energy density. Empty view when off.
+    bool second_derivative() const { return d2_; }
     const View1D& loss() const { return ploss_; }
     bool losses() const { return losses_; }
 
@@ -157,10 +169,11 @@ private:
     std::vector<std::string> comb_info_;   // laser.comb_a: the comb lines for the run summary
     int l_ = 0;          // laser.l: azimuthal index of an LG_0l vortex, a^ e^{i l theta} (0 = Gaussian)
     int xi_scheme_ = 1;  // laser.xi_scheme: 0 trapezoid, 1 bdf2 (default), 2 euler (backward differences)
+    bool d2_ = false;    // laser.second_derivative
     View3D a_, an_;      // (KL, M, 2): envelope at time n and n+1
     View3D pond_;        // (KL, M, 3)
     View3D guard_;       // (4, M, 2): [a^n at k0-2, a^n at k0-1, X(k0-1), G(k0-1)] from the upstream rank
-    View3D carry_;       // (2, M, 2): X, G of the previous slice (bdf2/euler: X_{k-1}, X_{k-2})
+    View3D carry_;       // (2, M, 2): X, G of the previous slice (bdf2/euler: X_{k-1}, X_{k-2}; second_derivative: also V_{k-1}, V_{k-2})
     bool losses_ = true; // laser.ionization_losses
     bool loss_ip_ = true;// laser.ionization_potential_loss (read by the ionizable species; here for the run summary)
     View1D ploss_;       // (M; xyz: the nodes of all planes): ionization losses of the previous slice (energy per volume and xi), consumed by advance_slice
