@@ -351,6 +351,8 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
     if (P == 1 && fresh_beams)
         beamlog_ << "# beam step t alive npart charge gamma_mean gamma_rms xi_mean xi_rms r_rms emit_nx"
                     " x_mean y_mean emit_ny sigma_x sigma_y\n";
+    trajfile_.resize(species_.size());
+    setup_diagnostics();
     bool any_products = false;
     for (int d : decay_beam_) any_products = any_products || d >= 0;
     if (any_products) {
@@ -910,6 +912,7 @@ void Simulation::step_fields(const std::vector<double>& msg, size_t& off) {
         combine_sources(kl);
         solve_slice_fields();
         store_slice(kl);
+        slice_diagnostics(kl);
         if (eit_.T > 0) {   // electron impact: rates of the projectile electrons of this slice
             Kokkos::deep_copy(eimp_, 0.0);
             for (int s : ei_proj_) species_[s]->deposit_eimpact(eimp_, eit_);
@@ -942,6 +945,7 @@ void Simulation::step_fields(const std::vector<double>& msg, size_t& off) {
     }
     if (laser_) laser_->end_sweep();
     if (load_.on) finish_loading();
+    end_step_diagnostics();
     if (k0 + KL == K) {   // the last rank: plasma state at the end of the box
         for (size_t s = 0; s < ion_sp_.size(); ++s) species_[ion_sp_[s]]->charge_sums(ion_acc_[s][2], ion_acc_[s][3]);
         for (auto& sp : species_)
@@ -1842,7 +1846,7 @@ void Simulation::merge_partial_outputs() {
             std::string bname = leaf.substr(5);
             bname = bname.substr(0, bname.rfind('_'));
             size_t nc = 7;
-            for (const auto& b : beams_) if (b->name() == bname) nc = static_cast<size_t>(b->ncomp());
+            for (const auto& b : beams_) if (b->name() == bname) nc = static_cast<size_t>(b->ncomp_out());
             std::vector<double> all;
             for (int r = 0; r < P; ++r) {
                 std::ifstream in(base + ".part" + std::to_string(r), std::ios::binary);
@@ -1973,6 +1977,8 @@ void Simulation::run() {
         lost_total_ += lost;
 
         write_beam_output(n);
+        write_energy_diag(n);
+        write_extrema(n);
         if (laser_) write_laser_diag(n);
         if (!ion_sp_.empty()) write_ion_diag(n);
         write_decl_diag(n);
@@ -2013,10 +2019,20 @@ void Simulation::run() {
         if (!have_prev_) { dt_prev_ = cur_dt_; have_prev_ = true; }
         if (!last || chk) {
             const Real dkick = Real(0.5) * (dt_prev_ + cur_dt_), ddrift = cur_dt_;
+            if (any_sub_) {   // density for the betatron frequency: that of the adaptive time step
+                const double zh = zstep_ ? double(t_) : t_ - xi_head_;
+                const double dens = plasma_density_max(zh, zh + cur_dt_);
+                for (auto& b : beams_) {
+                    b->set_substep_density(dens);
+                    b->set_previous_fields(have_fprev_ ? fprev_ : View3D(), dt_prev_);
+                }
+            }
             std::vector<std::vector<double>> born(beams_.size());   // decay products of this step, per daughter beam
             std::vector<std::array<double, 6>> sec(beams_.size(), std::array<double, 6>{});   // decays of daughters in their birth step
             for (size_t b = 0; b < beams_.size(); ++b) {
+                beams_[b]->keep_weights();
                 beams_[b]->push(fld, dkick, ddrift, laser_ ? laser_->ponderomotive() : View3D(), diag, n);
+                after_push(b, n);
                 if (decay_beam_[b] >= 0) {
                     const int db = decay_beam_[b];
                     {
@@ -2039,6 +2055,11 @@ void Simulation::run() {
                     for (int c = 0; c < 8; c += 2) decaylog_ << " " << S[c] << " " << q * S[c + 1] + 0.0;   // (+ 0.0: no "-0")
                     decaylog_ << "\n";
                 }
+            }
+            if (any_sub_) {
+                if (fprev_.extent(0) == 0) fprev_ = View3D("fld_prev", fld.extent(0), fld.extent(1), fld.extent(2));
+                Kokkos::deep_copy(fprev_, fld);
+                have_fprev_ = true;
             }
             for (size_t b = 0; b < beams_.size(); ++b) {
                 beams_[b]->append_new(born[b]);   // after the push of the daughter beam: they are already at t_{n+1}
@@ -2080,8 +2101,9 @@ void Simulation::run() {
     if (spinlog_.is_open()) spinlog_.close();
     laserlog_.close();
     ionlog_.close();
+    finish_diagnostics();
     const double tmax = comm_.allreduce_max(total.seconds());
-    if (P > 1 && comm_.root()) merge_partial_outputs();
+    if (P > 1 && comm_.root()) { merge_partial_outputs(); merge_diagnostics(); }
     comm_.barrier();
     if (comm_.root() && (chk_every_ > 0 || chk_at_end_)) prune_checkpoints();
     if (comm_.root()) std::cout << "Total run time " << tmax << " s\n";

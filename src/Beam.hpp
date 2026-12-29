@@ -118,6 +118,27 @@ public:
     // (omega_beta^2 = (|q|/m) n / (2 gamma)); +inf for rigid beams or with <beam>.adaptive_dt = 0
     double min_gamma_eff(double gthr) const;
 
+    // sub-steps of slow particles (<beam>.substeps_per_betatron = N > 0): every particle divides the global step into
+    // as many steps as its own betatron period 2 pi / omega_beta, omega_beta^2 = (|q|/m) dens / (2 gamma), needs at
+    // N steps per period (and at most one slice of slip per sub-step), with the fields of the step kept.
+    // The momenta of such a beam live half a sub-step before the positions; h_ holds the length of that sub-step.
+    bool substeps() const { return sub_n_ > 0 && !rigid_; }
+    void set_substep_density(double dens) { sub_dens_ = dens; }
+    // fields of the previous step and its length (empty: none): the fields at the time of a sub-step are
+    // extrapolated linearly from the last two steps. Held fixed, they would make the push first order in the step
+    void set_previous_fields(const View3D& f, double dt) { fprev_ = f; fprev_dt_ = dt; }
+    // macro-particles that made more than one sub-step in the last push, and all sub-steps of that push
+    double substep_particles() const { return sub_stat_[0]; }
+    double substep_total() const { return sub_stat_[1]; }
+
+    // <beam>.lost_particles: particles that lost their weight in the last push, kLostCols doubles each:
+    // reason (1 radial wall, 2 behind the box, 3 ahead of the box, 4 removed inside: decay, v_z < time.vz_min),
+    // x y p_x p_y p_z xi w (w before the push); xi internal
+    bool record_lost() const { return record_lost_ && !rigid_; }
+    void keep_weights();                    // before the push
+    std::vector<double> lost_particles();   // after the push
+    static constexpr int kLostCols = 8;
+
     BeamDiag diagnostics(Real t) const;
     // weighted sums for (global) diagnostics: S[0] = sum w, S[1..15] moments, S[16] = live count
     std::array<double, 17> sums() const;
@@ -153,7 +174,9 @@ public:
     bool rigid() const { return rigid_; }
     bool analytic() const { return analytic_; }
     int  num_particles() const { return Np_; }
-    int  ncomp() const { return nc_; }              // packed doubles per particle (7, 10 with spin)
+    int  ncomp() const { return nc_; }              // packed doubles per particle (7, 10 with spin; + 2 with sub-steps)
+    int  ncomp_out() const { return spin_ ? 10 : 7; }   // columns of the particle outputs
+    std::vector<double> packed_out() const;         // live particles, ncomp_out() doubles each
     bool spin() const { return spin_; }
     Real anomalous() const { return anom_; }
     std::array<double, 4> spin_sums() const;        // sum w, sum w s_x, s_y, s_z (live particles)
@@ -243,7 +266,17 @@ private:
     bool spin_ = false;
     Real anom_ = 0;                 // anomalous magnetic moment a = (g - 2)/2
     double s0_[3] = {0, 0, 1};      // initial spin direction
-    int nc_ = 7;                    // doubles per packed particle: 7, or 10 with spin
+    int nc_ = 7;                    // doubles per packed particle: 7, or 10 with spin; + 2 with sub-steps
+    double sub_n_ = 0;              // <beam>.substeps_per_betatron (0: off)
+    int sub_max_ = 10000;           // <beam>.substeps_max: smallest sub-step = step / substeps_max
+    double sub_dens_ = 0;           // plasma density for omega_beta, n0
+    double sub_stat_[2] = {0, 0};
+    View3D fprev_;
+    double fprev_dt_ = 0;
+    double last_dt_ = 0;
+    View1D h_, lag_;                // length of the particle's last sub-step; time it still has to catch up (MPI)
+    bool record_lost_ = false;
+    View1D wkeep_;
     std::vector<View1D*> comps();
     std::vector<const View1D*> comps() const;
 };

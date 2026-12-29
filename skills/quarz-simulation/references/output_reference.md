@@ -37,6 +37,14 @@ Section numbers (§) refer to the README.md of https://github.com/AlexMPukhov/QU
   electrons that joined the electron beam.
 - **`loading_<beam>.txt`** (`<beam>.optimal_loading`): one line per slice of the witness built in the first step: ξ,
   factor on the weights of the deck, charge per length (e n₀ (c/ω_p)²), E_z one slice behind, wanted E_z.
+- **`energy_NNNNNN.txt`** (`output.energy`): ξ, energy flux Ψ through the slice, its field and plasma parts
+  (n₀ m c² (c/ω_p)²), the work done up to this slice, and the power given by the laser and by every beam (per unit ξ;
+  negative: taken out of the wake). The header holds the sums, the efficiency and the largest error of the balance.
+- **`extrema.txt`** (`output.extrema`): step, t, then value and ξ of the smallest and the largest E_z and ψ on the axis.
+- **`traj_<species>_NNNNNN.txt`** (`<species>.trajectories = n`): index of the macro-particle, ξ, x, y, p_x, p_y, p_z (m_s c),
+  weight; ordered by slice from the head to the tail. The files are large: choose n for some tens to hundreds of particles.
+- **`lost_<beam>.txt`** (`<beam>.lost_particles`): step and time reached by the push, reason (1 radial wall, 2 behind the
+  box, 3 ahead of it, 4 removed inside: decay or v_z < `time.vz_min`), x, y, p_x, p_y, p_z, ξ, weight before the loss.
 - **`slices_<beam>_NNNNNN.txt`**: per-ξ-bin charge, ⟨x⟩, ⟨y⟩, σ_x, σ_y, ⟨γ⟩
   and ε_n,x, for hosing studies. Bins are `output.beam_slices` equal bins over
   `output.beam_slices_range` (empty bins are skipped).

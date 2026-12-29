@@ -232,6 +232,9 @@ PlasmaSpecies::PlasmaSpecies(const Config& cfg, const std::string& name, const R
         for (int c = 0; c < 3; ++c) udrift_[c] = std::stod(u[c]);
     }
     tail_dump_ = cfg.get_bool(name + ".tail_dump", false);
+    traj_ = cfg.get_int(name + ".trajectories", 0);
+    if (traj_ < 0) throw std::runtime_error(name + ".trajectories must be >= 0 (every n-th macro-particle; 0: off)");
+    if (traj_ > 0 && grid_.xyz()) throw std::runtime_error(name + ".trajectories: not with grid.geometry = xyz");
     // declustering: plasma.declustering = 1 turns it on for the mobile electron species (charge < 0); <species>.declustering
     // overrides per species (e.g. 1 for mobile ions). Parameters plasma.declustering.K / .kappa / .D0 (D0 in local cells)
     {
@@ -535,6 +538,64 @@ void PlasmaSpecies::write_state(const std::string& fn) const {
     o << "# x y px py Delta w (particles at the end of the box)\n" << std::setprecision(17);
     for (int i = 0; i < Np_; ++i)
         if (hw(i) != 0) o << hx(i) << " " << hy(i) << " " << hpx(i) << " " << hpy(i) << " " << hd(i) << " " << hw(i) << "\n";
+}
+
+double PlasmaSpecies::energy_flux(const SliceFields& f) const {
+    const GridD g = grid_.d;
+    const SliceFields F = f;
+    const bool laser = f.laser, ionz = ionizable_;
+    auto x = x_; auto y = y_; auto px = px_; auto py = py_; auto dl = dl_; auto w = w_; auto lev = lev_;
+    const Real qm0 = q_ / m_;
+    double s = 0;
+    Kokkos::parallel_reduce("plasma.energy_flux", Range(0, Np_), KOKKOS_LAMBDA(int i, double& a) {
+        if (w(i) == Real(0)) return;
+        Real A = Real(0);
+        if (laser) {   // quiver energy, gamma^2 = 1 + p^2 + (q/m)^2 <a^2>
+            const PGeo p = geometry(g, x(i), y(i));
+            Real la, ld, lt;
+            if (F.nlp > 0) laser_gather(F, p, la, ld, lt); else la = lin(F.aa, p);
+            const Real qm = ionz ? qm0 * lev(i) : qm0;
+            A = qm * qm * la;
+        }
+        const Real D = dl(i);
+        // gamma - 1 = (p_perp^2 + A + (1 - Delta)^2) / (2 Delta)
+        a += w(i) * (px(i) * px(i) + py(i) * py(i) + A + (Real(1) - D) * (Real(1) - D)) / (Real(2) * D);
+    }, s);
+    return s * m_;
+}
+
+void PlasmaSpecies::write_trajectories(std::ostream& o, double xi_user, const SliceFields& f) const {
+    const int st = traj_, n = (Np_ + st - 1) / st;
+    if (n <= 0) return;
+    const GridD g = grid_.d;
+    const SliceFields F = f;
+    const bool laser = f.laser, ionz = ionizable_;
+    auto x = x_; auto y = y_; auto px = px_; auto py = py_; auto dl = dl_; auto w = w_; auto lev = lev_;
+    const Real qm0 = q_ / m_;
+    Kokkos::View<double**, Kokkos::LayoutRight, MemSpace> buf("plasma.traj", n, 6);
+    Kokkos::parallel_for("plasma.trajectories", Range(0, n), KOKKOS_LAMBDA(int k) {
+        const int i = k * st;
+        Real A = Real(0);
+        if (laser && w(i) != Real(0)) {
+            const PGeo p = geometry(g, x(i), y(i));
+            Real la, ld, lt;
+            if (F.nlp > 0) laser_gather(F, p, la, ld, lt); else la = lin(F.aa, p);
+            const Real qm = ionz ? qm0 * lev(i) : qm0;
+            A = qm * qm * la;
+        }
+        const Real D = dl(i);
+        buf(k, 0) = x(i); buf(k, 1) = y(i); buf(k, 2) = px(i); buf(k, 3) = py(i);
+        buf(k, 4) = (Real(1) + px(i) * px(i) + py(i) * py(i) + A - D * D) / (Real(2) * D);   // p_z = gamma - Delta
+        buf(k, 5) = w(i);
+    });
+    auto h = Kokkos::create_mirror_view_and_copy(HostSpace(), buf);
+    char line[256];
+    for (int k = 0; k < n; ++k) {
+        if (h(k, 5) == 0) continue;
+        std::snprintf(line, sizeof(line), "%d %.8g %.8g %.8g %.8g %.8g %.8g %.8g\n", k * st, xi_user, h(k, 0), h(k, 1), h(k, 2),
+                      h(k, 3), h(k, 4), h(k, 5));
+        o << line;
+    }
 }
 
 int PlasmaSpecies::lost_count() const {

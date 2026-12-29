@@ -112,6 +112,11 @@ public:
     std::vector<double>& born_records() { return born_rec_; }
     // charge density sum z w (gamma/Delta) / V of the ions (m = 0) -> out(kl, node, comp)
     void deposit_charge_state(const View3D& out, int kl, int comp) const;
+    // energy flux through a slice (output.energy): sum of w m (gamma - 1) over the live particles
+    double energy_flux(const SliceFields& f) const;
+    // <name>.trajectories = n: every n-th macro-particle, one line per particle: id xi x y p_x p_y p_z w
+    int trajectories() const { return traj_; }
+    void write_trajectories(std::ostream& o, double xi_user, const SliceFields& f) const;
     // sum z w and sum w over live particles (mean charge state)
     void charge_sums(double& zw, double& w) const;
     void ensure_capacity(int n);   // grow the particle arrays (keeps the contents)
@@ -173,6 +178,7 @@ private:
     int ppcy_ = 1;        // geometry xyz: particles per plane spacing dy
     Parser uth_;          // thermal momentum spread uth(x,y,z) (m_s c), isotropic
     double udrift_[3] = {0, 0, 0};   // <name>.u_drift: momentum added at loading (tests)
+    int traj_ = 0;                   // <name>.trajectories
     bool tail_dump_ = false;         // <name>.tail_dump: write the particles at the end of the box
     Real delta_min_ = 1e-3;
     Real max_qsa_ = 35;   // particles with gamma/Delta = 1/(1 - v_z) above this are removed (trapped)

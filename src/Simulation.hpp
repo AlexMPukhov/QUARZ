@@ -126,8 +126,29 @@ public:
     void get_last_rhot(std::vector<double>& buf) const;
     void step_fields(const std::vector<double>& msg, size_t& off);   // one quasi-static sweep of the local slices
     std::vector<double> make_message(int n);                         // message for the downstream rank
+    // ---- diagnostics along the box (Diagnostics.cpp)
+    void slice_diagnostics(int kl);
+    double laser_work(int kl) const;
+    void copy_axis(const View1D& e, const View3D& A, int j, int c) const;
+    void add_product(const View1D& e, Real f, const View3D& A, int ca, const View3D& B, int cb) const;
+    void add_square(const View1D& e, Real f, int c0, int c1, Real sgn) const;
 
 private:
+    void setup_diagnostics();
+    void write_energy_diag(int n);
+    void write_energy_file(const std::string& fn, double t, const std::vector<double>& rows) const;
+    void write_extrema(int n);
+    void after_push(size_t b, int n);
+    void end_step_diagnostics();
+    void finish_diagnostics();
+    void merge_diagnostics();
+    bool energy_on_ = false, extrema_on_ = false, any_sub_ = false;
+    std::vector<double> en_plasma_, en_laser_;      // per local slice
+    std::ofstream extlog_;
+    std::vector<std::ofstream> lostlog_, trajfile_;   // per beam, per species
+    std::vector<std::array<double, 2>> sub_sum_;
+    View3D fprev_;                  // fields of the previous step, for the sub-steps of the beam particles
+    bool have_fprev_ = false;
     void write_beam_output(int n);
     std::shared_ptr<const FieldTable> field_table_xyz(const OutputGroup* g) const;
     void merge_partial_outputs();

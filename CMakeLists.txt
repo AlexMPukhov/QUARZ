@@ -56,6 +56,7 @@ add_library(quarz_core
   src/Beam.cpp
   src/Simulation.cpp
   src/SimulationIO.cpp
+  src/Diagnostics.cpp
   src/Parallel.cpp
   src/OpenPMDWriter.cpp
   src/OpenPMDReader.cpp
