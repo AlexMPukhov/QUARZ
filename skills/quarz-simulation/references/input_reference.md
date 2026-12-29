@@ -311,6 +311,8 @@ separate species.
 | `<beam>.seed` | 12345 | RNG seed |
 | `<beam>.rigid` | 0 | 1 = frozen beam |
 | `<beam>.passive` | 0 | 1 = test particles: pushed, but no charge or current deposited |
+| `<beam>.optimal_loading` | 0 | 1 = the charge of every slice of this beam is chosen in the first step such that E_z stays constant behind its head (section 3, "Optimal beam loading") |
+| `<beam>.optimal_loading_target(xi,xi0,Ez0)` | `Ez0` | wanted E_z at ξ; ξ0 = head of the beam, Ez0 = field found there |
 | `<beam>.analytic` | 0 | 1 = noise-free rigid beam deposited analytically on the grid (gaussian/flattop, offsets and slopes allowed) |
 | `<beam>.x0`, `<beam>.y0` | 0 | transverse centroid offset (M ≥ 1) |
 | `<beam>.x_slope`, `<beam>.y_slope` | 0 | centroid tilt: x_c(ξ) = x0 + x_slope (ξ − ξ0) (M ≥ 1) |

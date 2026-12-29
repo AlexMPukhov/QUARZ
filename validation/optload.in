@@ -1,0 +1,35 @@
+# Witness built slice by slice so that it flattens E_z in a blowout (optimal beam loading, section 41)
+xi.convention = z-t
+grid.type = regions
+grid.rmax = 10
+grid.regions = 0.3:0.01 3.5:0.02 10:0.06
+grid.max_ratio = 1.05
+xi.min = -11
+xi.max = 0
+xi.step = 0.02
+time.dt = 10
+time.steps = 0
+plasma.species = electrons
+electrons.ppc = 4
+beams = driver witness
+driver.n0 = 4
+driver.sigma_r = 0.3
+driver.sigma_xi = 1.0
+driver.xi0 = -4
+driver.gamma = 20000
+driver.nparticles = 400000
+driver.rigid = 1
+# a flat-top bunch gives the radius, the energy and the range in xi; the code finds the charge of every slice
+witness.profile = flattop
+witness.n0 = 10
+witness.sigma_r = 0.05
+witness.length = 1.6
+witness.xi0 = -8.0
+witness.gamma = 20000
+witness.emit_n = 0.01
+witness.nparticles = 200000
+witness.optimal_loading = 1
+beams.xi_shape = ngp
+output.dir = out_optload
+output.every = 1
+output.beam_every = 1

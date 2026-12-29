@@ -93,6 +93,20 @@ public:
     void eloss(const View2D& ntg, const EITargets& eit, Real h, bool discrete, int k, int step, int sub);
     IonSpeciesInfo& ion_info_mut() { return ion_; }
     bool tail_dump() const { return tail_dump_; }
+    // copy of the complete particle state on the device, for trial steps (Simulation::load_slice): restore() brings
+    // the species back to the moment of save(), including the counters of lost and trapped particles
+    struct Saved {
+        std::vector<View1D> v;
+        IView1D fresh, lost;
+        View3D hist;
+        IView1D ntrap;
+        int np = 0;
+        long npush = 0;
+        double xi_cur = 0, slot[5] = {0, 0, 0, 0, 0};
+    };
+    void save(Saved& s);
+    void restore(const Saved& s);
+
     void write_state(const std::string& fn) const;   // x y px py Delta w of the live particles (text)
     // <name>.ionization.born_dump: electrons born in this sweep, 8 numbers each (see ionize)
     std::vector<double>& born_records() { return born_rec_; }

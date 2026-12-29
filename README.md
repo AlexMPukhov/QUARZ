@@ -993,6 +993,39 @@ for containers with a restricted CPU set.
   the sources and the tridiagonal solves;
 - batching independent runs (parameter scans) into one launch.
 
+### Optimal beam loading: the witness built slice by slice
+
+`<beam>.optimal_loading = 1` lets the code find the current profile of a witness that keeps E_z constant along its
+whole length, so that all its particles gain the same energy. A quasi-static sweep makes this possible in one pass:
+the charge of slice k acts on the plasma electrons in the push from k to k + 1, and so on E_z at slice k + 1, while
+nothing behind it is known or needed yet. For every slice of the witness the code tries two charges, corrects by the
+secant method until E_z one slice behind has the wanted value (1e-7), and goes on. The idea is that of the SALAME
+algorithm of HiPACE++ (S. Diederichs et al., Phys. Rev. Accel. Beams 23, 121301 (2020)).
+
+- The beam of the deck gives the radius, the momenta and the range in ξ. Only the weights of its particles change, once,
+  in the first step of a new run (not after a restart). Use `profile = flattop` (or a parsed profile without empty
+  slices); its density `n0` is only a start value.
+- The place of the **head** fixes the field: E_z found there is the wanted value for the rest. A head far in front gives
+  a weak field, much charge and a high efficiency; a head close to the end of the cavity the opposite.
+- The witness ends where the field stays weaker than wanted even without charge (or where the particles of the deck
+  end). The particles behind it get the weight 0. A long flat-top bunch thus finds its own length.
+- `<beam>.optimal_loading_target(xi,xi0,Ez0)`: another wanted field instead of the constant Ez0 found at the head xi0, e.g.
+  `Ez0*(1 + 0.05*(xi0 - xi))` to accelerate the tail more strongly than the head.
+- Output: one line in the log (field, deviation, charge) and `loading_<beam>.txt` with factor, charge per length and
+  field of every slice.
+- The first two or three slices differ from the smooth profile: they make up for the start of the multistep push
+  (Adams–Bashforth) behind the jump of the current.
+- `beams.xi_shape = ngp` keeps exactly the slices that were found (rms variation of E_z along the bunch 1e-5 in a new run
+  with these particles); with `linear` the factor is interpolated between the slices (6e-4 at Δξ = 0.02).
+- The field is flat for the driver of the **first** step. When the driver loses energy and changes its shape, it is no
+  longer exactly flat: follow the witness through the whole stage before quoting an energy spread.
+- The part of E_z that comes from the witness itself, ∂(ρ − J_z)/∂ξ ~ 1/γ², is left out of the search: use a relativistic
+  witness (γ ≳ 100).
+- One beam per run; any number of MPI ranks, a laser driver and modes M ≥ 1 are possible. Not available: geometry `xyz`,
+  periodic box, ionization, `boundary.read`, analytic or passive beams.
+
+Example: `validation/optload.in`.
+
 ### Two-stage runs: a stiff driver and a soft witness far behind it
 
 A heavy driver (e.g. the AWAKE proton bunch) evolves slowly and can be pushed with large time
@@ -1469,6 +1502,8 @@ separate species.
 | `<beam>.seed` | 12345 | RNG seed |
 | `<beam>.rigid` | 0 | 1 = frozen beam |
 | `<beam>.passive` | 0 | 1 = test particles: pushed, but no charge or current deposited |
+| `<beam>.optimal_loading` | 0 | 1 = the charge of every slice of this beam is chosen in the first step such that E_z stays constant behind its head (section 3, "Optimal beam loading") |
+| `<beam>.optimal_loading_target(xi,xi0,Ez0)` | `Ez0` | wanted E_z at ξ; ξ0 = head of the beam, Ez0 = field found there |
 | `<beam>.analytic` | 0 | 1 = noise-free rigid beam deposited analytically on the grid (gaussian/flattop, offsets and slopes allowed) |
 | `<beam>.x0`, `<beam>.y0` | 0 | transverse centroid offset (M ≥ 1) |
 | `<beam>.x_slope`, `<beam>.y_slope` | 0 | centroid tilt: x_c(ξ) = x0 + x_slope (ξ − ξ0) (M ≥ 1) |
@@ -1615,6 +1650,8 @@ frequent small dumps and rare full dumps can be combined (§6):
   beam; these decays and their electrons are counted in the row of the muon beam (`made`, `slow`,
   `box`), so that the row of a muon beam holds all its decays and `n_made` is the number of
   electrons that joined the electron beam.
+- **`loading_<beam>.txt`** (`<beam>.optimal_loading`): one line per slice of the witness built in the first step: ξ,
+  factor on the weights of the deck, charge per length (e n₀ (c/ω_p)²), E_z one slice behind, wanted E_z.
 - **`slices_<beam>_NNNNNN.txt`**: per-ξ-bin charge, ⟨x⟩, ⟨y⟩, σ_x, σ_y, ⟨γ⟩
   and ε_n,x, for hosing studies. Bins are `output.beam_slices` equal bins over
   `output.beam_slices_range` (empty bins are skipped).
@@ -1880,6 +1917,7 @@ written together with the native files (`output.format = both`) and compared wit
 | test | result |
 |---|---|
 | Dispersion of a weak pulse in a uniform plasma (section 40), light of 2, 3 and 5 ω_p, k⊥ = 0.24, vs k = (ω² − 1 − k⊥²)^{1/2} | phase rate: 7.1, 3.0 and 1.1 % off without the second derivative, 0.56, 0.11 and 0.06 % with `laser.second_derivative = on`; k⊥ = 1.18: 18, 7.3, 2.6 % and 3.8, 0.7, 0.2 % |
+| Optimal beam loading (section 41): witness behind a blowout driver, built slice by slice | E_z along the witness in a new run with the particles found: rms variation 1.2·10⁻⁵ (`linear` shape 6·10⁻⁴; the same charge with constant current 4.7·10⁻²); charge per length vs an independent quasi-static program (Python): −0.3 % at the centre, +0.4 % slope, −0.8 % total charge, E_z at the head 10⁻⁴; a wanted growth of 10 % per unit length gives 9.98 %; 3 MPI ranks = serial |
 | Diffraction in vacuum through the focus (k₀ = 20, w0 = 2, t = −Z_R … +Z_R) | spot size and peak amplitude within 7·10⁻⁴ of the Gaussian-beam formulas; ∫\|â\|² conserved exactly; the centroid slips by 0.0501 vs the group-velocity value t/(k₀w0)² = 0.0500 (the ∂_t∂_ξ term) |
 | LG₀ℓ vortex through the focus (`laser.l`; same case) | ℓ = 1: w_rms/(w(t)(ℓ+1)^{1/2}) within 5.7·10⁻⁴, peak 1.5·10⁻³ (ℓ = 2, 3: 1.2·10⁻³ / 2.1·10⁻³, 2.7·10⁻³ / 2.9·10⁻³); complex profile incl. the Gouy phase (ℓ+1) atan s within 0.4 % (ℓ = 1) to 1.1 % (ℓ = 3); ∫\|â\|² conserved exactly; slippage (ℓ+1)t/(k₀w0)² (0.1001 vs 0.1000) |
 | LWFA benchmarks of Meng et al., PPCF (2026) (QuickPIC laser module; `benchmarks/quickpic_laser`) vs FBPIC 0.27 with the same parameters | a0 = 2.5, k₀/k_p = 34: on-axis E_z in front of the bubble closure to 0.7–1.4 % up to s = 500 k_p⁻¹ (1.5 % over the whole box at s = 500), laser energy loss 3.7 % vs 3.5 %; a0 = 4, k₀/k_p = 20: E_z to 1.0–1.6 % up to s = 200 k_p⁻¹ (ξ < 7), laser energy to 0.5 %; LG₀₁ vortex (`laser.l = 1`, a0 = 2.1, k_p w0 = 6): E_z at r = 4 vs FBPIC 2.6–3.4 % (averaged over a laser period), vs their OSIRIS curves 5–8 % (QuickPIC 4–5 %). Details in that directory's README |

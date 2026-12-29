@@ -35,6 +35,8 @@ Section numbers (§) refer to the README.md of https://github.com/AlexMPukhov/QU
   beam; these decays and their electrons are counted in the row of the muon beam (`made`, `slow`,
   `box`), so that the row of a muon beam holds all its decays and `n_made` is the number of
   electrons that joined the electron beam.
+- **`loading_<beam>.txt`** (`<beam>.optimal_loading`): one line per slice of the witness built in the first step: ξ,
+  factor on the weights of the deck, charge per length (e n₀ (c/ω_p)²), E_z one slice behind, wanted E_z.
 - **`slices_<beam>_NNNNNN.txt`**: per-ξ-bin charge, ⟨x⟩, ⟨y⟩, σ_x, σ_y, ⟨γ⟩
   and ε_n,x, for hosing studies. Bins are `output.beam_slices` equal bins over
   `output.beam_slices_range` (empty bins are skipped).
