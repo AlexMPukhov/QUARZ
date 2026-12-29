@@ -183,6 +183,7 @@ Errors name the position, e.g. `parser: unknown symbol 'q' … at position 2 in 
 | `<species>.uth` or `<species>.uth(x,y,z)` | 0 | isotropic thermal momentum spread (m_s c): a number or a function of position (z = lab position). With M = 0, the rms over the ring is used. |
 | `<species>.u_drift` | 0 0 0 | momentum (m_s c) added at loading (tests, e.g. mono-energetic electrons); the stream density is `density`, the lab density density·γ/Δ |
 | `<species>.tail_dump` | 0 | 1 = write the particles at the end of the box to `tail_<species>_<step>.txt` (x y p_x p_y Δ w; last rank) |
+| `<species>.trajectories` | 0 | n > 0: write every n-th macro-particle at every slice (`traj_<species>_*.txt`) at the field outputs; not with geometry `xyz` |
 | `<species>.density` | 1 | density multiplier relative to the profile (e.g. 1/Z for ions) |
 
 **Laser** (envelope model; switched on by `laser.a0`)
@@ -306,11 +307,16 @@ separate species.
 | `<beam>.gamma` | — | mean γ |
 | `<beam>.espread` | 0 | rms relative energy spread |
 | `<beam>.emit_n` | 0 | normalised rms emittance per plane (c/ω_p) |
+| `<beam>.twiss_beta`, `<beam>.twiss_alpha` | —, 0 | Twiss parameters at the start: β (c/ω_p) instead of `sigma_r`, α > 0 converging (section 3, "Beams from Twiss parameters") |
+| `<beam>.z_focus` | — | plane of the focus: `sigma_r`, `emit_n` and `n0` are those at z = z_focus, the particles start on straight lines towards it (instead of `twiss_alpha`) |
 | `<beam>.cut` | 3 | truncation in σ (radial and longitudinal) |
 | `<beam>.nparticles` | 100000 | macro-particles |
 | `<beam>.seed` | 12345 | RNG seed |
 | `<beam>.rigid` | 0 | 1 = frozen beam |
 | `<beam>.passive` | 0 | 1 = test particles: pushed, but no charge or current deposited |
+| `<beam>.substeps_per_betatron` | 0 | N ≥ 4: every particle divides the global step so that it makes N steps in its own betatron period (section 3, "Sub-steps for slow beam particles"); 20 is a good value; 0 = off |
+| `<beam>.substeps_max` | 10000 | largest number of sub-steps in one global step |
+| `<beam>.lost_particles` | 0 | 1 = list the particles that leave the beam in `lost_<beam>.txt` |
 | `<beam>.optimal_loading` | 0 | 1 = the charge of every slice of this beam is chosen in the first step such that E_z stays constant behind its head (section 3, "Optimal beam loading") |
 | `<beam>.optimal_loading_target(xi,xi0,Ez0)` | `Ez0` | wanted E_z at ξ; ξ0 = head of the beam, Ez0 = field found there |
 | `<beam>.analytic` | 0 | 1 = noise-free rigid beam deposited analytically on the grid (gaussian/flattop, offsets and slopes allowed) |
@@ -381,6 +387,8 @@ density are skipped.
 | `output.xi_stride` | 1 | write every n-th slice, counted from the head (ξ = ξ_max, ξ_max − nΔξ, …) |
 | `output.particle_stride` | 1 | write every n-th beam particle (per rank) |
 | `output.axis` | 1 | write `axis_*.txt` with the field output |
+| `output.energy` | 0 | 1 = energy balance along the box (`energy_*.txt`) with the field output (section 3) |
+| `output.extrema` | 0 | 1 = `extrema.txt`: smallest and largest E_z and ψ on the axis at every step |
 | `output.beam_slices` | 0 | number of ξ-bins for per-slice beam diagnostics (centroid, size, γ, ε) written at field outputs |
 | `output.beam_slices_range` | box | `lo hi` (lo < hi): ξ-range of these bins (default: the whole box); the bins are fixed, so files at different steps line up |
 | `output.format` | `native` | `native` (QUARZ binary/text files), `openpmd`, or `both`. With `openpmd`, the native field files and particle dumps are not written; `axis_*`, `beams.txt` and `slices_*` always are. |

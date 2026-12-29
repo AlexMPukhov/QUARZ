@@ -696,3 +696,47 @@ Beam 'witness': optimal loading from xi = -7.2 to -8.8: E_z at the head -0.23061
   growth of the field per unit length 0.0996, wanted 0.1000
  3 MPI ranks vs serial:
   same slices, factors and fields: OK
+== 42. sub-steps of slow beam particles (<beam>.substeps_per_betatron) ==
+ cold beam of gamma = 50 in an ion channel, global step 50 = 0.8 betatron periods, sub-steps per period 0 (off), 20, 40:
+  largest |r_rms / r_0 - |cos(omega_beta t)|| = 19
+  largest |r_rms / r_0 - |cos(omega_beta t)|| = 0.31
+  largest |r_rms / r_0 - |cos(omega_beta t)|| = 0.077
+ driver of gamma = 60 that loses energy to its wake over 200 c/omega_p; reference: global step 0.25 without sub-steps:
+  step 20, no sub-steps              mean gamma 44.33, smallest 27.1, spectrum: rms distance 1.82; mean radius of the slowest 10 %: 0.440
+  step 20, 20 per period             mean gamma 43.34, smallest 25.8, spectrum: rms distance 0.76; mean radius of the slowest 10 %: 0.420
+  step 10, no sub-steps              mean gamma 43.17, smallest 25.2, spectrum: rms distance 0.44; mean radius of the slowest 10 %: 0.415
+  step 10, 20 per period             mean gamma 42.97, smallest 24.8, spectrum: rms distance 0.21; mean radius of the slowest 10 %: 0.406
+== 43. energy balance along the box (output.energy, output.extrema) ==
+  driver and witness, blowout        laser 0, driver 1.048290987, witness -0.1129672622
+                                     largest |flux - work| / largest flux = 1.1e-01
+  finer cells and steps              laser 0, driver 1.047428888, witness -0.1128831328
+                                     largest |flux - work| / largest flux = 7.1e-03
+  E_z -5.3483 at xi = -9.12 to 0.5280 at -9.80, psi -0.5409 to 0.6941; axis file: OK
+  driver off the axis (m = 1)        laser 0, driver 1.048207327, witness -0.113665919
+                                     largest |flux - work| / largest flux = 2.2e-02
+  planar geometry                    laser 0, driver 0.03556158923
+                                     largest |flux - work| / largest flux = 6.8e-04
+  laser pulse, a0 = 1                laser 0.4774036856
+                                     largest |flux - work| / largest flux = 5.7e-05
+ 3 MPI ranks vs serial:
+  energy_000000.txt                OK
+  extrema.txt                      OK
+  traj_electrons_000000.txt        OK
+== 44. beams from Twiss parameters or with a focus (<beam>.twiss_alpha, .twiss_beta, .z_focus) ==
+Beam 'focus': at the start sigma_r = 0.180694, Twiss alpha = 1.505, beta = 1306.01; in vacuum the focus is 602 ahead of the beam centre, with sigma_r = 0.1
+Beam 'twiss': at the start sigma_r = 0.111803, Twiss alpha = 0.7, beta = 500; in vacuum the focus is 234.899 ahead of the beam centre, with sigma_r = 0.0915929
+Beam 'waist': at the start sigma_r = 0.1, Twiss alpha = 0, beta = 400; in vacuum the focus is 0 ahead of the beam centre, with sigma_r = 0.1
+  focus  sigma: at the start 0.1809, smallest 0.0997 at t = 600; largest deviation from the vacuum envelope 0.3 %; emittance 0.0499
+  twiss  sigma: at the start 0.1115, smallest 0.0914 at t = 225; largest deviation from the vacuum envelope 0.3 %; emittance 0.0499
+  waist  sigma: at the start 0.0997, smallest 0.0997 at t = 0; largest deviation from the vacuum envelope 0.3 %; emittance 0.0499
+== 45. plasma trajectories and lost beam particles (<species>.trajectories, <beam>.lost_particles) ==
+ step 0.04:
+  65 electrons, 13065 lines; largest |gamma - p_z - 1 - psi| = 2.5e-03 (largest psi 0.69); dx/dxi = p_x / (gamma - p_z) to 2.1e-05
+ step 0.02:
+  65 electrons, 26065 lines; largest |gamma - p_z - 1 - psi| = 2.7e-03 (largest psi 0.69); dx/dxi = p_x / (gamma - p_z) to 2.6e-06
+  particles missing in beams.txt 303, listed 303; weight listed / missing - 1 = 0e+00; reasons {1: 303}
+ 3 MPI ranks:
+  particles missing in beams.txt 303, listed 303; weight listed / missing - 1 = 0e+00; reasons {1: 303}
+ restart in the middle of the run with sub-steps (expected: bit-identical):
+  beams.txt OK
+  lost_driver.txt OK

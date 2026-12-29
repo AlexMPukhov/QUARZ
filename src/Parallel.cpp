@@ -140,6 +140,16 @@ double Comm::allreduce_min(double v) {
 #endif
 }
 
+double Comm::allreduce_sum(double v) {
+#ifdef QUARZ_USE_MPI
+    double out;
+    MPI_Allreduce(&v, &out, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+    return out;
+#else
+    return v;
+#endif
+}
+
 double Comm::allreduce_max(double v) {
 #ifdef QUARZ_USE_MPI
     double out;

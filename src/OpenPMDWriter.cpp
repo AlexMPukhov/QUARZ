@@ -425,8 +425,8 @@ void OpenPMDWriter::write(int step, double t, const FieldTable* T, const std::ve
     }
 
     for (const Beam* bp : beams) {
-        std::vector<double> p = bp->packed();
-        const size_t nc = static_cast<size_t>(bp->ncomp());
+        std::vector<double> p = bp->packed_out();
+        const size_t nc = static_cast<size_t>(bp->ncomp_out());
         if (pstride > 1) {
             std::vector<double> q;
             for (size_t i = 0; i < p.size() / nc; i += static_cast<size_t>(pstride))

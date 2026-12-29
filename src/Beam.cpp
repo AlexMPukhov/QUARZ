@@ -71,6 +71,11 @@ Beam::Beam(const Config& cfg, const std::string& name, const RadialGrid& grid, c
     adaptive_dt_ = cfg.get_bool(name + ".adaptive_dt", true);
     passive_ = cfg.get_bool(name + ".passive", false);
     loading_ = !qm && cfg.get_bool(name + ".optimal_loading", false);
+    record_lost_ = cfg.get_bool(name + ".lost_particles", false);
+    sub_n_ = cfg.get_double(name + ".substeps_per_betatron", 0.0);
+    sub_max_ = cfg.get_int(name + ".substeps_max", 10000);
+    if (sub_n_ != 0 && !(sub_n_ >= 4)) throw std::runtime_error(name + ".substeps_per_betatron must be 0 (off) or >= 4");
+    if (sub_max_ < 1) throw std::runtime_error(name + ".substeps_max must be >= 1");
     const std::string pm = cfg.get_string(name + ".pusher", cfg.get_string("pusher.beam", "vay"));
     if (pm == "vay") pusher_ = BeamPusher::Vay;
     else if (pm == "boris") pusher_ = BeamPusher::Boris;
@@ -232,6 +237,13 @@ Beam::Beam(const Config& cfg, const std::string& name, const RadialGrid& grid, c
             }
         }
     }
+    if (sub_n_ > 0) {
+        if (rigid_ || (!qm && cfg.get_bool(name + ".analytic", false)))
+            throw std::runtime_error(name + ".substeps_per_betatron: not for rigid beams");
+        if (products_)
+            throw std::runtime_error(name + ".substeps_per_betatron: not together with decay products (" + name + ".decay_products = off)");
+        nc_ += 2;   // length of the last sub-step, time still to catch up
+    }
     // ---- slow variable of the run: the time t (snapshots of the box) or z (planes z = s; see Simulation)
     zstep_ = time_variable_is_z(cfg);
     vz_min_ = cfg.get_double("time.vz_min", 1e-3);
@@ -243,6 +255,9 @@ Beam::Beam(const Config& cfg, const std::string& name, const RadialGrid& grid, c
         return;
     }
     const std::string prof = cfg.get_string(name + ".profile", "gaussian");
+    for (const char* k : {".twiss_alpha", ".twiss_beta", ".z_focus"})
+        if (cfg.has(name + k) && ((prof != "gaussian" && prof != "flattop") || cfg.get_bool(name + ".analytic", false)))
+            throw std::runtime_error(name + k + ": only for beams of macro-particles with profile = gaussian or flattop");
     analytic_ = cfg.get_bool(name + ".analytic", false);
     if (prof == "parsed") {
         parsed_ = true;
@@ -649,11 +664,30 @@ void Beam::init_gaussian(const Config& cfg) {
     const std::string p = name_;
     const std::string lprof = cfg.get_string(p + ".profile", "gaussian");   // gaussian | flattop
     const double n0 = cfg.get_double(p + ".n0");
-    const double sr = cfg.get_double(p + ".sigma_r");
     const double xi0 = xi_from_user(cfg.get_double(p + ".xi0"));   // internal xi (Types.hpp)
     const double gamma0 = cfg.get_double(p + ".gamma");
     const double espread = cfg.get_double(p + ".espread", 0.0);
     const double emit = cfg.get_double(p + ".emit_n", 0.0);
+    // Twiss parameters at the start: sigma^2 = beta emit_n / (gamma v), <x p_x> = -alpha emit_n; or a focus:
+    // the beam described by sigma_r and emit_n is the one at the plane z = z_focus, and every particle is moved
+    // back to its place at the start on a straight line (no plasma, no space charge in between)
+    const double bg0 = std::sqrt(std::max(0.0, gamma0 * gamma0 - 1));
+    const double alpha = cfg.get_double(p + ".twiss_alpha", 0.0);
+    const bool has_beta = cfg.has(p + ".twiss_beta"), has_focus = cfg.has(p + ".z_focus");
+    if ((has_beta || alpha != 0 || has_focus) && !(emit > 0)) throw std::runtime_error(p + ": twiss_alpha, twiss_beta and z_focus need emit_n > 0");
+    if (has_beta && cfg.has(p + ".sigma_r")) throw std::runtime_error(p + ": give either sigma_r or twiss_beta");
+    if (has_beta && !(cfg.get_double(p + ".twiss_beta") > 0)) throw std::runtime_error(p + ".twiss_beta must be > 0");
+    if (has_focus && alpha != 0) throw std::runtime_error(p + ": give either twiss_alpha or z_focus");
+    const double sr = has_beta ? std::sqrt(cfg.get_double(p + ".twiss_beta") * emit / bg0) : cfg.get_double(p + ".sigma_r");
+    const double z_focus = cfg.get_double(p + ".z_focus", 0.0), z_start = cfg.get_double("time.start", 0.0);
+    if ((has_beta || alpha != 0 || has_focus) && bg_.k0 == 0) {
+        const double L = has_focus ? z_focus - (z_start - (zstep_ ? 0.0 : xi0)) : 0.0;   // distance to the focus
+        const double b0 = sr * sr * bg0 / emit;
+        const double al = has_focus ? L / b0 : alpha, be = has_focus ? b0 * (1 + al * al) : b0;
+        std::cout << "Beam '" << p << "': at the start sigma_r = " << std::sqrt(be * emit / bg0) << ", Twiss alpha = " << al
+                  << ", beta = " << be << "; in vacuum the focus is " << al * be / (1 + al * al) << " ahead of the beam centre, with sigma_r = "
+                  << std::sqrt(be / (1 + al * al) * emit / bg0) << "\n";
+    }
     const double cut = cfg.get_double(p + ".cut", 3.0);
     // transverse centroid:  x_c = x0 + x_slope (xi_user - xi0_user) = x0 - x_slope (xi - xi0) (internal xi);
     // angles xp0, yp0 (p_x = p_z xp0)
@@ -743,6 +777,11 @@ void Beam::init_gaussian(const Config& cfg) {
         } while (xi < xcut);
         double px = spx * N01(rng), py = spx * N01(rng);
         if (planar) py = xyz ? spy * N01(rng) : 0;   // sheets: no motion along y
+        if (alpha != 0) {
+            px -= alpha * spx * x / sr;
+            if (!planar) py -= alpha * spx * y / sr;
+            else if (xyz && yprof_ == 0) py -= alpha * spy * y / sy0_;
+        }
         if (planar && grid_.xb == XBoundary::Symmetric && x == 0) px = std::abs(px);
         const double gam = gamma0 * (1.0 + espread * N01(rng));
         px += gam * xp0;
@@ -751,6 +790,11 @@ void Beam::init_gaussian(const Config& cfg) {
         if (pz2 <= 0) throw std::runtime_error(p + ": gamma too small for the transverse momentum spread");
         // thermal part of the transverse momentum (the angle xp0, yp0 is not rotated)
         const double tpx = px - gam * xp0, tpy = py - gam * yp0;
+        if (has_focus) {   // back from the focus along a straight line (the snapshot holds xi: z = t - xi)
+            const double L = z_focus - (z_start - (zstep_ ? 0.0 : xi));
+            x -= L * tpx / std::sqrt(pz2);
+            if (!planar || xyz) y -= L * tpy / std::sqrt(pz2);
+        }
         const bool keep = local_xi(xi);
         for (int l = 0; l < nsym; ++l) {
             const int lr = l % nrot;
@@ -798,6 +842,12 @@ void Beam::finish_init(std::vector<double>& local, const RefAcc& a, bool have_sp
             std::copy(local.begin() + 7 * i, local.begin() + 7 * i + 7, e.begin() + 10 * i);
             e[10 * i + 7] = s0_[0]; e[10 * i + 8] = s0_[1]; e[10 * i + 9] = s0_[2];
         }
+        local.swap(e);
+    }
+    if (substeps()) {   // h_ = lag_ = 0
+        const size_t nb = static_cast<size_t>(ncomp_out()), nc = static_cast<size_t>(nc_), n = local.size() / nb;
+        std::vector<double> e(nc * n, 0.0);
+        for (size_t i = 0; i < n; ++i) std::copy(local.begin() + nb * i, local.begin() + nb * i + nb, e.begin() + nc * i);
         local.swap(e);
     }
     set_particles(local);
@@ -1300,7 +1350,10 @@ void Beam::deposit_impact_xyz(const View3D& imp) const {
 void Beam::push(const View3D& fld, Real dt_kick, Real dt_drift, const View3D& pond, const View3D& diag, int step) {
     if (rigid_) return;
     // leapfrog start-up: momenta are given at t, the scheme needs them at t - dt_kick/2
-    if (!started_) { advance(fld, -0.5 * dt_kick, -0.5 * dt_kick, false, pond); started_ = true; }
+    // (sub-steps: every particle carries the length h_ of its last sub-step, 0 at the start: momenta at t)
+    if (!started_ && !substeps()) advance(fld, -0.5 * dt_kick, -0.5 * dt_kick, false, pond);
+    started_ = true;
+    last_dt_ = dt_drift;
     advance(fld, dt_kick, dt_drift, true, pond, diag, step);
 }
 
@@ -1355,16 +1408,17 @@ void Beam::add_new(const std::vector<double>& p7, const View3D& fld, Real dt_pre
     const size_t n = p7.size() / 7;
     if (n == 0) return;
     std::vector<double> e;
-    if (spin_) {
-        e.resize(10 * n);
+    const size_t nc = static_cast<size_t>(nc_);
+    if (nc > 7) {   // the initial spin; sub-steps: h_ = 0, the momenta are those of the present time
+        e.assign(nc * n, 0.0);
         for (size_t i = 0; i < n; ++i) {
-            std::copy(p7.begin() + 7 * i, p7.begin() + 7 * i + 7, e.begin() + 10 * i);
-            e[10 * i + 7] = s0_[0]; e[10 * i + 8] = s0_[1]; e[10 * i + 9] = s0_[2];
+            std::copy(p7.begin() + 7 * i, p7.begin() + 7 * i + 7, e.begin() + nc * i);
+            if (spin_) for (int c = 0; c < 3; ++c) e[nc * i + 7 + c] = s0_[c];
         }
     }
-    append(spin_ ? e.data() : p7.data(), n);
+    append(nc > 7 ? e.data() : p7.data(), n);
     // before the first push the start-up of push() moves all momenta back
-    if (started_) advance(fld, -0.5 * dt_prev, -0.5 * dt_prev, false, pond, View3D(), 0, Np_ - static_cast<int>(n));
+    if (started_ && !substeps()) advance(fld, -0.5 * dt_prev, -0.5 * dt_prev, false, pond, View3D(), 0, Np_ - static_cast<int>(n));
 }
 
 namespace {
@@ -1420,8 +1474,20 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
     const Real xlo = g.R0, xhi = g.R;
     const bool xyz = g.xyz();
     const int Mx = g.N + 1;
+    // sub-steps of slow particles (Beam.hpp)
+    const bool sub = substeps() && move;
+    auto hs = h_; auto lag = lag_;
+    const Real sdens = sub_dens_ > 0 ? Real(sub_dens_) * Kokkos::fabs(qm) : Real(0);
+    const Real sphi = sub ? Real(2 * PI / sub_n_) : Real(0), shmin = dt / Real(sub_max_), sdxi = bg_.dxi;
+    const View3D fprev = fprev_;
+    const Real sith = sub && fprev.extent(0) > 0 && fprev_dt_ > 0 ? Real(1 / fprev_dt_) : Real(0);
+    const int kend = k0 + nloc;
+    const bool split = kend < bg_.nxi;
+    View1D scount("beam.subcount", sub ? 2 : 0);
     Kokkos::parallel_for("beam.push", Range(i0, Np_), KOKKOS_LAMBDA(int i) {
         if (w(i) == Real(0)) return;
+        // one step: kick over dt_kick, drift over dt
+        auto one = [&](const Real dt_kick, const Real dt, const Real th) {
         const Real X = x(i), Y = y(i);
         Real r, c, sn;
         g.position(X, Y, r, c, sn);
@@ -1456,9 +1522,13 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
             return v;
         };
         auto bil = [&](int comp) {
-            if (xyz) return bil3(fld, comp);
-            return (Real(1) - tk) * ((Real(1) - t) * fld(k, j, comp) + t * fld(k, j1, comp)) +
-                   tk * ((Real(1) - t) * fld(k1, j, comp) + t * fld(k1, j1, comp));
+            auto at = [&](const View3D& f) {
+                if (xyz) return bil3(f, comp);
+                return (Real(1) - tk) * ((Real(1) - t) * f(k, j, comp) + t * f(k, j1, comp)) +
+                       tk * ((Real(1) - t) * f(k1, j, comp) + t * f(k1, j1, comp));
+            };
+            const Real v = at(fld);
+            return th == Real(0) ? v : v + th * (v - at(fprev));   // sub-steps: linear in time from the last two steps
         };
         Real Ex, Ey, Bx, By, Ez, Bz;
         if (nm >= 2) {
@@ -1748,7 +1818,39 @@ void Beam::advance(const View3D& fld, Real dt_kick, Real dt, bool move, const Vi
         px(i) = u.x; py(i) = u.y; pz(i) = u.z;
         xi(i) += omvz * dtd;
         if ((planar ? outp : xn * xn + yn * yn >= R * R) || xi(i) < xmin || xi(i) > xmax) w(i) = Real(0);   // left the box
+        };
+        if (!sub) { one(dt_kick, dt, Real(0)); return; }
+        // the momenta are at t_n - hold/2 (hold: last sub-step of the particle); variable-step leapfrog with the
+        // fields of this step
+        Real rem = dt + lag(i), hold = hs(i), count = Real(0);
+        lag(i) = Real(0);
+        while (true) {
+            const Real p2 = px(i) * px(i) + py(i) * py(i);
+            const Real g0 = Kokkos::sqrt(Real(1) + p2 + pz(i) * pz(i));
+            Real hm = rem;
+            if (sdens > Real(0)) hm = Kokkos::fmin(hm, sphi * Kokkos::sqrt(Real(2) * g0 / sdens));   // betatron phase
+            Real slip = pz(i) > Real(0) ? (Real(1) + p2) / (g0 * (g0 + pz(i))) : Real(1) - pz(i) / g0;   // 1 - v_z
+            if (zstep && pz(i) > Real(0)) slip *= g0 / pz(i);
+            hm = Kokkos::fmin(hm, sdxi / slip);                                                     // one slice
+            hm = Kokkos::fmax(hm, shmin);
+            const Real m = Kokkos::ceil(rem / hm - Real(1e-9));
+            const Real h = m > Real(1) ? rem / m : rem;
+            one(Real(0.5) * (hold + h), h, (dt - rem) * sith);
+            hold = h;
+            rem -= h;
+            count += Real(1);
+            if (w(i) == Real(0) || !(m > Real(1))) break;
+            // slipped to a slice of the next rank, whose fields are not here: the rest of the step is made there
+            if (split && static_cast<int>(Kokkos::floor((xi(i) - xmin) * idxi + Real(0.5))) >= kend) { lag(i) = rem; break; }
+        }
+        hs(i) = hold;
+        if (count > Real(1)) Kokkos::atomic_add(&scount(0), Real(1));
+        Kokkos::atomic_add(&scount(1), count);
     });
+    if (sub) {
+        auto hc = Kokkos::create_mirror_view_and_copy(HostSpace(), scount);
+        sub_stat_[0] = hc(0); sub_stat_[1] = hc(1);
+    }
 }
 
 // the daughters made by the last push leave this beam (their slots become empty); the number of live
@@ -1832,7 +1934,9 @@ void Beam::append_new(const std::vector<double>& p7) {
     for (size_t c = 0; c < static_cast<size_t>(nc_); ++c) {
         if (need > cap) Kokkos::resize(*views[c], grown);
         Kokkos::View<double*, HostSpace> h("h", n);
-        for (int i = 0; i < n; ++i) h(i) = c < 7 ? p7[7 * static_cast<size_t>(i) + c] : s0_[c - 7];
+        const bool isspin = spin_ && c >= 7 && c < 10;
+        const double fill = isspin ? s0_[c - 7] : (c + 2 == static_cast<size_t>(nc_) ? last_dt_ : 0.0);   // h_, lag_
+        for (int i = 0; i < n; ++i) h(i) = c < 7 ? p7[7 * static_cast<size_t>(i) + c] : fill;
         Kokkos::deep_copy(Kokkos::subview(*views[c], std::make_pair(N0, N0 + n)), h);
     }
     Np_ = N0 + n;
@@ -1957,24 +2061,75 @@ std::vector<double> Beam::packed(const Kokkos::View<int*, HostSpace>* sel) const
     if (spin_) { hs[0] = Kokkos::create_mirror_view_and_copy(HostSpace(), sx_);
                  hs[1] = Kokkos::create_mirror_view_and_copy(HostSpace(), sy_);
                  hs[2] = Kokkos::create_mirror_view_and_copy(HostSpace(), sz_); }
+    const bool sub = substeps();
+    Kokkos::View<double*, HostSpace> hh, hl;
+    if (sub) { hh = Kokkos::create_mirror_view_and_copy(HostSpace(), h_); hl = Kokkos::create_mirror_view_and_copy(HostSpace(), lag_); }
     std::vector<double> out;
     for (int i = 0; i < Np_; ++i) {
         if (hw(i) == 0) continue;
         if (sel && !(*sel)(i)) continue;
         out.insert(out.end(), {hx(i), hy(i), hpx(i), hpy(i), hpz(i), hxi(i), hw(i)});
         if (spin_) out.insert(out.end(), {hs[0](i), hs[1](i), hs[2](i)});
+        if (sub) out.insert(out.end(), {hh(i), hl(i)});
     }
+    return out;
+}
+
+std::vector<double> Beam::packed_out() const {
+    std::vector<double> p = packed();
+    const size_t nc = static_cast<size_t>(nc_), no = static_cast<size_t>(ncomp_out());
+    if (nc == no) return p;
+    const size_t n = p.size() / nc;
+    for (size_t i = 0; i < n; ++i)
+        for (size_t c = 0; c < no; ++c) p[no * i + c] = p[nc * i + c];
+    p.resize(no * n);
+    return p;
+}
+
+void Beam::keep_weights() {
+    if (!record_lost()) return;
+    if (static_cast<int>(wkeep_.extent(0)) != Np_) wkeep_ = View1D(name_ + ".wkeep", Np_);
+    Kokkos::deep_copy(wkeep_, Kokkos::subview(w_, std::make_pair(0, Np_)));
+}
+
+std::vector<double> Beam::lost_particles() {
+    if (!record_lost() || Np_ == 0) return {};
+    auto w = w_; auto wk = wkeep_; auto x = x_; auto y = y_; auto px = px_; auto py = py_; auto pz = pz_; auto xi = xi_;
+    IView1D pos(Kokkos::view_alloc(Kokkos::WithoutInitializing, name_ + ".lostpos"), Np_);
+    int n = 0;
+    Kokkos::parallel_scan("beam.lost_scan", Range(0, Np_), KOKKOS_LAMBDA(int i, int& a, bool fin) {
+        if (fin) pos(i) = a;
+        a += (wk(i) != Real(0) && w(i) == Real(0)) ? 1 : 0;
+    }, n);
+    if (n == 0) return {};
+    const Real R = grid_.R, R0 = grid_.d.R0, xmin = bg_.xi_min, xmax = bg_.xi_min + (bg_.nxi - 1) * bg_.dxi;
+    const bool planar = grid_.planar;
+    Kokkos::View<double**, Kokkos::LayoutRight, MemSpace> buf(name_ + ".lostbuf", n, 8);
+    Kokkos::parallel_for("beam.lost_take", Range(0, Np_), KOKKOS_LAMBDA(int i) {
+        if (!(wk(i) != Real(0) && w(i) == Real(0))) return;
+        const int k = pos(i);
+        const bool wall = planar ? (x(i) >= R || x(i) < R0) : x(i) * x(i) + y(i) * y(i) >= R * R;
+        buf(k, 0) = wall ? 1 : (xi(i) > xmax ? 2 : (xi(i) < xmin ? 3 : 4));
+        buf(k, 1) = x(i); buf(k, 2) = y(i); buf(k, 3) = px(i); buf(k, 4) = py(i); buf(k, 5) = pz(i);
+        buf(k, 6) = xi(i); buf(k, 7) = wk(i);
+    });
+    auto h = Kokkos::create_mirror_view_and_copy(HostSpace(), buf);
+    std::vector<double> out(static_cast<size_t>(kLostCols) * n);
+    for (int k = 0; k < n; ++k)
+        for (int c = 0; c < kLostCols; ++c) out[static_cast<size_t>(kLostCols) * k + c] = h(k, c);
     return out;
 }
 
 std::vector<View1D*> Beam::comps() {
     std::vector<View1D*> v = {&x_, &y_, &px_, &py_, &pz_, &xi_, &w_};
     if (spin_) { v.push_back(&sx_); v.push_back(&sy_); v.push_back(&sz_); }
+    if (substeps()) { v.push_back(&h_); v.push_back(&lag_); }
     return v;
 }
 std::vector<const View1D*> Beam::comps() const {
     std::vector<const View1D*> v = {&x_, &y_, &px_, &py_, &pz_, &xi_, &w_};
     if (spin_) { v.push_back(&sx_); v.push_back(&sy_); v.push_back(&sz_); }
+    if (substeps()) { v.push_back(&h_); v.push_back(&lag_); }
     return v;
 }
 
@@ -2005,18 +2160,19 @@ std::vector<double> Beam::packed_all() const {
 }
 
 void Beam::dump(const std::string& filename, int stride) const {
-    std::vector<double> p = packed();
+    const int no = ncomp_out();
+    std::vector<double> p = packed_out();
     if (stride > 1) {
         std::vector<double> q;
-        const size_t nc = static_cast<size_t>(nc_);
+        const size_t nc = static_cast<size_t>(no);
         for (size_t i = 0; i < p.size() / nc; i += static_cast<size_t>(stride))
             q.insert(q.end(), p.begin() + nc * i, p.begin() + nc * i + nc);
         p.swap(q);
     }
-    for (size_t i = 5; i < p.size(); i += static_cast<size_t>(nc_)) p[i] = xi_to_user(p[i]);   // user xi
+    for (size_t i = 5; i < p.size(); i += static_cast<size_t>(no)) p[i] = xi_to_user(p[i]);   // user xi
     // header (Beam.hpp), then n records of 7 doubles (10 with spin: + s_x s_y s_z)
     std::ofstream out(filename, std::ios::binary);
-    write_dump_header(out, nc_, static_cast<long long>(p.size() / static_cast<size_t>(nc_)));
+    write_dump_header(out, no, static_cast<long long>(p.size() / static_cast<size_t>(no)));
     out.write(reinterpret_cast<const char*>(p.data()), sizeof(double) * p.size());
 }
 
@@ -2034,7 +2190,7 @@ void Beam::set_particles(const std::vector<double>& p) {
     if (p.size() % nc != 0) throw std::runtime_error(name_ + ": particle data with a wrong number of components (spin?)");
     Np_ = static_cast<int>(p.size() / nc);
     const auto views = comps();
-    const char* nm[10] = {".x", ".y", ".px", ".py", ".pz", ".xi", ".w", ".sx", ".sy", ".sz"};
+    const char* nm[12] = {".x", ".y", ".px", ".py", ".pz", ".xi", ".w", ".c7", ".c8", ".c9", ".c10", ".c11"};
     for (size_t c = 0; c < nc; ++c) {
         *views[c] = View1D(name_ + nm[c], Np_);
         auto h = Kokkos::create_mirror_view(*views[c]);

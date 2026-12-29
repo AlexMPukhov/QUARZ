@@ -1026,6 +1026,67 @@ algorithm of HiPACE++ (S. Diederichs et al., Phys. Rev. Accel. Beams 23, 121301 
 
 Example: `validation/optload.in`.
 
+### Sub-steps for slow beam particles
+
+The global time step has to resolve the betatron period of the beam particles, T_β = 2π(2γ_eff/n)^{1/2}. A few particles
+that have lost most of their energy (a depleted driver, electrons just trapped) would make it short for the whole run.
+With `<beam>.substeps_per_betatron = N` every particle divides the global step into as many steps as its own γ needs at
+N steps per period, and it slips by at most one slice in each. The method is that of the beam sub-stepping of LCODE and
+of the sub-cycling of HiPACE++, with two differences:
+
+- The momenta of a particle live half of **its own** last sub-step before its position, so the leapfrog stays second order
+  when the number of sub-steps changes on the way.
+- The fields at the time of a sub-step are **extrapolated linearly from the last two global steps**. Held fixed during the
+  step they make the push of first order in Δt as soon as the wake changes, worse than the leapfrog without sub-steps.
+
+What to know:
+
+- The sub-steps cure the orbits of the slow particles, not the evolution of the wake. Check the global step by a run
+  with half of it.
+- The energy of a particle in a pure focusing channel or the phase after many periods has the error of N steps per period:
+  about (2π/N)²/24 per radian (N = 20: 0.4 %).
+- With `time.adaptive`, the global step still follows the slowest particle down to `time.adaptive_gamma_min`. Raise this
+  value (or set `<beam>.adaptive_dt = 0`) and let the sub-steps take care of the particles below it.
+- MPI: a particle that slips into the slices of the next rank during its sub-steps makes the rest of the step there, one
+  step later, with the fields interpolated back to its time. Runs with ranks then agree with the serial run closely but
+  not bit by bit.
+- Memory: the fields of one more step, also in the checkpoints. A restart with the same number of ranks is bit-identical; with another
+  number the first step after it takes the fields as constant.
+- Not for rigid beams and not together with decay products.
+
+### Beams from Twiss parameters or with a focus downstream
+
+By default a Gaussian or flat-top beam starts at its waist. Two other starts (they need `emit_n` > 0):
+
+- **Twiss parameters** at the start: `<beam>.twiss_beta` instead of `sigma_r`, σ² = β ε_n/(γ² − 1)^{1/2}, and
+  `<beam>.twiss_alpha`, ⟨x p_x⟩ = −α ε_n (α > 0: the beam converges). `twiss_alpha` also works with `sigma_r`.
+- **A focus at the plane z = `<beam>.z_focus`**: `sigma_r`, `emit_n` and the peak density `n0` describe the beam at the
+  focus, and every particle is moved back to the start along a straight line. Particles of different energy are thus
+  treated correctly. The distance counts from the lab position of the particle at the start, z = `time.start` + ξ (with `time.variable = z`: `time.start`).
+
+Both assume a drift in vacuum: a plasma between the start and the focus changes the size there. The log gives σ, α and β
+at the start and the place of the vacuum focus.
+
+### Energy balance along the box
+
+`output.energy = 1` writes, at every field output, the energy flux through each slice and the power that every beam and the
+laser give to the plasma (K. V. Lotov, Phys. Rev. E 69, 046405 (2004); LCODE has the same diagnostic). In the window all
+quantities of the wake depend only on ξ, and Poynting's theorem for fields and plasma becomes
+
+    dΨ/d(−ξ) = −∫ j_b·E dA + ½ ∫ χ ∂⟨a²⟩/∂(−ξ) dA,     Ψ = ½ ∫ (E_z² + B_z² + |∇⊥ψ|²) dA + Σ w m (γ − 1),
+
+with the weights w of the plasma macro-particles (the conserved flux n(1 − v_z) dA) and the response χ of the plasma to the
+laser. Two uses:
+
+- **Efficiency:** the header gives the energy per unit length that the driver leaves in the plasma, what the witness takes
+  out, and their ratio.
+- **Accuracy:** behind the beams Ψ must stay constant, inside them its change must equal the work. The column `work` is the
+  integral of the powers; its difference from the change of `flux` is the numerical error. In a blowout it jumps where the bubble closes and
+  falls with Δξ and the cell size.
+
+Plasma particles that are removed (trapped, `max_qsa_factor`) take their energy out of Ψ, and electrons born by ionization
+bring in the energy of their quiver motion: the balance then does not close. Not with geometry `xyz`.
+
 ### Two-stage runs: a stiff driver and a soft witness far behind it
 
 A heavy driver (e.g. the AWAKE proton bunch) evolves slowly and can be pushed with large time
@@ -1374,6 +1435,7 @@ Errors name the position, e.g. `parser: unknown symbol 'q' … at position 2 in 
 | `<species>.uth` or `<species>.uth(x,y,z)` | 0 | isotropic thermal momentum spread (m_s c): a number or a function of position (z = lab position). With M = 0, the rms over the ring is used. |
 | `<species>.u_drift` | 0 0 0 | momentum (m_s c) added at loading (tests, e.g. mono-energetic electrons); the stream density is `density`, the lab density density·γ/Δ |
 | `<species>.tail_dump` | 0 | 1 = write the particles at the end of the box to `tail_<species>_<step>.txt` (x y p_x p_y Δ w; last rank) |
+| `<species>.trajectories` | 0 | n > 0: write every n-th macro-particle at every slice (`traj_<species>_*.txt`) at the field outputs; not with geometry `xyz` |
 | `<species>.density` | 1 | density multiplier relative to the profile (e.g. 1/Z for ions) |
 
 **Laser** (envelope model; switched on by `laser.a0`)
@@ -1497,11 +1559,16 @@ separate species.
 | `<beam>.gamma` | — | mean γ |
 | `<beam>.espread` | 0 | rms relative energy spread |
 | `<beam>.emit_n` | 0 | normalised rms emittance per plane (c/ω_p) |
+| `<beam>.twiss_beta`, `<beam>.twiss_alpha` | —, 0 | Twiss parameters at the start: β (c/ω_p) instead of `sigma_r`, α > 0 converging (section 3, "Beams from Twiss parameters") |
+| `<beam>.z_focus` | — | plane of the focus: `sigma_r`, `emit_n` and `n0` are those at z = z_focus, the particles start on straight lines towards it (instead of `twiss_alpha`) |
 | `<beam>.cut` | 3 | truncation in σ (radial and longitudinal) |
 | `<beam>.nparticles` | 100000 | macro-particles |
 | `<beam>.seed` | 12345 | RNG seed |
 | `<beam>.rigid` | 0 | 1 = frozen beam |
 | `<beam>.passive` | 0 | 1 = test particles: pushed, but no charge or current deposited |
+| `<beam>.substeps_per_betatron` | 0 | N ≥ 4: every particle divides the global step so that it makes N steps in its own betatron period (section 3, "Sub-steps for slow beam particles"); 20 is a good value; 0 = off |
+| `<beam>.substeps_max` | 10000 | largest number of sub-steps in one global step |
+| `<beam>.lost_particles` | 0 | 1 = list the particles that leave the beam in `lost_<beam>.txt` |
 | `<beam>.optimal_loading` | 0 | 1 = the charge of every slice of this beam is chosen in the first step such that E_z stays constant behind its head (section 3, "Optimal beam loading") |
 | `<beam>.optimal_loading_target(xi,xi0,Ez0)` | `Ez0` | wanted E_z at ξ; ξ0 = head of the beam, Ez0 = field found there |
 | `<beam>.analytic` | 0 | 1 = noise-free rigid beam deposited analytically on the grid (gaussian/flattop, offsets and slopes allowed) |
@@ -1572,6 +1639,8 @@ density are skipped.
 | `output.xi_stride` | 1 | write every n-th slice, counted from the head (ξ = ξ_max, ξ_max − nΔξ, …) |
 | `output.particle_stride` | 1 | write every n-th beam particle (per rank) |
 | `output.axis` | 1 | write `axis_*.txt` with the field output |
+| `output.energy` | 0 | 1 = energy balance along the box (`energy_*.txt`) with the field output (section 3) |
+| `output.extrema` | 0 | 1 = `extrema.txt`: smallest and largest E_z and ψ on the axis at every step |
 | `output.beam_slices` | 0 | number of ξ-bins for per-slice beam diagnostics (centroid, size, γ, ε) written at field outputs |
 | `output.beam_slices_range` | box | `lo hi` (lo < hi): ξ-range of these bins (default: the whole box); the bins are fixed, so files at different steps line up |
 | `output.format` | `native` | `native` (QUARZ binary/text files), `openpmd`, or `both`. With `openpmd`, the native field files and particle dumps are not written; `axis_*`, `beams.txt` and `slices_*` always are. |
@@ -1652,6 +1721,14 @@ frequent small dumps and rare full dumps can be combined (§6):
   electrons that joined the electron beam.
 - **`loading_<beam>.txt`** (`<beam>.optimal_loading`): one line per slice of the witness built in the first step: ξ,
   factor on the weights of the deck, charge per length (e n₀ (c/ω_p)²), E_z one slice behind, wanted E_z.
+- **`energy_NNNNNN.txt`** (`output.energy`): ξ, energy flux Ψ through the slice, its field and plasma parts
+  (n₀ m c² (c/ω_p)²), the work done up to this slice, and the power given by the laser and by every beam (per unit ξ;
+  negative: taken out of the wake). The header holds the sums, the efficiency and the largest error of the balance.
+- **`extrema.txt`** (`output.extrema`): step, t, then value and ξ of the smallest and the largest E_z and ψ on the axis.
+- **`traj_<species>_NNNNNN.txt`** (`<species>.trajectories = n`): index of the macro-particle, ξ, x, y, p_x, p_y, p_z (m_s c),
+  weight; ordered by slice from the head to the tail. The files are large: choose n for some tens to hundreds of particles.
+- **`lost_<beam>.txt`** (`<beam>.lost_particles`): step and time reached by the push, reason (1 radial wall, 2 behind the
+  box, 3 ahead of it, 4 removed inside: decay or v_z < `time.vz_min`), x, y, p_x, p_y, p_z, ξ, weight before the loss.
 - **`slices_<beam>_NNNNNN.txt`**: per-ξ-bin charge, ⟨x⟩, ⟨y⟩, σ_x, σ_y, ⟨γ⟩
   and ε_n,x, for hosing studies. Bins are `output.beam_slices` equal bins over
   `output.beam_slices_range` (empty bins are skipped).
@@ -1918,6 +1995,10 @@ written together with the native files (`output.format = both`) and compared wit
 |---|---|
 | Dispersion of a weak pulse in a uniform plasma (section 40), light of 2, 3 and 5 ω_p, k⊥ = 0.24, vs k = (ω² − 1 − k⊥²)^{1/2} | phase rate: 7.1, 3.0 and 1.1 % off without the second derivative, 0.56, 0.11 and 0.06 % with `laser.second_derivative = on`; k⊥ = 1.18: 18, 7.3, 2.6 % and 3.8, 0.7, 0.2 % |
 | Optimal beam loading (section 41): witness behind a blowout driver, built slice by slice | E_z along the witness in a new run with the particles found: rms variation 1.2·10⁻⁵ (`linear` shape 6·10⁻⁴; the same charge with constant current 4.7·10⁻²); charge per length vs an independent quasi-static program (Python): −0.3 % at the centre, +0.4 % slope, −0.8 % total charge, E_z at the head 10⁻⁴; a wanted growth of 10 % per unit length gives 9.98 %; 3 MPI ranks = serial |
+| Sub-steps of slow beam particles (section 42) | cold beam in an ion channel, global step 0.8 betatron periods, 16 periods: the orbit follows \|cos ω_β t\| to 0.31 (20 per period) and 0.077 (40) of the initial radius, second order; without sub-steps it is unstable. Driver losing energy to its own wake (γ = 60 → 43 on average), against a run with 40 to 80 times shorter steps: rms distance of the energy spectra 0.78 at a step of 20 and 0.23 at 10, without sub-steps 1.79 and 0.45 |
+| Energy balance along the box (section 43) | blowout with driver and witness: largest \|flux − work\| 0.15 % of the flux with fine cells and Δξ = 0.01, 0.7 % with coarser ones, 11 % at Δξ = 0.04 (only where the bubble closes); planar 7·10⁻⁴; laser a₀ = 1 6·10⁻⁵; 3 MPI ranks = serial |
+| Beams with a focus or Twiss parameters (section 44) | σ(t) in vacuum over 1000 c/ω_p within 0.3 % of σ*(1 + (t − t_f)²/β*²)^{1/2} (100 000 particles), waist at the wanted plane |
+| Plasma trajectories, lost beam particles (section 45) | γ − p_z = 1 + ψ at the particles to 2.7·10⁻³ (fields interpolated from the file), dx/dξ = −p_x/(γ − p_z) to 2.6·10⁻⁶; number and weight in `lost_*.txt` equal what `beams.txt` misses; restart with sub-steps bit-identical |
 | Diffraction in vacuum through the focus (k₀ = 20, w0 = 2, t = −Z_R … +Z_R) | spot size and peak amplitude within 7·10⁻⁴ of the Gaussian-beam formulas; ∫\|â\|² conserved exactly; the centroid slips by 0.0501 vs the group-velocity value t/(k₀w0)² = 0.0500 (the ∂_t∂_ξ term) |
 | LG₀ℓ vortex through the focus (`laser.l`; same case) | ℓ = 1: w_rms/(w(t)(ℓ+1)^{1/2}) within 5.7·10⁻⁴, peak 1.5·10⁻³ (ℓ = 2, 3: 1.2·10⁻³ / 2.1·10⁻³, 2.7·10⁻³ / 2.9·10⁻³); complex profile incl. the Gouy phase (ℓ+1) atan s within 0.4 % (ℓ = 1) to 1.1 % (ℓ = 3); ∫\|â\|² conserved exactly; slippage (ℓ+1)t/(k₀w0)² (0.1001 vs 0.1000) |
 | LWFA benchmarks of Meng et al., PPCF (2026) (QuickPIC laser module; `benchmarks/quickpic_laser`) vs FBPIC 0.27 with the same parameters | a0 = 2.5, k₀/k_p = 34: on-axis E_z in front of the bubble closure to 0.7–1.4 % up to s = 500 k_p⁻¹ (1.5 % over the whole box at s = 500), laser energy loss 3.7 % vs 3.5 %; a0 = 4, k₀/k_p = 20: E_z to 1.0–1.6 % up to s = 200 k_p⁻¹ (ξ < 7), laser energy to 0.5 %; LG₀₁ vortex (`laser.l = 1`, a0 = 2.1, k_p w0 = 6): E_z at r = 4 vs FBPIC 2.6–3.4 % (averaged over a laser period), vs their OSIRIS curves 5–8 % (QuickPIC 4–5 %). Details in that directory's README |
@@ -2413,6 +2494,7 @@ comparison, the blowout on the stretched grid, and the SMI run.
 | `src/Pushers.hpp` | Boris, Vay, Higuera–Cary and the two schemes of the IMP note (+ radiation reaction) |
 | `src/Radiation.hpp` | stochastic radiation reaction: photon statistics, zero-inflated Gamma sampler of the step energy loss |
 | `src/Simulation.*` | slice sweep, pipelined time loop, MPI messages, output |
+| `src/Diagnostics.cpp` | energy balance along the box, plasma trajectories, lost beam particles, extrema on the axis |
 | `src/Parallel.*` | thin MPI layer (point-to-point messages, offset file writes; serial stub without MPI) |
 | `src/OpenPMDReader.*` | beam import from openPMD particle data (units, conventions; stub without openPMD-api) |
 | `src/OpenPMDWriter.*`, `src/FieldTable.hpp` | openPMD output through openPMD-api (fields in thetaMode, beam particles; stub without openPMD-api) |

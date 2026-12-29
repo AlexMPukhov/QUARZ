@@ -37,6 +37,7 @@ public:
     void barrier();
     double allreduce_max(double v);
     double allreduce_min(double v);
+    double allreduce_sum(double v);
 
     // write `bytes` at byte `offset` of file fn (created if missing); if set_size >= 0
     // the file is first set to that size (truncate/extend)

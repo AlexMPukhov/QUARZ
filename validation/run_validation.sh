@@ -2,7 +2,7 @@
 # Validation suite of QUARZ (results quoted in README §7).
 #
 # usage: cd validation && ./run_validation.sh [options] [sections]
-#   sections   numbers 1..41 (default: all)
+#   sections   numbers 1..45 (default: all)
 #   -q         quick mode: reduced sizes, ~2-3 min on 2 cores (regression test after code changes)
 #   -j N       run N sections in parallel (OpenMP threads are split between them)
 #   -c         compare with the stored reference (reference_full.txt / reference_quick.txt):
@@ -15,7 +15,7 @@ cd "$(dirname "$0")"
 QS=../build/quarz; QUICK=0; JOBS=1; CMP=0; UPD=0
 while getopts "qj:cx:u" o; do case $o in q) QUICK=1;; j) JOBS=$OPTARG;; c) CMP=1;; x) QS=$OPTARG;; u) UPD=1;; *) exit 2;; esac; done
 shift $((OPTIND-1))
-SECTIONS=${*:-$(seq 1 41)}
+SECTIONS=${*:-$(seq 1 45)}
 export OMP_PROC_BIND=${OMP_PROC_BIND:-false}
 NCORES=$(nproc); export OMP_NUM_THREADS=${OMP_NUM_THREADS:-$(( NCORES / JOBS > 0 ? NCORES / JOBS : 1 ))}
 MPIRUN=""; if command -v mpirun > /dev/null 2>&1; then MPIRUN="mpirun --oversubscribe -np"; [ "$(id -u)" = "0" ] && MPIRUN="mpirun --allow-run-as-root --oversubscribe -np"; fi
@@ -1329,6 +1329,58 @@ sec41() {
         echo " 3 MPI ranks vs serial:"; python3 optload_check.py same out_ol_s out_ol_p
     fi
     rm -rf out_ol_*
+}
+
+sec42() {
+    echo "== 42. sub-steps of slow beam particles (<beam>.substeps_per_betatron) =="
+    echo " cold beam of gamma = 50 in an ion channel, global step 50 = 0.8 betatron periods, sub-steps per period 0 (off), 20, 40:"
+    local N p=""
+    for N in 0 20 40; do $QS betatron.in witness.gamma=50 time.steps=20 time.dt=50 witness.substeps_per_betatron=$N output.dir=out_ss_b > /dev/null; python3 diag_check.py orbit out_ss_b 50; done
+    echo " driver of gamma = 60 that loses energy to its wake over 200 c/omega_p; reference: global step 0.25 without sub-steps:"
+    ss() { local n=$1 d=$2 s=$3; shift 3; $QS substeps.in time.dt=$d time.steps=$s output.beam_every=$s driver.nparticles=$(q 100000 40000) output.dir=out_ss_$n "$@" > /dev/null; }
+    ss ref $(q 0.25 0.5) $(q 800 400) driver.substeps_per_betatron=0
+    for p in "20 10" "10 20"; do
+        ss a $p driver.substeps_per_betatron=0; python3 diag_check.py spectrum "step ${p% *}, no sub-steps" out_ss_a out_ss_ref
+        ss b $p; python3 diag_check.py spectrum "step ${p% *}, 20 per period" out_ss_b out_ss_ref
+    done
+    rm -rf out_ss_*
+}
+
+sec43() {
+    echo "== 43. energy balance along the box (output.energy, output.extrema) =="
+    local R; en() { local n=$1; shift; $QS energy.in output.dir=out_en_$n "$@" > /dev/null; }
+    en a xi.step=0.04; python3 diag_check.py energy "driver and witness, blowout" out_en_a/energy_000000.txt
+    en b "grid.regions=0.5:0.005 3.5:0.01 10:0.03" xi.step=$(q 0.01 0.02); python3 diag_check.py energy "finer cells and steps" out_en_b/energy_000000.txt
+    python3 diag_check.py extrema out_en_a
+    en m xi.step=0.04 grid.m_max=1 driver.x0=0.1; python3 diag_check.py energy "driver off the axis (m = 1)" out_en_m/energy_000000.txt
+    en p grid.geometry=planar beams=driver driver.n0=0.5; python3 diag_check.py energy "planar geometry" out_en_p/energy_000000.txt
+    $QS laser_linear.in laser.a0=1 time.steps=0 output.energy=1 output.every=1 output.dir=out_en_l > /dev/null; python3 diag_check.py energy "laser pulse, a0 = 1" out_en_l/energy_000000.txt
+    if [ -n "$MPIRUN" ]; then
+        local P="energy.in xi.step=0.04 witness.analytic=0 witness.nparticles=20000 beams.xi_shape=ngp electrons.trajectories=20"
+        OMP_NUM_THREADS=1 $QS $P output.dir=out_en_s > /dev/null; OMP_NUM_THREADS=1 $MPIRUN 3 $QS $P output.dir=out_en_q > /dev/null 2>&1
+        echo " 3 MPI ranks vs serial:"; for R in energy_000000.txt extrema.txt traj_electrons_000000.txt; do python3 diag_check.py same out_en_s/$R out_en_q/$R 1e-9; done
+    fi
+    rm -rf out_en_*
+}
+
+sec44() {
+    echo "== 44. beams from Twiss parameters or with a focus (<beam>.twiss_alpha, .twiss_beta, .z_focus) =="
+    $QS twiss.in focus.nparticles=$(q 400000 100000) twiss.nparticles=$(q 400000 100000) waist.nparticles=$(q 400000 100000) > out_tw.log
+    grep "at the start" out_tw.log; python3 diag_check.py twiss out_tw; rm -rf out_tw out_tw.log
+}
+
+sec45() {
+    echo "== 45. plasma trajectories and lost beam particles (<species>.trajectories, <beam>.lost_particles) =="
+    local h
+    for h in 0.04 0.02; do $QS energy.in xi.min=-8 xi.step=$h electrons.trajectories=20 output.dir=out_tj > /dev/null; echo " step $h:"; python3 diag_check.py traj out_tj; done
+    local S="substeps.in driver.nparticles=40000 driver.lost_particles=1 beams.xi_shape=ngp"
+    $QS $S output.dir=out_ls > /dev/null; python3 diag_check.py lost out_ls driver
+    if [ -n "$MPIRUN" ]; then OMP_NUM_THREADS=1 $MPIRUN 3 $QS $S output.dir=out_lp > /dev/null 2>&1; echo " 3 MPI ranks:"; python3 diag_check.py lost out_lp driver; fi
+    echo " restart in the middle of the run with sub-steps (expected: bit-identical):"
+    OMP_NUM_THREADS=1 $QS $S checkpoint.every=10 checkpoint.at_end=0 output.dir=out_ra > /dev/null
+    cp -r out_ra out_rb; OMP_NUM_THREADS=1 $QS $S restart.from=out_ra/checkpoints/$(ls out_ra/checkpoints | head -n 1) output.dir=out_rb > /dev/null
+    for h in beams.txt lost_driver.txt; do cmp -s out_ra/$h out_rb/$h && echo "  $h OK" || echo "  $h FAIL"; done
+    rm -rf out_tj out_ls out_lp out_ra out_rb
 }
 
 MODE=$(q full quick); TMP=$(mktemp -d); T0=$(date +%s)

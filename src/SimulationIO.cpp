@@ -115,6 +115,7 @@ struct ChkFile {
     std::vector<std::vector<double>> particles, outbox;
     bool laser = false;
     std::vector<double> env;   // (nloc, M, 2)
+    std::vector<double> fprev; // fields of the previous step (only with <beam>.substeps_per_betatron)
 };
 
 ChkFile read_chk(const std::string& fn) {
@@ -139,6 +140,7 @@ ChkFile read_chk(const std::string& fn) {
         c.outbox.push_back(R.vec());
     }
     if (c.laser) c.env = R.vec();
+    if (R.i.peek() != std::ifstream::traits_type::eof()) c.fprev = R.vec();
     return c;
 }
 } // namespace
@@ -360,6 +362,14 @@ void Simulation::write_checkpoint(int N) {
             std::vector<double> v(h.data(), h.data() + h.size());
             W.put(v);
         }
+        if (any_sub_) {
+            std::vector<double> v;
+            if (have_fprev_) {
+                auto h = Kokkos::create_mirror_view_and_copy(HostSpace(), fprev_);
+                v.assign(h.data(), h.data() + h.size());
+            }
+            W.put(v);
+        }
         W.o.close();
         if (!W.o) throw std::runtime_error("error writing checkpoint file " + fn);
     }
@@ -509,6 +519,15 @@ void Simulation::read_checkpoint(const std::string& dir) {
         Kokkos::deep_copy(a, h);
         laser_->restore(a);
     }
+    // extrapolation of the fields in the sub-steps of slow beam particles; with another number of ranks the first
+    // step after the restart holds them fixed
+    if (any_sub_ && same && c0.fprev.size() == fld.size() && fld.size() > 0) {
+        fprev_ = View3D("fld_prev", fld.extent(0), fld.extent(1), fld.extent(2));
+        auto h = Kokkos::create_mirror_view(fprev_);
+        std::copy(c0.fprev.begin(), c0.fprev.end(), h.data());
+        Kokkos::deep_copy(fprev_, h);
+        have_fprev_ = true;
+    }
     if (comm_.root())
         std::cout << "Restart from " << dir << ": step " << start_step_ << ", t = " << t_
                   << (same ? "" : "  (checkpoint of " + std::to_string(ranks) + " ranks redistributed)") << std::endl;
@@ -516,7 +535,8 @@ void Simulation::read_checkpoint(const std::string& dir) {
 
 void Simulation::truncate_logs(int step) {
     // keep comments and the lines of steps < step; column of the step: beams.txt 1, others 0
-    const std::pair<const char*, int> logs[] = {{"beams.txt", 1}, {"laser.txt", 0}, {"ionization.txt", 0}, {"timestep.txt", 0}, {"spin.txt", 1}, {"decays.txt", 1}};
+    std::vector<std::pair<std::string, int>> logs = {{"beams.txt", 1}, {"laser.txt", 0}, {"ionization.txt", 0}, {"timestep.txt", 0}, {"spin.txt", 1}, {"decays.txt", 1}, {"extrema.txt", 0}};
+    for (const auto& b : beams_) logs.push_back({"lost_" + b->name() + ".txt", 0});
     for (const auto& l : logs) {
         const std::string fn = outdir_ + "/" + l.first;
         std::ifstream in(fn);
