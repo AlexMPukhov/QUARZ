@@ -233,6 +233,19 @@ Simulation::Simulation(const Config& cfg) : cfg_(cfg), comm_(Comm::world()) {
         if (d >= 0 && decay_beam_[d] >= 0 && beams_[d]->decay_model() == 2) beams_[i]->set_granddaughter(beams_[d]->product_u());
     }
     outbox_.resize(beams_.size());
+    for (size_t i = 0; i < beams_.size(); ++i) {   // <beam>.optimal_loading
+        if (!beams_[i]->optimal_loading()) continue;
+        const std::string bn = beams_[i]->name(), key = bn + ".optimal_loading: ";
+        if (load_.beam >= 0) throw std::runtime_error(key + "only one beam can have this key");
+        if (grid_->xyz() || periodic_) throw std::runtime_error(key + "not available with grid.geometry = xyz or a periodic box");
+        if (beams_[i]->analytic() || beams_[i]->passive()) throw std::runtime_error(key + "needs macro-particles (no analytic or passive beam)");
+        for (const auto& s : species_)
+            if (s->ionizable()) throw std::runtime_error(key + "not available together with ionization");
+        if (cfg.has("boundary.read")) throw std::runtime_error(key + "not available with boundary.read");
+        load_.beam = static_cast<int>(i);
+        if (!read_function(cfg, bn + ".optimal_loading_target", 3, load_.target, {"xi", "xi0", "Ez0"}, true))
+            load_.target = Parser("Ez0", {"xi", "xi0", "Ez0"});
+    }
 
     const int M = grid_->N + 1, Mn = nodes();
     const int KL = box_.nloc;
@@ -771,7 +784,14 @@ void Simulation::step_fields(const std::vector<double>& msg, size_t& off) {
     if (laser_) laser_->begin_step();
     // ---- beams -> (local xi, r) arrays
     Kokkos::deep_copy(bsrc, 0.0);
-    for (const auto& b : beams_) b->deposit(bsrc);
+    load_.on = load_.beam >= 0 && !restarted_ && step_ == start_step_;
+    for (size_t b = 0; b < beams_.size(); ++b)
+        if (!(load_.on && static_cast<int>(b) == load_.beam)) beams_[b]->deposit(bsrc);
+    if (load_.on) {   // the witness of <beam>.optimal_loading enters slice by slice (load_slice)
+        load_.src = View3D("load.src", bsrc.extent(0), bsrc.extent(1), bsrc.extent(2));
+        beams_[load_.beam]->deposit(load_.src);
+        load_.f.assign(KL, 0.0);
+    }
     if (periodic_) {   // node N = node 0 (output of the beam density)
         auto b = bsrc;
         const int N = grid_->N, nc = static_cast<int>(bsrc.extent(2));
@@ -874,6 +894,7 @@ void Simulation::step_fields(const std::vector<double>& msg, size_t& off) {
             off += laser_->guard_size();
         }
         if (periodic_) { ezm_ = msg[off]; jzm_ = msg[off + 1]; psim_ = msg[off + 2]; h_pend_ = msg[off + 3]; off += 4; }
+        if (load_.on) load_.unpack(msg.data(), off);
     }
 
     const Real dxi = box_.dxi;
@@ -881,6 +902,7 @@ void Simulation::step_fields(const std::vector<double>& msg, size_t& off) {
         const int k = k0 + kl;   // global slice
         zero_sources();
         if (laser_) laser_->prepare_slice(kl, fld_);   // <a^2> of this slice (time n)
+        if (load_.on) { load_slice(kl); zero_sources(); }   // charge of this slice of the witness
         for (auto& sp : species_)
             if (sp->mobile()) sp->deposit(src_, fld_);
         filter_plasma_sources();
@@ -910,23 +932,7 @@ void Simulation::step_fields(const std::vector<double>& msg, size_t& off) {
             // in this step, it is split into nsub sub-slices, each with its own deposit and field
             // solve (beam rho - J_z extrapolated from this slice, laser <a^2> and ionization of this
             // slice); only the regular slices are stored
-            const int nsub = subslices(dxi);
-            const Real h = dxi / nsub;
-            for (int ss = 0; ss < nsub; ++ss) {
-                if (ss > 0) {
-                    zero_sources();
-                    for (auto& sp : species_)
-                        if (sp->mobile()) sp->deposit(src_, fld_);
-                    filter_plasma_sources();
-                    combine_sources(kl, ss * h);
-                    solve_slice_fields();
-                }
-                for (auto& sp : species_)
-                    if (sp->mobile()) { sp->push(fld_, h); sp->decluster(h); }
-                h_pend_ = h;   // distance to the next field solve (periodic box: <E_z> integration)
-                for (int s : ei_proj_) species_[s]->eloss(ntg_, eit_, h, ei_discrete_, k, step_, ss);
-            }
-            nsub_step_ += nsub - 1;
+            push_plasma(kl, k);
             if (decl_any_) {   // max |D| / h of every declustering species at this slice (declust_<step>.txt)
                 decl_rec_.push_back(double(k));
                 for (auto& sp : species_)
@@ -935,6 +941,7 @@ void Simulation::step_fields(const std::vector<double>& msg, size_t& off) {
         }
     }
     if (laser_) laser_->end_sweep();
+    if (load_.on) finish_loading();
     if (k0 + KL == K) {   // the last rank: plasma state at the end of the box
         for (size_t s = 0; s < ion_sp_.size(); ++s) species_[ion_sp_[s]]->charge_sums(ion_acc_[s][2], ion_acc_[s][3]);
         for (auto& sp : species_)
@@ -945,6 +952,181 @@ void Simulation::step_fields(const std::vector<double>& msg, size_t& off) {
             }
     }
     Kokkos::fence();
+}
+
+// the plasma from slice k to slice k + 1: adaptive sub-slicing (pusher.max_cells_per_step), see step_fields
+void Simulation::push_plasma(int kl, int k) {
+    const Real dxi = box_.dxi;
+    const int nsub = subslices(dxi);
+    const Real h = dxi / nsub;
+    for (int ss = 0; ss < nsub; ++ss) {
+        if (ss > 0) {
+            plasma_sources();
+            combine_sources(kl, ss * h);
+            solve_slice_fields();
+        }
+        for (auto& sp : species_)
+            if (sp->mobile()) { sp->push(fld_, h); sp->decluster(h); }
+        h_pend_ = h;   // distance to the next field solve (periodic box: <E_z> integration)
+        for (int s : ei_proj_) species_[s]->eloss(ntg_, eit_, h, ei_discrete_, k, step_, ss);
+    }
+    nsub_step_ += nsub - 1;
+}
+
+void Simulation::plasma_sources() {
+    zero_sources();
+    for (auto& sp : species_)
+        if (sp->mobile()) sp->deposit(src_, fld_);
+    filter_plasma_sources();
+}
+
+// ---------------------------------------------------------------------------- <beam>.optimal_loading
+// The witness is built slice by slice while the sweep passes through it (the idea of the SALAME algorithm of
+// HiPACE++: S. Diederichs et al., Phys. Rev. Accel. Beams 23, 121301 (2020)). The current of slice k acts on the
+// plasma electrons in the push from k to k + 1 and so on E_z at k + 1: the charge of slice k is chosen such that E_z
+// at k + 1 has the wanted value, by default the one found at the head of the witness. The particles of the deck give
+// the radial profile, the momenta and the range in xi; only their weights change, once, in the first step.
+// E_z is that of the plasma. The beams' own contribution d(rho - J_z)/dxi ~ 1/gamma^2 is left out of the search.
+void Simulation::add_load(int kl, double df) {
+    auto a = bsrc, b = load_.src;
+    const int nc = static_cast<int>(bsrc.extent(2));
+    const Real c = df;
+    Kokkos::parallel_for("load.add", Range(0, nodes()), KOKKOS_LAMBDA(int j) {
+        for (int n = 0; n < nc; ++n) a(kl, j, n) += c * b(kl, j, n);
+    });
+}
+
+double Simulation::load_line(int kl) const {
+    auto b = load_.src;
+    const View1D iV = grid_->d.inv_V;
+    double s = 0;
+    Kokkos::parallel_reduce("load.line", Range(0, nodes()), KOKKOS_LAMBDA(int j, double& a) {
+        if (iV(j) > Real(0)) a += b(kl, j, B_JZ0) / iV(j);
+    }, s);
+    return s;
+}
+
+double Simulation::load_ez(int kl) {
+    const View1D ez = fld_.t4;
+    solver_->solve(OpKind::L0, src_.drho.a0, ez, View1D(), View1D(), -1.0);
+    auto b = load_.src;
+    const View1D iV = grid_->d.inv_V;
+    double s = 0, e = 0;
+    Kokkos::parallel_reduce("load.ez", Range(0, nodes()), KOKKOS_LAMBDA(int j, double& a, double& c) {
+        if (!(iV(j) > Real(0))) return;
+        const Real q = b(kl, j, B_JZ0) / iV(j);
+        a += q;
+        c += q * ez(j);
+    }, s, e);
+    return e / s;
+}
+
+void Simulation::load_slice(int kl) {
+    Loading& L = load_;
+    if (L.phase == 2) return;
+    const int k = box_.k0 + kl;
+    const double line = load_line(kl);
+    if (line == 0) { if (L.phase == 1) L.phase = 2; return; }
+    if (L.phase == 0) {
+        // linear shape in xi: a first slice that is less than half filled stays empty
+        if (!box_.ngp && kl + 1 < box_.nloc && std::abs(line) < 0.5 * std::abs(load_line(kl + 1))) return;
+        plasma_sources();
+        L.phase = 1;
+        L.xi0 = xi_to_user(box_.xi_min + k * box_.dxi);
+        L.ez0 = load_ez(kl);
+    }
+    if (k == box_.nxi - 1) { L.phase = 2; return; }   // nothing behind the last slice
+    const double want = L.target(xi_to_user(box_.xi_min + (k + 1) * box_.dxi), L.xi0, L.ez0);
+    const double tol = 1e-7 * std::max({std::abs(want), std::abs(L.ez0), 1e-6});
+
+    L.state.resize(species_.size());
+    for (size_t s = 0; s < species_.size(); ++s)
+        if (species_[s]->mobile()) species_[s]->save(L.state[s]);
+    Kokkos::View<Real**, Kokkos::LayoutRight, MemSpace> bp("load.bp", fld_.bp.c.extent(0), fld_.bp.c.extent(1));
+    Kokkos::deep_copy(bp, fld_.bp.c);
+    const double nsub0 = nsub_step_;
+    const Real hp0 = h_pend_;
+    double cur = 0;   // factor of the witness now in bsrc
+    auto trial = [&](double f) {
+        add_load(kl, f - cur);
+        cur = f;
+        plasma_sources();
+        combine_sources(kl);
+        solve_slice_fields();
+        push_plasma(kl, k);
+        plasma_sources();
+        const double e = load_ez(kl);
+        for (size_t s = 0; s < species_.size(); ++s)
+            if (species_[s]->mobile()) species_[s]->restore(L.state[s]);
+        Kokkos::deep_copy(fld_.bp.c, bp);
+        nsub_step_ = nsub0;
+        h_pend_ = hp0;
+        return e;
+    };
+    double fa = 0, ea = trial(0), f = 0, e = ea;
+    const double e0 = ea;
+    if (std::abs(e0 - want) > tol) {
+        double fb = L.line != 0 ? L.line / line : 1.0, eb = trial(fb);
+        for (int it = 0; it < 12; ++it) {
+            f = fb; e = eb;
+            if (std::abs(eb - want) <= tol || eb == ea) break;
+            double fn = fb + (want - eb) * (fb - fa) / (eb - ea);
+            if (it == 0 && !(fn > 0)) { f = 0; e = e0; break; }   // the wanted field needs no charge here
+            fn = std::min(std::max(fn, 0.01 * fb), 100 * fb);
+            fa = fb; ea = eb;
+            fb = fn; eb = trial(fb);
+        }
+        if (eb == ea && std::abs(eb - want) > tol) { f = 0; e = e0; }   // the slice does not act on the field
+    }
+    L.zeros = f > 0 ? 0 : L.zeros + 1;
+    if (L.zeros >= 3) L.phase = 2;       // the field stays behind the wanted one without charge: end of the witness
+    if (f > 0) L.line = f * line;
+    L.f[kl] = f;
+    L.rows.insert(L.rows.end(), {xi_to_user(box_.xi_min + k * box_.dxi), f, f * line, e, want});
+    add_load(kl, f - cur);
+}
+
+void Simulation::finish_loading() {
+    Loading& L = load_;
+    const auto w = beams_[L.beam]->scale_slices(L.f);
+    L.w0 += w[0];
+    L.w1 += w[1];
+    L.src = View3D();
+    L.state.clear();
+    if (box_.k0 + box_.nloc != box_.nxi) return;   // the last rank has the whole witness
+    const std::string& name = beams_[L.beam]->name();
+    while (L.rows.size() >= 5 && L.rows[L.rows.size() - 4] == 0) L.rows.resize(L.rows.size() - 5);
+    if (L.rows.empty()) {
+        std::cout << "WARNING: " << name << ".optimal_loading: no charge at the head of the beam (xi = " << L.xi0
+                  << ", E_z = " << L.ez0 << ") brings the field behind it to the wanted value; the beam is empty now.\n"
+                  << "         Put the head where the field grows towards the tail.\n";
+        return;
+    }
+    double dev = 0;
+    for (size_t i = 0; i < L.rows.size(); i += 5) dev = std::max(dev, std::abs(L.rows[i + 3] - L.rows[i + 4]));
+    std::cout << "Beam '" << name << "': optimal loading from xi = " << L.rows[0] << " to " << L.rows[L.rows.size() - 5]
+              << ": E_z at the head " << L.ez0 << ", largest deviation from the wanted field " << dev
+              << ", charge = " << L.w1 / L.w0 << " x that of the deck\n";
+    std::ofstream o(outdir_ + "/loading_" + name + ".txt");
+    o << "# " << name << ".optimal_loading, first step: charge of the slices (weights of the particles times factor)\n"
+      << "# xi factor charge_per_length Ez_one_slice_behind Ez_wanted;  charge_per_length in e n0 (c/omega_p)^2\n"
+      << std::setprecision(12);
+    for (size_t i = 0; i < L.rows.size(); i += 5)
+        o << L.rows[i] << " " << L.rows[i + 1] << " " << L.rows[i + 2] << " " << L.rows[i + 3] << " " << L.rows[i + 4] << "\n";
+}
+
+void Simulation::Loading::pack(std::vector<double>& m) const {
+    m.insert(m.end(), {double(phase), double(zeros), xi0, ez0, line, w0, w1, double(rows.size())});
+    m.insert(m.end(), rows.begin(), rows.end());
+}
+
+void Simulation::Loading::unpack(const double* m, size_t& off) {
+    phase = static_cast<int>(m[off]); zeros = static_cast<int>(m[off + 1]);
+    xi0 = m[off + 2]; ez0 = m[off + 3]; line = m[off + 4]; w0 = m[off + 5]; w1 = m[off + 6];
+    const size_t n = static_cast<size_t>(m[off + 7]);
+    off += 8;
+    rows.assign(m + off, m + off + n);
+    off += n;
 }
 
 void Simulation::solve_slice_fields() {
@@ -1102,6 +1284,7 @@ std::vector<double> Simulation::make_message(int n) {
     get_last_rhot(m);
     if (laser_) laser_->get_guard(m);
     if (periodic_) m.insert(m.end(), {double(ezm_), double(jzm_), double(psim_), double(h_pend_)});
+    if (load_.on) load_.pack(m);
     return m;
 }
 

@@ -679,3 +679,20 @@ QUARZ M = 1 (dt = 10):  t   max|x_c| QUARZ / linear 3D   L2 rel. diff x_c(xi)   
   k_perp = 1.179: phase rate vs exact, largest relative error 4.3e-02 (w = 2), 6.8e-03 (w = 3), 1.6e-03 (w = 5); vs the model 3.4e-03; |amplitude ratio - 1| <= 4.4e-03
  the same, 3 MPI ranks vs serial (fields to round-off):
   envelope at the last step: OK
+== 41. optimal beam loading: the witness built slice by slice (<beam>.optimal_loading) ==
+Beam 'witness': optimal loading from xi = -7.2 to -8.8: E_z at the head -0.230619, charge = 13.2443 x that of the deck
+ smooth driver, charge of the slices vs an independent quasi-static program:
+  E_z at the head                        0.2277, independent program 0.2277 (-0.0 %)
+  charge per length / 2 pi at xi = -8    0.3308, independent program 0.3314 (-0.2 %)
+  its decrease per unit length           0.1533, independent program 0.1514 (+1.2 %)
+  charge / 2 pi                          0.5323, independent program 0.5345 (-0.4 %)
+ a new run with the particles written by the first one (weights fixed, no loading):
+  E_z along the witness: mean -0.2306, rms variation 1.4e-05, wanted -0.2306
+ for comparison the bunch of the deck with the same charge, constant along xi:
+  E_z along the witness: mean -0.2451, rms variation 5.0e-02, wanted -0.2306
+ linear shape of the beam particles in xi, and the new run with its particles:
+  E_z along the witness: mean -0.2398, rms variation 1.5e-03, wanted -0.2398
+ wanted field 10 % stronger per unit length towards the tail (optimal_loading_target):
+  growth of the field per unit length 0.0996, wanted 0.1000
+ 3 MPI ranks vs serial:
+  same slices, factors and fields: OK

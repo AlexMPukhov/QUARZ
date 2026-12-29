@@ -70,6 +70,7 @@ Beam::Beam(const Config& cfg, const std::string& name, const RadialGrid& grid, c
     rigid_ = qm ? false : cfg.get_bool(name + ".rigid", false);
     adaptive_dt_ = cfg.get_bool(name + ".adaptive_dt", true);
     passive_ = cfg.get_bool(name + ".passive", false);
+    loading_ = !qm && cfg.get_bool(name + ".optimal_loading", false);
     const std::string pm = cfg.get_string(name + ".pusher", cfg.get_string("pusher.beam", "vay"));
     if (pm == "vay") pusher_ = BeamPusher::Vay;
     else if (pm == "boris") pusher_ = BeamPusher::Boris;
@@ -2040,6 +2041,29 @@ void Beam::set_particles(const std::vector<double>& p) {
         for (int i = 0; i < Np_; ++i) h(i) = p[nc * static_cast<size_t>(i) + c];
         Kokkos::deep_copy(*views[c], h);
     }
+}
+
+std::array<double, 2> Beam::scale_slices(const std::vector<double>& f) {
+    const int n = bg_.nloc, k0 = bg_.k0;
+    View1D fd(name_ + ".load_factor", n);
+    auto h = Kokkos::create_mirror_view(fd);
+    for (int k = 0; k < n; ++k) h(k) = f[k];
+    Kokkos::deep_copy(fd, h);
+    auto w = w_; auto xi = xi_;
+    const Real xmin = bg_.xi_min, idxi = Real(1) / bg_.dxi;
+    const bool ngp = bg_.ngp;
+    double a = 0, b = 0;
+    Kokkos::parallel_reduce("beam.scale", Range(0, Np_), KOKKOS_LAMBDA(int i, double& s0, double& s1) {
+        if (w(i) == Real(0)) return;
+        s0 += w(i);
+        const Real sx = (xi(i) - xmin) * idxi - k0;
+        const int k = static_cast<int>(ngp ? Kokkos::floor(sx + Real(0.5)) : Kokkos::floor(sx));
+        const Real t = ngp ? Real(0) : sx - k;
+        const Real f0 = k >= 0 && k < n ? fd(k) : Real(0), f1 = k + 1 >= 0 && k + 1 < n ? fd(k + 1) : Real(0);
+        w(i) *= (Real(1) - t) * f0 + t * f1;
+        s1 += w(i);
+    }, a, b);
+    return {a, b};
 }
 
 int Beam::slice_of(double xi) const {

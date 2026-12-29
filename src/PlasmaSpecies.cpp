@@ -488,6 +488,42 @@ size_t PlasmaSpecies::unpack_state(const double* p) {
     return off;
 }
 
+void PlasmaSpecies::save(Saved& s) {
+    std::vector<View1D> vs = {x_, y_, px_, py_, dl_, w_};
+    if (ionizable_) { vs.push_back(lev_); vs.push_back(wq_); if (ion_.quiet) vs.push_back(acc_); }
+    if (decl_) { vs.push_back(r0_); vs.push_back(dprev_); }
+    if (trap_) { vs.push_back(tw_); vs.push_back(txi_); vs.push_back(tpz_); }
+    if (s.v.size() != vs.size() || s.v[0].extent(0) != x_.extent(0)) {
+        s.v.clear();
+        for (const View1D& v : vs) s.v.emplace_back("plasma.saved", v.extent(0));
+        s.fresh = IView1D("plasma.saved_fresh", fresh_.extent(0));
+        s.lost = IView1D("plasma.saved_lost", lost_.extent(0));
+        s.hist = View3D("plasma.saved_hist", hist_.extent(0), hist_.extent(1), hist_.extent(2));
+        if (trap_) s.ntrap = IView1D("plasma.saved_ntrap", ntrap_.extent(0));
+    }
+    for (size_t i = 0; i < vs.size(); ++i) Kokkos::deep_copy(s.v[i], vs[i]);
+    Kokkos::deep_copy(s.fresh, fresh_);
+    Kokkos::deep_copy(s.lost, lost_);
+    Kokkos::deep_copy(s.hist, hist_);
+    if (trap_) Kokkos::deep_copy(s.ntrap, ntrap_);
+    s.np = Np_; s.npush = npush_; s.xi_cur = xi_cur_;
+    for (int i = 0; i < 5; ++i) s.slot[i] = xi_slot_[i];
+}
+
+void PlasmaSpecies::restore(const Saved& s) {
+    std::vector<View1D> vs = {x_, y_, px_, py_, dl_, w_};
+    if (ionizable_) { vs.push_back(lev_); vs.push_back(wq_); if (ion_.quiet) vs.push_back(acc_); }
+    if (decl_) { vs.push_back(r0_); vs.push_back(dprev_); }
+    if (trap_) { vs.push_back(tw_); vs.push_back(txi_); vs.push_back(tpz_); }
+    for (size_t i = 0; i < vs.size(); ++i) Kokkos::deep_copy(vs[i], s.v[i]);
+    Kokkos::deep_copy(fresh_, s.fresh);
+    Kokkos::deep_copy(lost_, s.lost);
+    Kokkos::deep_copy(hist_, s.hist);
+    if (trap_) Kokkos::deep_copy(ntrap_, s.ntrap);
+    Np_ = s.np; npush_ = s.npush; xi_cur_ = s.xi_cur;
+    for (int i = 0; i < 5; ++i) xi_slot_[i] = s.slot[i];
+}
+
 void PlasmaSpecies::write_state(const std::string& fn) const {
     auto hx = Kokkos::create_mirror_view_and_copy(HostSpace(), x_);
     auto hy = Kokkos::create_mirror_view_and_copy(HostSpace(), y_);

@@ -114,6 +114,14 @@ public:
     void compute_bz();
     void solve_bplus(int k);
     void store_slice(int kl);
+    // ---- <beam>.optimal_loading: the charge of every slice of the witness from the wanted E_z one slice behind it
+    void plasma_sources();                      // zero_sources, deposit of the plasma, radial smoothing
+    void push_plasma(int kl, int k);            // the plasma from this slice to the next one (with sub-slices)
+    void add_load(int kl, double df);           // sources of the witness, df times, into the beam sources of slice kl
+    double load_ez(int kl);                     // E_z of the plasma sources in src_, averaged over the witness slice
+    double load_line(int kl) const;             // charge per unit length of the unscaled witness at slice kl
+    void load_slice(int kl);                    // finds the factor of slice kl (state of the plasma: unchanged)
+    void finish_loading();                      // weights of the particles, message, file loading_<beam>.txt
     void set_guard(const double* p);
     void get_last_rhot(std::vector<double>& buf) const;
     void step_fields(const std::vector<double>& msg, size_t& off);   // one quasi-static sweep of the local slices
@@ -125,6 +133,22 @@ private:
     void merge_partial_outputs();
 
     const Config& cfg_;
+    struct Loading {
+        int beam = -1;               // the witness (-1: none)
+        bool on = false;             // this sweep builds the witness (first step of a new run)
+        Parser target;               // wanted E_z(xi, xi0, Ez0)
+        int phase = 0;               // 0 ahead of the witness, 1 inside, 2 behind it
+        int zeros = 0;               // slices in a row that need no charge
+        double xi0 = 0, ez0 = 0;     // head of the witness (user xi) and E_z there
+        double line = 0;             // charge per length of the last slice (start value of the search)
+        std::vector<double> f;       // factors of the local slices
+        std::vector<double> rows;    // per slice: xi, factor, charge per length, E_z one slice behind, wanted E_z
+        double w0 = 0, w1 = 0;       // sums of the weights before and after
+        View3D src;                  // sources of the unscaled witness
+        std::vector<PlasmaSpecies::Saved> state;
+        void pack(std::vector<double>& m) const;
+        void unpack(const double* m, size_t& off);
+    } load_;
     Comm& comm_;
     bool m1_ = false;        // m_max >= 1: the particles keep their azimuth
     int nm_ = 0;             // grid.m_max

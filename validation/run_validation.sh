@@ -2,7 +2,7 @@
 # Validation suite of QUARZ (results quoted in README §7).
 #
 # usage: cd validation && ./run_validation.sh [options] [sections]
-#   sections   numbers 1..40 (default: all)
+#   sections   numbers 1..41 (default: all)
 #   -q         quick mode: reduced sizes, ~2-3 min on 2 cores (regression test after code changes)
 #   -j N       run N sections in parallel (OpenMP threads are split between them)
 #   -c         compare with the stored reference (reference_full.txt / reference_quick.txt):
@@ -15,7 +15,7 @@ cd "$(dirname "$0")"
 QS=../build/quarz; QUICK=0; JOBS=1; CMP=0; UPD=0
 while getopts "qj:cx:u" o; do case $o in q) QUICK=1;; j) JOBS=$OPTARG;; c) CMP=1;; x) QS=$OPTARG;; u) UPD=1;; *) exit 2;; esac; done
 shift $((OPTIND-1))
-SECTIONS=${*:-$(seq 1 40)}
+SECTIONS=${*:-$(seq 1 41)}
 export OMP_PROC_BIND=${OMP_PROC_BIND:-false}
 NCORES=$(nproc); export OMP_NUM_THREADS=${OMP_NUM_THREADS:-$(( NCORES / JOBS > 0 ? NCORES / JOBS : 1 ))}
 MPIRUN=""; if command -v mpirun > /dev/null 2>&1; then MPIRUN="mpirun --oversubscribe -np"; [ "$(id -u)" = "0" ] && MPIRUN="mpirun --allow-run-as-root --oversubscribe -np"; fi
@@ -1306,6 +1306,29 @@ f = sorted(glob.glob('out_disp_on/fields_*.bin'))[-1]; a, b = read_fields(f), re
 print('  envelope at the last step:', 'OK' if all(abs(a[k] - b[k]).max() < 1e-12 * abs(a['a_re']).max() for k in ('a_re', 'a_im')) else 'FAIL')"
     fi
     rm -rf out_disp_*
+}
+
+sec41() {
+    echo "== 41. optimal beam loading: the witness built slice by slice (<beam>.optimal_loading) =="
+    local D="optload.in xi.step=$(q 0.02 0.04) driver.nparticles=$(q 400000 100000) witness.nparticles=$(q 200000 50000)"
+    local F="witness.profile=file witness.optimal_loading=0"
+    $QS $D output.dir=out_ol_a | grep "optimal loading" | sed 's/, largest deviation[^,]*,/,/'
+    echo " smooth driver, charge of the slices vs an independent quasi-static program:"
+    $QS $D driver.analytic=1 output.dir=out_ol_r > /dev/null; python3 optload_check.py ref out_ol_r
+    echo " a new run with the particles written by the first one (weights fixed, no loading):"
+    $QS $D $F witness.file=out_ol_a/beam_witness_000000.bin output.dir=out_ol_b > /dev/null; python3 optload_check.py flat out_ol_b out_ol_a
+    echo " for comparison the bunch of the deck with the same charge, constant along xi:"
+    $QS $D witness.optimal_loading=0 witness.n0=$(python3 optload_check.py n0 out_ol_a 10) output.dir=out_ol_c > /dev/null; python3 optload_check.py flat out_ol_c out_ol_a
+    echo " linear shape of the beam particles in xi, and the new run with its particles:"
+    $QS $D beams.xi_shape=linear output.dir=out_ol_l > /dev/null
+    $QS $D $F beams.xi_shape=linear witness.file=out_ol_l/beam_witness_000000.bin output.dir=out_ol_m > /dev/null; python3 optload_check.py flat out_ol_m out_ol_l
+    echo " wanted field 10 % stronger per unit length towards the tail (optimal_loading_target):"
+    $QS $D "witness.optimal_loading_target(xi,xi0,Ez0)=Ez0*(1+0.1*(xi0-xi))" output.dir=out_ol_t > /dev/null; python3 optload_check.py target out_ol_t 0.1
+    if [ -n "$MPIRUN" ]; then
+        OMP_NUM_THREADS=1 $QS $D output.dir=out_ol_s > /dev/null; OMP_NUM_THREADS=1 $MPIRUN 3 $QS $D output.dir=out_ol_p > /dev/null 2>&1
+        echo " 3 MPI ranks vs serial:"; python3 optload_check.py same out_ol_s out_ol_p
+    fi
+    rm -rf out_ol_*
 }
 
 MODE=$(q full quick); TMP=$(mktemp -d); T0=$(date +%s)

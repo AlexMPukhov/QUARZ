@@ -97,6 +97,11 @@ public:
     // append particles (7 doubles each) that are already in the leapfrog layout; nothing else is touched
     void append_new(const std::vector<double>& p7);
     void set_passive(bool p) { passive_ = p; }
+    // <beam>.optimal_loading: the charge of the slices is chosen in the first step (Simulation::load_slice).
+    // f(k): factor of the local slice k; a particle gets the factor of its nearest slice (xi_shape = ngp) or the
+    // linear interpolation between its two slices. Returns the sums of the weights before and after.
+    bool optimal_loading() const { return loading_; }
+    std::array<double, 2> scale_slices(const std::vector<double>& f);
     void set_scattering_off() { sc_.on = false; }
     // decay of the daughter in the rest of its birth step: decay model (0, 1 remove, 2 weight) and proper lifetime
     // of the daughter beam
@@ -189,6 +194,7 @@ private:
     long np_global_ = 0;
     bool rigid_ = false;
     bool adaptive_dt_ = true;
+    bool loading_ = false;      // <beam>.optimal_loading
     bool passive_ = false;      // <beam>.passive: test particles, no charge or current deposited   // <beam>.adaptive_dt: counts for the adaptive time step
     bool started_ = false;
     // analytic rigid beam: rho = q n0 exp(-|x_perp - c(xi)|^2 / 2 sigma^2) f(xi), c = centroid
